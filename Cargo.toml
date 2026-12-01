@@ -1,0 +1,51 @@
+# Virtual workspace root for otf-fonts.
+#
+# Layout and dependency direction are fixed by docs/00-proposal.md §5:
+#
+#   core ← shape ← layout;  core ← subset;  core ← system;  woff (bytes only)
+#   otf-fonts = facade
+#
+# Each crate joins the workspace in the phase that first needs it, so merged
+# code carries no empty stubs (DECISIONS.md D4).
+[workspace]
+resolver = "3"
+members = [
+    "crates/otf-fonts-core",
+]
+# cargo-fuzz needs its own workspace: it builds with sanitizer flags on nightly.
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# PDF's MSRV, and the highest `rust-version` in the allowlist below (ICU4X 2.3+
+# needs 1.88; Fontations needs 1.85). DECISIONS.md D3.
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/Open-Tech-Foundation/Fonts"
+authors = ["Open Tech Foundation <https://opentechf.org> and its contributors"]
+
+# The external dependency allowlist (docs/00-proposal.md §7, DECISIONS.md D2).
+# Nothing outside this table may be depended on without a DECISIONS.md entry
+# first. Versions are pinned exactly: one `read-fonts` across Fonts, PDF and
+# 2D-Engine is a release rule, so these move together (DECISIONS.md D5).
+[workspace.dependencies]
+# Internal crates.
+otf-fonts-core = { version = "0.1.0", path = "crates/otf-fonts-core" }
+
+# Fontations. `skrifa` re-exports nothing we expose (P3); `read-fonts` is named
+# directly for the table directory and collections.
+read-fonts = { version = "=0.47.0", default-features = false }
+skrifa = { version = "=0.50.0", default-features = false }
+
+[workspace.lints.rust]
+missing_docs = "deny"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# No panics on any input (proposal P2). Tests opt back in through clippy.toml,
+# where an unwrap is the assertion.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"

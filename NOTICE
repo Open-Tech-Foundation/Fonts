@@ -1,0 +1,9 @@
+OTF Fonts
+Copyright (c) 2026 Open Tech Foundation <https://opentechf.org> and contributors
+
+The test fonts in corpus/fonts are not part of any published crate. They are
+licensed under the SIL Open Font License 1.1 (corpus/fonts/OFL.txt):
+
+  NotoSansHebrew-Regular.ttf  Copyright 2010-2020 Google Inc. / Google LLC
+  Cantarell-VF.otf            Copyright 2009-2011 Understanding Limited,
+                              2010-2011 Jakub Steiner

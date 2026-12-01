@@ -1,0 +1,19 @@
+[package]
+name = "otf-fonts-core"
+description = "Load and inspect fonts: names, metrics, character coverage and embedding rights. Pure Rust, built for untrusted input."
+readme = "README.md"
+keywords = ["font", "opentype", "truetype", "cff"]
+categories = ["text-processing", "parser-implementations"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+read-fonts = { workspace = true, features = ["std"] }
+skrifa = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

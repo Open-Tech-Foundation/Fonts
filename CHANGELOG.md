@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to the `otf-fonts` crates are documented in this file. The crates
+release in lockstep: one version, one tag, one set of notes. Prefix each entry with the crate it
+touches.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versioning: [SemVer](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Workspace, `tsr` tasks, CI (fmt, clippy, test, doc, MSRV 1.88, `cargo deny`,
+  fuzz) and the decision log `docs/DECISIONS.md` (F0).
+- **otf-fonts-core:** `Font::from_bytes` and `Font::count` load TrueType,
+  OpenType/CFF/CFF2 and `.ttc`/`.otc` collections from shared bytes; a foreign
+  file is `Error::NotAFont`, a damaged one `Error::Malformed`.
+- **otf-fonts-core:** `Font::info` reports names, weight, stretch, style,
+  outline format, variation axes and `OS/2` embedding rights (`Embedding`,
+  with `allows_embedding` and `allows_subset_embedding`).
+- **otf-fonts-core:** `Font::metrics` (ascent, descent, line gap, x and cap
+  height, decorations) scaled to a size; `Font::glyph_id` and `Font::chars`
+  for character coverage.
+- **otf-fonts-core:** `load` fuzz target.
