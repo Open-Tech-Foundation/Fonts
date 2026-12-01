@@ -66,7 +66,7 @@ each glyph's `y` is on its line's baseline.
 
 | Topic | Rule |
 | --- | --- |
-| **Line breaks** | UAX #14 opportunities (ICU4X); hard breaks at line feed, CR LF, U+2028, U+2029 |
+| **Line breaks** | UAX #14 for Unicode 18 (ICU4X), matching every line of Unicode's `LineBreakTest.txt`; hard breaks at line feed, CR LF, U+2028, U+2029 |
 | **Wrapping** | Greedy fill; spaces at the end of a line hang outside the width; a word wider than the line breaks between grapheme clusters (`break_words`) |
 | **Bidi** | Levels per paragraph, rules L1 and L2 per line, so trailing spaces and run order are right for each line |
 | **Alignment** | Start and end follow each paragraph's direction; justify widens word spaces on all but a paragraph's last line |

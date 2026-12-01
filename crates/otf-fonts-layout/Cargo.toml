@@ -22,7 +22,8 @@ complex-scripts = []
 otf-fonts-core.workspace = true
 otf-fonts-shape.workspace = true
 icu_properties = { workspace = true, features = ["compiled_data"] }
-icu_segmenter = { workspace = true, features = ["compiled_data"] }
+# `unstable`: the Unicode 18 line breaker (D19).
+icu_segmenter = { workspace = true, features = ["compiled_data", "unstable"] }
 
 [lints]
 workspace = true

@@ -48,11 +48,14 @@ skrifa = { version = "=0.50.0", default-features = false }
 # Shaping. Its `icu` feature stays off: it carries its own Unicode tables.
 harfrust = { version = "=0.16.2", default-features = false }
 
-# Unicode properties and segmentation (ICU4X). `~2.2`, not an exact pin:
-# ES-Runtime reaches ICU through icu_collator, which requires `~2.2.0`, so this
-# unifies with it instead of adding a second ICU and Unicode version (D12).
-icu_properties = { version = "~2.2", default-features = false }
-icu_segmenter = { version = "~2.2", default-features = false }
+# Unicode properties and segmentation (ICU4X), Unicode 18 data. `~2.4`, not an
+# exact pin, so consumers on the same ICU minor (ES-Runtime through
+# icu_collator) share one copy: ICU's crates require `~` of their siblings, so
+# every ICU crate in a build must be on one minor (D19).
+icu_properties = { version = "~2.4", default-features = false }
+# Exact: layout uses its `unstable` Unicode 18 line breaker, which may change
+# in any release. ES-Runtime does not use icu_segmenter, so this cannot clash.
+icu_segmenter = { version = "=2.4.0", default-features = false }
 # The Unicode Bidirectional Algorithm (UAX #9), fed ICU's bidi classes (D12).
 unicode-bidi = { version = "=0.3.18", default-features = false }
 

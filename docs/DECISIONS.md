@@ -117,7 +117,7 @@ freely licensed collection to fetch, so the check builds a `.ttc` and an
 `.otc` with fontTools, tables shared between members. The Rust side is the
 `dump` example, so the comparison runs the public API.
 
-## D12: Unicode data from ICU4X `~2.2`; bidi from `unicode-bidi`
+## D12: Unicode data from ICU4X `~2.2`; bidi from `unicode-bidi` (ICU version superseded by D19)
 Added to the allowlist (D2) for F2:
 - `icu_properties` and `icu_segmenter` `~2.2` (Unicode 17 data): script,
   script extensions, bidi class, default-ignorable, grapheme clusters, and
@@ -181,7 +181,7 @@ Consequences, and what covers each:
 - Other git tooling (the shared `release` tool included) is checked against
   SHA-256 before the first release.
 
-## D16: Line breaking from ICU4X 2.2 (UAX #14 as of Unicode 15.1)
+## D16: Line breaking from ICU4X 2.2 (UAX #14 as of Unicode 15.1) (superseded by D19)
 Line break opportunities come from `icu_segmenter`'s `LineSegmenter`.
 ICU4X 2.2 implements UAX #14 as of Unicode 15.1 (its own test data is a
 modified 15.1 `LineBreakTest`); 2.3 implements Unicode 17. ICU stays at
@@ -232,7 +232,7 @@ call:
 - **Coordinates**: origin top left, y down; a glyph's `y` is its line's
   baseline minus its vertical shaping offset.
 
-## D18: F3 acceptance
+## D18: F3 acceptance (Unicode 18 numbers in D19)
 - Unicode 17 `LineBreakTest.txt` (fetched with a pinned SHA-256): every
   difference is one of D16's named categories, at most 321.
 - Unicode 17 `BidiCharacterTest.txt`: levels and visual order (rule L2,
@@ -248,3 +248,27 @@ call:
   stack without gaps, and justified lines fill the width; Thai breaks at
   dictionary word boundaries.
 - The `layout` fuzz target: hostile text and options, lines always tile.
+
+## D19: ICU4X 2.4 and Unicode 18; UAX #14 without exceptions
+Supersedes D12's ICU version and D16. D12 and D16 assumed ES-Runtime was
+held at ICU 2.2. It is not: `turso_core` asks for `icu_collator ^2.2.0`, and
+only ES-Runtime's lock file was at 2.2.1. A dry-run `cargo update` there
+moves the whole ICU family to 2.4.0 cleanly, and a scratch project
+depending on both `otf-fonts` and `turso_core` 0.8.3 resolves to one ICU
+2.4 family. So:
+- `icu_properties` is `~2.4` (Unicode 18.0 data). ICU crates require `~`
+  of their siblings, so every ICU crate in a build must share one minor; ES-
+  Runtime moves its lock to 2.4 when it adds `otf-fonts` (and should run its
+  tests on that), and the two then share one copy of ICU's data.
+- `icu_segmenter` is `=2.4.0` with its `unstable` feature: the `neo` line
+  segmenter implements UAX #14 for Unicode 18, while ICU's default
+  constructors still follow 15.1. Unstable API can change in any release, so
+  the pin is exact; ES-Runtime does not use `icu_segmenter`, so it cannot
+  clash. Dictionary data for Thai, Lao, Khmer and Myanmar is loaded onto the
+  same segmenter (`complex-scripts`, as in D16).
+- Conformance (Unicode 18 files, pinned SHA-256): `LineBreakTest.txt` matches
+  on every one of its lines with plain UAX #14. With the dictionary, only
+  two artificial complex-script (SA) lines differ (a Thai mark at the start
+  of text, a doubled Myanmar vowel sign): UAX #14 leaves SA to dictionaries.
+  `BidiCharacterTest.txt` matches on all 91,707 lines, levels and order.
+  The golden layouts, HarfBuzz parity and fontTools checks are unchanged.

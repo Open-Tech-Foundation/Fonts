@@ -70,7 +70,7 @@ reshaping.
 | Check | Result |
 | --- | --- |
 | HarfBuzz 15 on Latin (TrueType, CFF, CFF2, variable), Tamil, Devanagari, Arabic, Hebrew, Thai and Japanese, plus mixed-script fallback | Identical glyphs, clusters, advances and offsets |
-| Unicode 17 `BidiCharacterTest.txt` | All 91,707 lines |
+| Unicode 18 `BidiCharacterTest.txt` | All 91,707 lines, levels and display order |
 
 ## Part of Fonts
 

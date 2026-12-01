@@ -15,13 +15,24 @@ pub(crate) struct Break {
 }
 
 /// Every break opportunity in `text`, in order, excluding the start and
-/// including the end.
+/// including the end. Unicode 18 rules; Thai, Lao, Khmer and Myanmar by
+/// dictionary with the `complex-scripts` feature.
 pub(crate) fn break_opportunities(text: &str) -> Vec<Break> {
-    let options = LineBreakOptions::default();
+    break_opportunities_with(text, cfg!(feature = "complex-scripts"))
+}
+
+/// [`break_opportunities`] with the dictionary for complex scripts on or
+/// off (off is plain UAX #14, which the conformance test checks exactly).
+fn break_opportunities_with(text: &str, dictionary: bool) -> Vec<Break> {
+    // The `neo` segmenter implements UAX #14 for the Unicode version of the
+    // data (18.0); ICU's default constructors still follow 15.1 (D19).
+    let mut segmenter = LineSegmenter::new_neo_for_non_complex_scripts(LineBreakOptions::default());
     #[cfg(feature = "complex-scripts")]
-    let segmenter = LineSegmenter::new_dictionary(options);
+    if dictionary {
+        segmenter.load_dictionary();
+    }
     #[cfg(not(feature = "complex-scripts"))]
-    let segmenter = LineSegmenter::new_for_non_complex_scripts(options);
+    let _ = (dictionary, &mut segmenter);
     let classes = CodePointMapData::<LineBreak>::new();
     segmenter
         .segment_str(text)
@@ -48,39 +59,12 @@ pub(crate) fn break_opportunities(text: &str) -> Vec<Break> {
 mod tests {
     use super::*;
 
-    /// Rules added to UAX #14 after Unicode 15.1, which ICU4X 2.2 (pinned
-    /// for ES-Runtime, D12) does not implement; 2.3 does, and this list
-    /// goes when ICU is bumped (D16). A test line that differs must name one
-    /// of these markers in its description.
-    const KNOWN_DIFFERENCES: [(&str, &str); 16] = [
-        ("(AK)", "LB28a Brahmic orthographic syllables"),
-        ("(AP)", "LB28a Brahmic orthographic syllables"),
-        ("(AS)", "LB28a Brahmic orthographic syllables"),
-        ("(VF)", "LB28a Brahmic orthographic syllables"),
-        ("(VI)", "LB28a Brahmic orthographic syllables"),
-        ("(HH)", "LB20.1 Hebrew maqaf"),
-        (
-            "ExtPictUnassigned",
-            "unassigned Extended_Pictographic code points",
-        ),
-        ("(SA_M", "LB1: SA marks after a non-SA base count as CM"),
-        ("(QU_P", "LB19a East Asian quotation marks"),
-        ("[15.3]", "LB15c: SP ÷ IS NU"),
-        ("[25.", "LB25 numeric expressions"),
-        ("(PO", "LB25 (Unicode 16): CL/CP ÷ PO/PR and PO/PR ÷ OP"),
-        ("(PR", "LB25 (Unicode 16): CL/CP ÷ PO/PR and PO/PR ÷ OP"),
-        ("(SY)", "LB25 (Unicode 16): SY ÷ NU"),
-        (
-            "[20.1]",
-            "LB20.1: a word-initial hyphen stays with the next letter",
-        ),
-        ("(HL)", "LB21a (Unicode 16): HL HY ÷ HL"),
-    ];
-    /// The number of differing lines with ICU4X 2.2; it may only shrink.
-    const MAX_KNOWN_DIFFERENCES: usize = 321;
-
     /// Unicode's LineBreakTest.txt at the Unicode version of the ICU data
-    /// (17.0). Skipped when not fetched (`tsr corpus:fetch`).
+    /// (18.0). Plain UAX #14 must match every line. With the dictionary,
+    /// only lines of complex-script (SA) characters may differ: UAX #14
+    /// leaves those to dictionaries, and the test file's rule-based answer
+    /// for them is not the intended one. Skipped when not fetched
+    /// (`tsr corpus:fetch`).
     #[test]
     fn line_break_test_conformance() {
         let path = concat!(
@@ -91,7 +75,8 @@ mod tests {
             eprintln!("skipped: {path} not fetched");
             return;
         };
-        let (mut checked, mut known, mut unknown) = (0, 0, Vec::new());
+        let (mut checked, mut rule_failures, mut dictionary_sa, mut dictionary_other) =
+            (0, Vec::new(), 0, Vec::new());
         for (n, raw) in data.lines().enumerate() {
             let (line, description) = raw.split_once('#').unwrap_or((raw, ""));
             let line = line.trim();
@@ -110,32 +95,38 @@ mod tests {
                 }
             }
             want.retain(|&p| p > 0);
-            let got: Vec<usize> = break_opportunities(&text).iter().map(|b| b.pos).collect();
             checked += 1;
-            if got == want {
-                continue;
+            let positions = |dictionary| -> Vec<usize> {
+                break_opportunities_with(&text, dictionary)
+                    .iter()
+                    .map(|b| b.pos)
+                    .collect()
+            };
+            if positions(false) != want {
+                rule_failures.push(format!("line {}: {line}", n + 1));
             }
-            if KNOWN_DIFFERENCES
-                .iter()
-                .any(|(marker, _)| description.contains(marker))
-            {
-                known += 1;
-            } else {
-                unknown.push(format!(
-                    "line {}: {line}\n  want {want:?}\n  got  {got:?}",
-                    n + 1
-                ));
+            if cfg!(feature = "complex-scripts") && positions(true) != want {
+                if description.contains("(SA") {
+                    dictionary_sa += 1;
+                } else {
+                    dictionary_other.push(format!("line {}: {line}", n + 1));
+                }
             }
         }
         assert!(checked > 19_000, "{checked} lines");
         assert!(
-            unknown.is_empty(),
-            "unexplained differences:\n{}",
-            unknown.join("\n")
+            rule_failures.is_empty(),
+            "UAX #14 differences:\n{}",
+            rule_failures.join("\n")
         );
         assert!(
-            known <= MAX_KNOWN_DIFFERENCES,
-            "{known} known differences, more than the {MAX_KNOWN_DIFFERENCES} recorded"
+            dictionary_other.is_empty(),
+            "dictionary differences outside SA:\n{}",
+            dictionary_other.join("\n")
+        );
+        assert!(
+            dictionary_sa <= 2,
+            "{dictionary_sa} SA lines differ with the dictionary"
         );
     }
 

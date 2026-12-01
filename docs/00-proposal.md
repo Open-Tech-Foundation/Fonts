@@ -200,7 +200,7 @@ Output shapes are chosen to fit the consumers directly:
 | `read-fonts` | 0.47 | Table parsing | MIT / Apache-2.0 |
 | `skrifa` | 0.50 | Metrics, outlines, colour data | MIT / Apache-2.0 |
 | `harfrust` | 0.16 | Shaping | MIT |
-| ICU4X (`icu_properties`, `icu_segmenter`) | 2.x (ES-Runtime already uses 2.2) | Script, bidi class, line breaks | Unicode-3.0 |
+| ICU4X (`icu_properties`, `icu_segmenter`) | 2.4 (Unicode 18; ES-Runtime moves to it with Fonts, D19) | Script, bidi class, line breaks | Unicode-3.0 |
 | `skera` | 0.10 (fontations repo) | Subsetting | MIT / Apache-2.0 |
 | Brotli decoder | Q-04 | WOFF2 | |
 
@@ -238,9 +238,8 @@ accepted as ADR-0001.
 
 ### F3 — Paragraph layout (`layout`)
 **Done when**
-- Line breaks match ICU's UAX #14 reference on its test data (met with the
-  Unicode 17 test file and named, bounded differences from ICU4X 2.2's
-  Unicode 15.1 rules: DECISIONS.md D16, D18).
+- Line breaks match ICU's UAX #14 reference on its test data (met: Unicode
+  18 `LineBreakTest.txt`, every line, DECISIONS.md D19).
 - Wrapping, alignment (start, end, centre, justify) and ellipsis have golden tests,
   including RTL and mixed-direction paragraphs.
 - **Unlocks:** the layout PDF creation and `otf-2d-engine-draw` text boxes need.

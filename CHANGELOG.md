@@ -69,6 +69,9 @@ versioning: [SemVer](https://semver.org/).
   acceptance check against fontTools (`tsr fonttools`, D11).
 
 ### Changed
+- ICU4X 2.4 (Unicode 18): `icu_properties ~2.4`, `icu_segmenter =2.4.0`
+  with its Unicode 18 line breaker, which matches every line of Unicode's
+  `LineBreakTest.txt`; conformance files moved to 18.0.0 (D19).
 - **otf-fonts-shape:** CR LF ends one paragraph, not two (UAX #9 alone would
   make an empty paragraph of the LF).
 - CI checks out with `actions/checkout@v6`, which supports this repository's
