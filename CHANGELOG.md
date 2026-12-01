@@ -80,6 +80,8 @@ versioning: [SemVer](https://semver.org/).
   `tsr subset`: every subset passes the OpenType Sanitizer, reads in
   fontTools with the same outlines, advances and cmap, and keeps the same
   glyphs with the same IDs as hb-subset (D21).
+- `docs/UPSTREAM.md`: bugs found in dependencies (five skera 0.10 panics),
+  their reproducers, workarounds and reporting status.
 - **otf-fonts-layout:** `Layout::glyph_texts` gives each glyph its font and
   the text it stands for (the cluster's text on its first glyph), for a PDF
   `ToUnicode` map or a subset's `GlyphSet`.

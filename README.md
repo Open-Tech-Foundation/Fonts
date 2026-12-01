@@ -174,6 +174,7 @@ Requires Rust 1.88+.
 | --- | --- |
 | [00-proposal.md](https://github.com/Open-Tech-Foundation/Fonts/blob/main/docs/00-proposal.md) | Scope, design principles, crate layout and phases F0–F6 |
 | [DECISIONS.md](https://github.com/Open-Tech-Foundation/Fonts/blob/main/docs/DECISIONS.md) | One entry per decision, appended as they are made |
+| [UPSTREAM.md](https://github.com/Open-Tech-Foundation/Fonts/blob/main/docs/UPSTREAM.md) | Bugs found in dependencies, workarounds and reporting status |
 | [CHANGELOG.md](https://github.com/Open-Tech-Foundation/Fonts/blob/main/CHANGELOG.md) | What changed, per release |
 | [corpus/fonts](https://github.com/Open-Tech-Foundation/Fonts/tree/main/corpus/fonts) | The committed test fonts and where they come from |
 

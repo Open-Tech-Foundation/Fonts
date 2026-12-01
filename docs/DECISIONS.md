@@ -305,8 +305,8 @@ Rust 1.88. None of its types reach our API (P3).
   `fuzz/seeds/subset/skera-*`, replayed by a test. The `subset` fuzz target
   lets panics from skera's source unwind to the guard and aborts on every
   other panic, so it still finds stack overflows, hangs, memory blow-ups and
-  bugs in our code. Each skera bug should be reported upstream and the guard
-  kept even after fixes.
+  bugs in our code. Each skera bug is listed in `docs/UPSTREAM.md` and should
+  be reported upstream; keep the guard even after fixes.
 - **Variable fonts stay variable.** skera 0.10 has no instancer (hb-subset's
   `pin_axis_location`), so a subset of a variable font keeps its variations
   and its widths are at the default location. PDF viewers draw the default
