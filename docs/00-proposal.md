@@ -90,6 +90,13 @@ What we **own** is the layer people actually call: loading, matching, fallback,
 itemization, paragraph layout, subsetting glue, limits, and a stable API.
 Fontations is pre-1.0 and changes often; consumers never see its types (§6, P3).
 
+**Fonts is the only project that depends on Fontations or HarfRust.** PDF,
+2D-Engine, Pixels and ES-Runtime consume font functionality through the
+`otf-fonts-*` crates and never pin `read-fonts`, `skrifa`, `harfrust` or
+`skera` themselves. PDF's direct `skrifa` dependency is replaced by
+`otf-fonts-core` (§8, Downstream). This makes "one `read-fonts` in the
+ecosystem" true by construction rather than by coordinated releases.
+
 ---
 
 ## 4. Design principles
@@ -190,16 +197,17 @@ Output shapes are chosen to fit the consumers directly:
 
 | Crate | Version today | Purpose | Licence |
 |---|---|---|---|
-| `read-fonts` | 0.46 (as PDF) | Table parsing | MIT / Apache-2.0 |
-| `skrifa` | 0.49 (as PDF) | Metrics, outlines, colour data | MIT / Apache-2.0 |
-| `harfrust` | 0.15 (as PDF) | Shaping | MIT |
+| `read-fonts` | 0.47 | Table parsing | MIT / Apache-2.0 |
+| `skrifa` | 0.50 | Metrics, outlines, colour data | MIT / Apache-2.0 |
+| `harfrust` | 0.16 | Shaping | MIT |
 | ICU4X (`icu_properties`, `icu_segmenter`) | 2.x (ES-Runtime already uses 2.2) | Script, bidi class, line breaks | Unicode-3.0 |
 | `skera` | 0.10 (fontations repo) | Subsetting | MIT / Apache-2.0 |
 | Brotli decoder | Q-04 | WOFF2 | |
 
-All licences are already on ES-Runtime's `deny.toml` allowlist. One `read-fonts`
-version across the whole ecosystem is a release rule: Fonts, PDF and 2D-Engine
-bump together.
+All licences are already on ES-Runtime's `deny.toml` allowlist. This table is
+the ecosystem's only Fontations pin: consumers depend on `otf-fonts-*`, not on
+these crates, so upgrading them is a release of Fonts alone (DECISIONS.md D8).
+Versions are the `skera` 0.10 generation (DECISIONS.md D5).
 
 ---
 
@@ -262,8 +270,12 @@ decompression.
   later Canvas (`measureText` / `TextMetrics`, `FontFace` / `FontFaceSet`), which
   are web standards. A `runtime:fonts` tooling module (inspect, subset, text to
   path) is added only if a user asks for it.
-- **PDF:** a creation API (`docs/PLAN.md` "not yet" list) after F4; rendering
-  after 2D-Engine M4.
+- **PDF:** replace the direct `skrifa` dependency in `otf-pdf-font` (embedded
+  TrueType/OpenType cmap → Unicode for text extraction) with `otf-fonts-core`
+  once it is on crates.io, and drop `skrifa`, `read-fonts` and `harfrust` from
+  PDF's allowlist. Then a creation API (`docs/PLAN.md` "not yet" list) after
+  F4, on `otf-fonts-layout` and `otf-fonts-subset`; rendering after 2D-Engine
+  M4, with outlines from `otf-fonts-core`.
 - **2D-Engine** is the generic home for drawing; front-ends are optional crates
   in its repo that the core never depends on (signed off 2026-12-01):
   - remove `otf-2d-engine-text`; shaping and fallback come from `otf-fonts-shape`;
@@ -287,7 +299,8 @@ decompression.
 ## 9. Risks
 
 **R1 — Fontations churn.** Pre-1.0, frequent breaking releases. *Mitigation:* P3
-(no Fontations types in our API); one coordinated `read-fonts` bump across repos.
+(no Fontations types in our API); consumers depend only on `otf-fonts-*`, so a
+Fontations upgrade is a Fonts release and never touches their manifests.
 
 **R2 — Scope creep into layout.** Consumers will ask for rich text, CSS and
 editing. *Mitigation:* §2 is the boundary; `Paragraph` takes plain styled text only.

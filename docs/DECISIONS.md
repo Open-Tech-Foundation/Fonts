@@ -44,9 +44,9 @@ generation instead:
 | `skera` | 0.10.0 (when `subset` lands) |
 
 `harfrust` 0.16 also drops 0.15's exact `icu_properties = 2.2.0` pin.
-Consequence: PDF (and 2D-Engine, once it uses Fontations) must bump to this
-generation in a coordinated release before any build links Fonts with them.
-`deny.toml` fails the build on a second `read-fonts` or `skrifa`.
+`deny.toml` fails the build on a second `read-fonts` or `skrifa`. (The
+original consequence, that PDF and 2D-Engine bump to this generation in a
+coordinated release, is superseded by D8.)
 
 ## D6: Committed OFL test fonts
 Two small OFL fonts (one TrueType, one CFF2 variable) are committed in
@@ -54,10 +54,36 @@ Two small OFL fonts (one TrueType, one CFF2 variable) are committed in
 Collections are built from them in tests. The large F1 corpus is fetched, not
 committed. Reference values come from fontTools.
 
-## D7: Font validation at load
+## D7: Font validation at load (superseded by D9)
 `Font::from_bytes` checks the file signature (`0x00010000`, `OTTO`, `true`,
 `ttcf`), the table directory, `head` (non-zero `unitsPerEm`) and `maxp`.
 Other tables are read lazily, and damage there shows up as absent data
 (`None`, empty iterators), never as a panic. A wrong signature is
 `Error::NotAFont`; damage behind a valid signature is `Error::Malformed`.
 WOFF/WOFF2 signatures are `NotAFont` here; decoding belongs to `otf-fonts-woff`.
+
+## D8: Fonts is the ecosystem's only Fontations consumer
+PDF, 2D-Engine, Pixels and ES-Runtime get font functionality from the
+`otf-fonts-*` crates and do not depend on `read-fonts`, `skrifa`, `harfrust`
+or `skera` directly. Fonts' allowlist (D2, D5) is the single pin, so one
+`read-fonts` per build holds by construction and a Fontations upgrade is a
+Fonts release, not a coordinated multi-repo bump. Together with P3 (no
+Fontations types in our API), consumers never see Fontations at all.
+
+Today only PDF is affected: `otf-pdf-font` uses `skrifa` to read embedded
+TrueType/OpenType cmaps for text extraction. `Font::chars` and
+`Font::glyph_id` cover that use (including the symbol-font `0xF000 + code`
+lookup, as those are valid `char`s). PDF switches once `otf-fonts-core` is
+published, since PDF consumes ecosystem crates from crates.io (PDF D14), and
+then removes Fontations and `harfrust` from its own allowlist. Anything a
+consumer needs that Fonts lacks is added here, not worked around downstream.
+
+## D9: Load lazily; only the table directory is required
+Supersedes D7's `head`/`maxp` requirement. Fonts embedded in PDFs are often
+subsets stripped to a few tables, and text extraction needs only their
+`cmap`, which PDF reads today without `head` or `maxp`. Rejecting such fonts
+would make D8's switch a regression. `Font::from_bytes` therefore checks only
+the signature and the table directory; each call reads the tables it needs,
+reports absent data for anything missing, and `Font::metrics` fails with
+`Error::MissingTable(head)` (or `Malformed` for a zero `unitsPerEm`) when it
+cannot scale. The rest of D7 stands.

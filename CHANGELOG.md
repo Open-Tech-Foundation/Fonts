@@ -14,6 +14,11 @@ versioning: [SemVer](https://semver.org/).
 - **otf-fonts-core:** `Font::from_bytes` and `Font::count` load TrueType,
   OpenType/CFF/CFF2 and `.ttc`/`.otc` collections from shared bytes; a foreign
   file is `Error::NotAFont`, a damaged one `Error::Malformed`.
+- **otf-fonts-core:** Fonts stripped to a few tables, as PDF producers embed
+  them, load and answer what they can; `Font::metrics` reports a missing
+  `head` (D9).
+- Fonts is the ecosystem's single Fontations pin: consumers depend on
+  `otf-fonts-*` only (D8).
 - **otf-fonts-core:** `Font::info` reports names, weight, stretch, style,
   outline format, variation axes and `OS/2` embedding rights (`Embedding`,
   with `allows_embedding` and `allows_subset_embedding`).

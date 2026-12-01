@@ -26,27 +26,22 @@ impl Font {
     /// Loads the font at `index` from a TrueType or OpenType file (index 0)
     /// or a `.ttc`/`.otc` collection.
     ///
-    /// The table directory and the tables every font needs (`head`, `maxp`)
-    /// are checked here; the rest are read when asked for, and damage there
-    /// shows up as missing data rather than an error.
+    /// Only the signature and table directory are checked here. Every table
+    /// is read when asked for, so a stripped font, such as a subset embedded
+    /// in a PDF with little more than `cmap` and `glyf`, still loads and
+    /// answers what it can: a missing or damaged table shows up as absent
+    /// data, or as an error from the call that needs it ([`Font::metrics`]
+    /// needs `head`).
     pub fn from_bytes(data: Arc<[u8]>, index: u32) -> Result<Self, Error> {
         check_signature(&data)?;
-        let font = match FontRef::from_index(&data, index) {
-            Ok(font) => font,
-            Err(ReadError::InvalidCollectionIndex(_)) => {
-                return Err(Error::InvalidIndex {
-                    index,
-                    count: Self::count(&data)?,
-                });
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let head = font.head()?;
-        font.maxp()?;
-        if head.units_per_em() == 0 {
-            return Err(Error::Malformed("head.unitsPerEm is zero".into()));
+        match FontRef::from_index(&data, index) {
+            Ok(_) => Ok(Self { data, index }),
+            Err(ReadError::InvalidCollectionIndex(_)) => Err(Error::InvalidIndex {
+                index,
+                count: Self::count(&data)?,
+            }),
+            Err(error) => Err(error.into()),
         }
-        Ok(Self { data, index })
     }
 
     /// How many fonts `data` holds: 1 for a single font, the number of
@@ -77,11 +72,17 @@ impl Font {
 
     /// Font-wide metrics at the default instance, scaled to `size` (pixels
     /// or points per em). Pass [`FontInfo::units_per_em`] for design units.
+    ///
+    /// Fails if the font has no usable `head` table, since nothing can be
+    /// scaled without its units per em.
     pub fn metrics(&self, size: f32) -> Result<Metrics, Error> {
         if !(size.is_finite() && size > 0.0) {
             return Err(Error::InvalidSize(size));
         }
         let font = self.font_ref().ok_or(Error::NotAFont)?;
+        if font.head()?.units_per_em() == 0 {
+            return Err(Error::Malformed("head.unitsPerEm is zero".into()));
+        }
         Ok(Metrics::from_skrifa(
             &font.metrics(Size::new(size), LocationRef::default()),
         ))
@@ -102,8 +103,8 @@ impl Font {
         })
     }
 
-    /// Re-borrows the parsed font. The data was validated by `from_bytes` and
-    /// never changes, so this only fails if that validation was bypassed.
+    /// Re-borrows the parsed font. `from_bytes` parsed the same immutable
+    /// bytes, so this does not fail in practice.
     fn font_ref(&self) -> Option<FontRef<'_>> {
         FontRef::from_index(&self.data, self.index).ok()
     }
@@ -156,12 +157,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_font_without_required_tables() {
+    fn font_with_no_tables_loads_but_has_nothing() {
         let empty: Arc<[u8]> = Arc::from(&[0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..]);
         assert_eq!(Font::count(&empty).unwrap(), 1);
-        assert!(matches!(
-            Font::from_bytes(empty, 0),
-            Err(Error::MissingTable(_))
-        ));
+        let font = Font::from_bytes(empty, 0).unwrap();
+        assert_eq!(font.info(), FontInfo::empty());
+        assert_eq!(font.glyph_id('a'), None);
+        assert_eq!(font.chars().count(), 0);
+        assert_eq!(
+            font.metrics(12.0).unwrap_err(),
+            Error::MissingTable(crate::Tag::new(b"head"))
+        );
     }
 }

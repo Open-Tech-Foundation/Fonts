@@ -208,3 +208,69 @@ fn errors_display() {
     );
     assert_eq!(Error::InvalidSize(-1.0).to_string(), "invalid font size -1");
 }
+
+/// Rebuilds `font` keeping only the tables in `keep`, the way PDF producers
+/// strip embedded subsets.
+fn strip_to(font: &[u8], keep: &[&[u8; 4]]) -> Vec<u8> {
+    let num_tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+    let tables: Vec<(&[u8], &[u8])> = (0..num_tables)
+        .map(|t| {
+            let rec = &font[12 + 16 * t..28 + 16 * t];
+            let offset = u32::from_be_bytes(rec[8..12].try_into().unwrap()) as usize;
+            let len = u32::from_be_bytes(rec[12..16].try_into().unwrap()) as usize;
+            (&rec[..4], &font[offset..offset + len])
+        })
+        .filter(|(tag, _)| keep.iter().any(|k| k.as_slice() == *tag))
+        .collect();
+    let mut out = font[..4].to_vec();
+    out.extend_from_slice(&(tables.len() as u16).to_be_bytes());
+    out.extend_from_slice(&[0; 6]); // searchRange etc.: unused by readers
+    let mut offset = 12 + 16 * tables.len();
+    for (tag, data) in &tables {
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&[0; 4]); // checksum: not verified
+        out.extend_from_slice(&(offset as u32).to_be_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        offset += data.len().next_multiple_of(4);
+    }
+    for (_, data) in &tables {
+        out.extend_from_slice(data);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    out
+}
+
+#[test]
+fn stripped_font_with_only_cmap_still_maps() {
+    // PDF text extraction reads the cmap of embedded subsets, which often
+    // lack `head`, `maxp`, `name` and `OS/2`.
+    let full = noto_hebrew();
+    let stripped = Font::from_bytes(
+        strip_to(&corpus("NotoSansHebrew-Regular.ttf"), &[b"cmap"]).into(),
+        0,
+    )
+    .unwrap();
+    assert!(full.chars().eq(stripped.chars()));
+    assert_eq!(stripped.glyph_id('ש'), Some(GlyphId(96)));
+
+    let info = stripped.info();
+    assert_eq!(info.family, None);
+    assert_eq!(info.embedding, None);
+    assert_eq!(
+        stripped.metrics(12.0).unwrap_err(),
+        Error::MissingTable(Tag::new(b"head"))
+    );
+}
+
+#[test]
+fn stripped_font_with_head_has_metrics() {
+    let data = strip_to(
+        &corpus("NotoSansHebrew-Regular.ttf"),
+        &[b"cmap", b"head", b"hhea", b"maxp"],
+    );
+    let font = Font::from_bytes(data.into(), 0).unwrap();
+    let m = font.metrics(1000.0).unwrap();
+    assert_eq!((m.ascent, m.descent), (1068.0, -292.0));
+    assert_eq!(m.x_height, None, "no OS/2");
+    assert_eq!(font.info().glyph_count, 149);
+}
