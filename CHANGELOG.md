@@ -11,13 +11,6 @@ versioning: [SemVer](https://semver.org/).
 ### Added
 - `tsr release:clean`: refuses a dirty working tree before publishing, which
   Cargo cannot check in this SHA-256 repository (D15).
-
-### Changed
-- CI checks out with `actions/checkout@v6`, which supports this repository's
-  SHA-256 object format; v4 failed to fetch.
-- Root and crate READMEs follow the Pixels layout.
-
-### Added
 - Workspace, `tsr` tasks, CI (fmt, clippy, test, doc, MSRV 1.88, `cargo deny`,
   fuzz) and the decision log `docs/DECISIONS.md` (F0).
 - **otf-fonts-core:** `Font::from_bytes` and `Font::count` load TrueType,
@@ -54,3 +47,8 @@ versioning: [SemVer](https://semver.org/).
   17 `BidiCharacterTest.txt` runs as a test when fetched (D14).
 - External corpus (`corpus/sources.tsv`, `tsr corpus:fetch`) and the F1
   acceptance check against fontTools (`tsr fonttools`, D11).
+
+### Changed
+- CI checks out with `actions/checkout@v6`, which supports this repository's
+  SHA-256 object format; v4 failed to fetch.
+- Root and crate READMEs follow the Pixels layout.
