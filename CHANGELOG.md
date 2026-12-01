@@ -9,6 +9,8 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- CI checks out with `actions/checkout@v6`, which supports this repository's
+  SHA-256 object format; v4 failed to fetch.
 - Root and crate READMEs follow the Pixels layout.
 
 ### Added
