@@ -69,6 +69,26 @@ jobs:
       - uses: ./.github/actions/setup-tsr
       - run: tsr deny
 
+  fonttools:
+    name: fontTools reference (external corpus)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: pip install fonttools
+      # Keyed on the manifest: a pinned commit only changes when it is bumped.
+      - uses: actions/cache@v4
+        with:
+          path: corpus/external
+          key: corpus-${{ hashFiles('corpus/sources.tsv', 'scripts/check-fonttools.py') }}
+      - uses: ./.github/actions/setup-tsr
+      - run: tsr corpus:fetch
+      - run: tsr fonttools
+
   fuzz:
     name: fuzz
     runs-on: ubuntu-latest

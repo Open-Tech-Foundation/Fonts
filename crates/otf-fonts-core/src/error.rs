@@ -4,7 +4,7 @@ use core::fmt;
 
 use read_fonts::ReadError;
 
-use crate::Tag;
+use crate::{GlyphId, Tag};
 
 /// Why a font could not be loaded or a request could not be answered.
 ///
@@ -28,6 +28,9 @@ pub enum Error {
     Malformed(String),
     /// A size was negative, zero, NaN or infinite.
     InvalidSize(f32),
+    /// The glyph does not exist or the font has no outline for it (a
+    /// bitmap-only font, say).
+    NoOutline(GlyphId),
 }
 
 impl fmt::Display for Error {
@@ -43,6 +46,7 @@ impl fmt::Display for Error {
             Self::MissingTable(tag) => write!(f, "the font has no '{tag}' table"),
             Self::Malformed(reason) => write!(f, "malformed font: {reason}"),
             Self::InvalidSize(size) => write!(f, "invalid font size {size}"),
+            Self::NoOutline(glyph) => write!(f, "no outline for glyph {}", glyph.0),
         }
     }
 }

@@ -27,3 +27,9 @@ rustc-ice-*.txt
 /fuzz/corpus/
 /fuzz/artifacts/
 /fuzz/coverage/
+
+# External test corpus, fetched by scripts/fetch-corpus.sh (corpus/sources.tsv).
+/corpus/external/
+
+# Python bytecode from the scripts.
+__pycache__/

@@ -12,5 +12,7 @@ target (`scripts/fuzz.sh`). All are licensed under the SIL Open Font License
 Expected values in the tests come from fontTools on these exact files. A
 collection (`.ttc`) is built from both inside the tests rather than committed.
 
-The full F1 corpus (Noto families, Source Sans/Serif, a real `.ttc`) is larger
-and will be fetched at pinned commits, as the PDF repository does, not committed.
+The larger corpus (Noto families, Source Sans 3, Source Serif 4) is listed in
+[`corpus/sources.tsv`](../sources.tsv) and fetched at pinned commits with
+`tsr corpus:fetch`; `tsr fonttools` checks everything against fontTools
+(docs/DECISIONS.md D11).

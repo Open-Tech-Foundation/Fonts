@@ -23,10 +23,12 @@ mod error;
 mod font;
 mod info;
 mod metrics;
+mod outline;
 mod types;
 
 pub use error::Error;
 pub use font::Font;
 pub use info::{Axis, Embedding, EmbeddingPermission, FontInfo, OutlineFormat, Style};
 pub use metrics::{Decoration, Metrics};
+pub use outline::{Instance, Path, PathCommand, Pen, Variations};
 pub use types::{GlyphId, Tag};

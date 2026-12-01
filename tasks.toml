@@ -44,13 +44,23 @@ run = "cargo deny check"
 [tasks.readmes]
 run = "./scripts/check-package-readmes.sh"
 
+# Fetch the external corpus at its pinned commits (corpus/sources.tsv).
+[tasks."corpus:fetch"]
+run = "./scripts/fetch-corpus.sh"
+
+# The F1 acceptance check: names, metrics, cmap, advances and every outline
+# compared with fontTools, over corpus/fonts and whatever of the external
+# corpus is fetched. Needs Python with fontTools.
+[tasks.fonttools]
+run = "python3 scripts/check-fonttools.py"
+
 # A short run per target: a regression gate, not a discovery campaign. Needs
 # cargo-fuzz and nightly.
 [tasks.fuzz]
 run = "./scripts/fuzz.sh"
 
 # What a pull request must pass, needing nothing beyond a Rust toolchain.
-# `msrv`, `deny` and `fuzz` need extra tools or downloads and run as their own
-# CI jobs.
+# `msrv`, `deny`, `fonttools` and `fuzz` need extra tools or downloads and run
+# as their own CI jobs.
 [tasks.ci]
 deps = ["fmt", "clippy", "readmes", "test", "test:doc", "doc"]

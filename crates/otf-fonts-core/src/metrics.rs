@@ -1,5 +1,17 @@
 //! Font-wide metrics.
 
+use read_fonts::TableProvider;
+
+use crate::Error;
+
+/// Metrics need `head` for units per em; nothing scales without it.
+pub(crate) fn check_head(font: &skrifa::FontRef<'_>) -> Result<(), Error> {
+    if font.head()?.units_per_em() == 0 {
+        return Err(Error::Malformed("head.unitsPerEm is zero".into()));
+    }
+    Ok(())
+}
+
 /// Metrics that apply to every glyph in a font, scaled to a size.
 ///
 /// Distances are in the units of the size passed to

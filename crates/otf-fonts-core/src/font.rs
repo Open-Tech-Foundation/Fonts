@@ -3,13 +3,10 @@
 use core::fmt;
 use std::sync::Arc;
 
-use read_fonts::{FileRef, ReadError, TableProvider};
-use skrifa::{
-    FontRef, MetadataProvider,
-    instance::{LocationRef, Size},
-};
+use read_fonts::{FileRef, ReadError};
+use skrifa::{FontRef, MetadataProvider};
 
-use crate::{Error, FontInfo, GlyphId, Metrics};
+use crate::{Error, FontInfo, GlyphId, Instance, Metrics, Variations};
 
 /// One font from a font file, ready to inspect.
 ///
@@ -76,16 +73,14 @@ impl Font {
     /// Fails if the font has no usable `head` table, since nothing can be
     /// scaled without its units per em.
     pub fn metrics(&self, size: f32) -> Result<Metrics, Error> {
-        if !(size.is_finite() && size > 0.0) {
-            return Err(Error::InvalidSize(size));
-        }
-        let font = self.font_ref().ok_or(Error::NotAFont)?;
-        if font.head()?.units_per_em() == 0 {
-            return Err(Error::Malformed("head.unitsPerEm is zero".into()));
-        }
-        Ok(Metrics::from_skrifa(
-            &font.metrics(Size::new(size), LocationRef::default()),
-        ))
+        self.instance(size, &Variations::new())?.metrics()
+    }
+
+    /// This font at `size` (units per em) and the given position on its
+    /// variation axes, for metrics, advances and outlines. Pass
+    /// [`FontInfo::units_per_em`] as the size to work in design units.
+    pub fn instance(&self, size: f32, variations: &Variations) -> Result<Instance, Error> {
+        Instance::new(self, size, variations)
     }
 
     /// The glyph `ch` maps to, or `None` if the font does not cover it.
@@ -105,7 +100,7 @@ impl Font {
 
     /// Re-borrows the parsed font. `from_bytes` parsed the same immutable
     /// bytes, so this does not fail in practice.
-    fn font_ref(&self) -> Option<FontRef<'_>> {
+    pub(crate) fn font_ref(&self) -> Option<FontRef<'_>> {
         FontRef::from_index(&self.data, self.index).ok()
     }
 }

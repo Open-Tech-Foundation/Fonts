@@ -87,3 +87,32 @@ the signature and the table directory; each call reads the tables it needs,
 reports absent data for anything missing, and `Font::metrics` fails with
 `Error::MissingTable(head)` (or `Malformed` for a zero `unitsPerEm`) when it
 cannot scale. The rest of D7 stands.
+
+## D10: Outline precision follows skrifa (and FreeType)
+Two measured differences from fontTools, both under one design unit, are
+accepted rather than worked around:
+- **CFF/CFF2 fractions.** Where a charstring carries fractional operands
+  (Source Sans 3 VF has some; 5 of its 2478 glyphs are affected), skrifa
+  draws points at whole design units; fontTools keeps the fraction (−40
+  against −39.6). read-fonts keeps the fraction through `blend`; the rounding
+  happens in skrifa's CFF drawing, which follows FreeType.
+- **Scaled outlines.** At any size other than the font's units per em,
+  coordinates are quantized to 1/64 unit (26.6 fixed point, as FreeType).
+
+Both are invisible at rendering sizes, and they match what Chrome draws.
+`Instance::outline` documents them; callers who need exact geometry draw at
+`units_per_em` and scale themselves. The fontTools check allows 1 unit for
+CFF/CFF2 outlines and 0.02 for TrueType.
+
+## D11: F1 acceptance is a fontTools comparison over a pinned corpus
+`scripts/check-fonttools.py` (`tsr fonttools`, its own CI job) compares names,
+units per em, glyph count, fsType, axes, the full cmap, line metrics, x/cap
+height, every advance and every outline with fontTools, at the default
+instance and at each axis's minimum and maximum. The corpus is
+`corpus/fonts` plus `corpus/external`, fetched at pinned commits
+(`corpus/sources.tsv`): Noto Sans (static and variable, upright and italic),
+Noto Sans Tamil, Devanagari, Arabic, Hebrew and Thai; Source Sans 3 (CFF,
+TrueType, CFF2 and TrueType variable); Source Serif 4. There is no small,
+freely licensed collection to fetch, so the check builds a `.ttc` and an
+`.otc` with fontTools, tables shared between members. The Rust side is the
+`dump` example, so the comparison runs the public API.

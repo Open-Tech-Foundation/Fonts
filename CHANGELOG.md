@@ -25,4 +25,12 @@ versioning: [SemVer](https://semver.org/).
 - **otf-fonts-core:** `Font::metrics` (ascent, descent, line gap, x and cap
   height, decorations) scaled to a size; `Font::glyph_id` and `Font::chars`
   for character coverage.
-- **otf-fonts-core:** `load` fuzz target.
+- **otf-fonts-core:** Glyph outlines: `Font::instance` fixes a size and a
+  `Variations` location (resolved once, with `avar`); `Instance::outline`
+  draws into a `Pen`, `Instance::path` records a `Path` with `to_svg`, and
+  `Instance::advance` and `Instance::metrics` apply `HVAR` and `MVAR`.
+  `Error::NoOutline` for glyphs with nothing to draw.
+- **otf-fonts-core:** `load` fuzz target, drawing outlines and advances at the
+  default instance and each axis's extremes.
+- External corpus (`corpus/sources.tsv`, `tsr corpus:fetch`) and the F1
+  acceptance check against fontTools (`tsr fonttools`, D11).
