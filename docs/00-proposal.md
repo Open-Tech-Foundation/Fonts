@@ -247,8 +247,11 @@ accepted as ADR-0001.
 ### F4 — Subsetting (`subset`)
 **Done when**
 - Subsets of TrueType and CFF fonts pass the OpenType Sanitizer and `fonttools`
-  validation, and draw the same outlines as the originals.
-- Fonts whose `fsType` forbids embedding are refused with a clear error.
+  validation, and draw the same outlines as the originals (met: 218 subsets,
+  TrueType, CFF, CID-keyed CFF and CFF2, static and variable, also matching
+  hb-subset's glyph map; DECISIONS.md D21).
+- Fonts whose `fsType` forbids embedding are refused with a clear error (met:
+  `Error::NotEmbeddable`).
 - **Unlocks**, together with work in the PDF repo: **PDF creation (jobs 1–3)**. Its
   gate lives there: a Tamil + English invoice passes `qpdf --check`, renders in
   poppler, and its text extracts back exactly — through poppler *and* through
@@ -321,7 +324,7 @@ explicit, documented option.
 |---|---|---|
 | ~~Q-01~~ | ~~Name~~ | **Closed:** `otf-fonts` |
 | Q-02 | Ship a fallback font in the binary? Noto Sans + Noto Sans Tamil + Noto Sans Arabic adds a few MB to ES-Runtime | Yes, behind a default-on `bundled-fallback` feature; fonts carry the OFL licence (add `OFL-1.1` to the allowlist as data) |
-| Q-03 | Subsetting: Fontations' `skera` (formerly `klippa`; a Rust port of HarfBuzz's `hb-subset`, 0.10 on crates.io, handles TrueType and CFF1/CFF2 including CID fonts and `--retain-gids`) or our own? | Use `skera`; check its output against `hb-subset` in F4. Own code only if it falls short for PDF |
+| ~~Q-03~~ | Subsetting: Fontations' `skera` (formerly `klippa`; a Rust port of HarfBuzz's `hb-subset`, 0.10 on crates.io, handles TrueType and CFF1/CFF2 including CID fonts and `--retain-gids`) or our own? | **Closed:** `skera`, checked against `hb-subset` (D20, D21) |
 | Q-04 | WOFF2 needs Brotli. `otf-pixels-compress` has none today. Add an owned Brotli decoder there, or use a crate? | Own it in `otf-pixels-compress`, so Pixels (JPEG XL) and ES-Runtime can reuse it too |
 | Q-05 | MSRV: Pixels 1.85, PDF 1.88, 2D-Engine 1.93, ES-Runtime 1.97 | 1.88 (PDF's), if HarfRust and ICU4X allow it — verify |
 | Q-06 | Hyphenation in F3? | No; add when a consumer asks |

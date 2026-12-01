@@ -13,6 +13,7 @@ members = [
     "crates/otf-fonts-core",
     "crates/otf-fonts-shape",
     "crates/otf-fonts-layout",
+    "crates/otf-fonts-subset",
     "crates/otf-fonts",
 ]
 # cargo-fuzz needs its own workspace: it builds with sanitizer flags on nightly.
@@ -39,12 +40,16 @@ otf-fonts-shape = { version = "0.1.0", path = "crates/otf-fonts-shape" }
 # Without defaults: the facade chooses `complex-scripts` itself (Cargo 1.88
 # cannot turn off a workspace dependency's defaults in a member).
 otf-fonts-layout = { version = "0.1.0", path = "crates/otf-fonts-layout", default-features = false }
+otf-fonts-subset = { version = "0.1.0", path = "crates/otf-fonts-subset" }
 otf-fonts = { version = "0.1.0", path = "crates/otf-fonts" }
 
 # Fontations. `skrifa` re-exports nothing we expose (P3); `read-fonts` is named
 # directly for the table directory and collections.
 read-fonts = { version = "=0.47.0", default-features = false }
 skrifa = { version = "=0.50.0", default-features = false }
+# Subsetting: Fontations' port of HarfBuzz's hb-subset, on the same
+# read-fonts and skrifa (Q-03, D20).
+skera = { version = "=0.10.0", default-features = false }
 # Shaping. Its `icu` feature stays off: it carries its own Unicode tables.
 harfrust = { version = "=0.16.2", default-features = false }
 

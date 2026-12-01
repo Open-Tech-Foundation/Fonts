@@ -67,6 +67,24 @@ versioning: [SemVer](https://semver.org/).
   17 `BidiCharacterTest.txt` runs as a test when fetched (D14).
 - External corpus (`corpus/sources.tsv`, `tsr corpus:fetch`) and the F1
   acceptance check against fontTools (`tsr fonttools`, D11).
+- **otf-fonts-subset:** `subset` keeps a `GlyphSet` of a font (TrueType,
+  OpenType/CFF including CID fonts, CFF2) through Fontations' `skera`, and
+  returns the font file, the old → new glyph map, `to_unicode` text and
+  advance widths for PDF embedding. Refuses fonts whose `fsType` forbids
+  subset embedding (`Error::NotEmbeddable`, overridable with
+  `ignore_embedding_permissions`), glyphs outside the font and fonts without
+  outlines; a panic inside the subsetter becomes `Error::Subset`. Options:
+  hinting, layout tables, retained glyph IDs, desubroutinized CFF (D20).
+- **otf-fonts-subset:** `subset` fuzz target, with five skera 0.10 panics
+  it found kept as seeds and replayed by a test (D20), and the F4 acceptance check
+  `tsr subset`: every subset passes the OpenType Sanitizer, reads in
+  fontTools with the same outlines, advances and cmap, and keeps the same
+  glyphs with the same IDs as hb-subset (D21).
+- **otf-fonts-layout:** `Layout::glyph_texts` gives each glyph its font and
+  the text it stands for (the cluster's text on its first glyph), for a PDF
+  `ToUnicode` map or a subset's `GlyphSet`.
+- **otf-fonts:** `subset` feature (default on), re-exporting
+  `otf-fonts-subset` with its error as `SubsetError`.
 
 ### Changed
 - ICU4X 2.4 (Unicode 18): `icu_properties ~2.4`, `icu_segmenter =2.4.0`

@@ -272,3 +272,60 @@ depending on both `otf-fonts` and `turso_core` 0.8.3 resolves to one ICU
   of text, a doubled Myanmar vowel sign): UAX #14 leaves SA to dictionaries.
   `BidiCharacterTest.txt` matches on all 91,707 lines, levels and order.
   The golden layouts, HarfBuzz parity and fontTools checks are unchanged.
+
+## D20: Subsetting with `skera` 0.10, behind a panic guard
+Closes Q-03. `otf-fonts-subset` wraps `skera =0.10.0`, Fontations' port of
+hb-subset, on the same `read-fonts` 0.47 and `skrifa` 0.50 pins. It brings
+`write-fonts` 0.56, `hashbrown`, `foldhash`, `thiserror` and `log` (MIT /
+Apache-2.0 / Zlib, all on the allowlist); it has no `unsafe` and builds on
+Rust 1.88. None of its types reach our API (P3).
+- **Defaults are for embedding.** A document has already shaped its text,
+  so `GSUB`, `GPOS`, `GDEF`, `BASE`, `MATH` and `JSTF` are dropped and there
+  is no layout or bidi-mirroring closure: exactly the glyphs asked for, plus
+  `.notdef` and what they need (composite components, `seac` accents).
+  Everything else is hb-subset's default (tables, names 0–6 in English,
+  hinting kept). `SubsetOptions::layout` restores web-font behaviour.
+- **Text for `ToUnicode` comes from shaping**, not from reversing `cmap`:
+  `GlyphSet` records the text each glyph stands for, and
+  `Layout::glyph_texts` gives each cluster's text to its first glyph and
+  `""` to the rest. A glyph added without text falls back to `cmap`.
+- **`fsType` is honoured** (R4): restricted, no-subsetting and bitmap-only
+  fonts are `Error::NotEmbeddable`; `ignore_embedding_permissions` is the
+  explicit, documented override. A font with no `OS/2` states no restriction.
+- **Panic guard.** Fuzzing found five panics in skera 0.10 on damaged fonts
+  within minutes: an `expect` on a missing `maxp` (`lib.rs:1251`), an
+  `unwrap` on the glyph map when `cmap` points outside the font
+  (`lib.rs:650`), and integer overflows in `cmap` format 4 and 12 handling
+  (`cmap.rs:1346`, `cmap.rs:1380`) and in simple-glyph end points
+  (`glyf_loca.rs:260`). The overflows panic only with overflow checks, which
+  ES-Runtime enables in release. So `subset` runs skera under
+  `catch_unwind` and returns `Error::Subset`; that needs `panic = "unwind"`
+  (Rust's default, and what ES-Runtime, PDF and Pixels use). A missing
+  `maxp` is caught before skera runs. The five reproducers are seeds in
+  `fuzz/seeds/subset/skera-*`, replayed by a test. The `subset` fuzz target
+  lets panics from skera's source unwind to the guard and aborts on every
+  other panic, so it still finds stack overflows, hangs, memory blow-ups and
+  bugs in our code. Each skera bug should be reported upstream and the guard
+  kept even after fixes.
+- **Variable fonts stay variable.** skera 0.10 has no instancer (hb-subset's
+  `pin_axis_location`), so a subset of a variable font keeps its variations
+  and its widths are at the default location. PDF viewers draw the default
+  instance, so a PDF using a non-default instance needs an instancer first:
+  later work, when a consumer asks.
+
+## D21: F4 acceptance
+`tsr subset` (`scripts/check-subset.py`) subsets every font in the corpus,
+each with two glyph selections (sample text across scripts; every n-th glyph
+and `.notdef`) and five option sets (default, no hinting, retained IDs,
+layout tables, desubroutinized CFF). Every subset must pass the OpenType
+Sanitizer (OTS 9.2; every original passes), read in fontTools 4.69 with
+every table decompiled, draw every kept glyph with the original's outline at
+the default location and each axis's extremes, keep each advance (and report
+it in `widths`), map every kept character to its glyph's new ID, give each
+requested glyph its `cmap` character as `to_unicode` text, and keep the same
+glyphs with the same new IDs as hb-subset (HarfBuzz 15 through uharfbuzz,
+same request and flags). Result: 218 subsets of 22 fonts and collection members (Noto Sans static
+and variable across seven scripts, Source Sans 3 and Source Serif 4 in CFF,
+TrueType and CFF2, CID-keyed Noto Sans JP, Cantarell CFF2, and two
+collections), no failures. A damaged subset is rejected by OTS, so the check
+bites. PDF creation itself is gated in the PDF repo.

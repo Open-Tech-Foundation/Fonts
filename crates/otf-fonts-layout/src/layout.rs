@@ -108,6 +108,51 @@ impl Layout {
             .flat_map(|line| &line.runs)
             .flat_map(|run| run.glyphs.iter().map(move |g| (run.font, g)))
     }
+
+    /// Every glyph with the index of its font and the text it stands for, in
+    /// drawing order: what a PDF `ToUnicode` map, or the glyph set of a font
+    /// subset, needs. `text` is the text that was laid out.
+    ///
+    /// The first glyph of each cluster carries the cluster's text (a `ﬁ`
+    /// ligature carries `"fi"`); the cluster's other glyphs carry
+    /// `Some("")`, so the text is not repeated. The ellipsis and tabs (drawn
+    /// with the space glyph) carry `None`: their text is the glyph's own
+    /// character.
+    pub fn glyph_texts<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = (usize, GlyphId, Option<&'a str>)> + 'a {
+        self.lines
+            .iter()
+            .flat_map(|line| &line.runs)
+            .flat_map(move |run| run_texts(run, text))
+    }
+}
+
+/// [`Layout::glyph_texts`] for one run.
+fn run_texts<'a>(run: &PositionedRun, text: &'a str) -> Vec<(usize, GlyphId, Option<&'a str>)> {
+    let mut starts: Vec<usize> = run.glyphs.iter().map(|g| g.cluster as usize).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    let mut seen = vec![false; starts.len()];
+    run.glyphs
+        .iter()
+        .map(|g| {
+            let cluster = g.cluster as usize;
+            let found = if run.ellipsis {
+                None
+            } else {
+                starts.binary_search(&cluster).ok()
+            };
+            let slice = found.and_then(|i| {
+                let end = starts.get(i + 1).copied().unwrap_or(run.range.end);
+                let slice = text.get(cluster..end).filter(|s| !s.starts_with('\t'))?;
+                let first = seen.get_mut(i).map(|s| !std::mem::replace(s, true));
+                Some(if first == Some(true) { slice } else { "" })
+            });
+            (run.font, g.id, slice)
+        })
+        .collect()
 }
 
 /// Lays out `text` with fallback across `stack`, in order of preference.

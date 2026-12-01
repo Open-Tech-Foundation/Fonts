@@ -19,7 +19,10 @@
 > no `unsafe`, and a malformed font is an error, never a panic.
 
 ```rust
-use otf_fonts::{Align, Font, LayoutOptions, ShapeOptions, Shaper, Tag, Variations, layout, shape_text};
+use otf_fonts::{
+    Align, Font, GlyphSet, LayoutOptions, ShapeOptions, Shaper, SubsetOptions, Tag, Variations,
+    layout, shape_text, subset,
+};
 
 let load = |path: &str| -> Result<Font, Box<dyn std::error::Error>> {
     Ok(Font::from_bytes(std::fs::read(path)?.into(), 0)?)
@@ -34,10 +37,22 @@ println!("{} runs, {} wide", shaped.runs.len(), shaped.width());
 
 // Wrap a paragraph into a justified box of at most three lines.
 let options = LayoutOptions::new(16.0).width(240.0).align(Align::Justify).max_lines(3, "…");
-let block = layout(&stack, "Thank you for your order — நன்றி. Payment is due in 30 days.", &options)?;
+let text = "Thank you for your order — நன்றி. Payment is due in 30 days.";
+let block = layout(&stack, text, &options)?;
 for line in &block.lines {
     println!("line at y={}: {} runs", line.baseline, line.runs.len());
 }
+
+// Subset the Tamil font to the glyphs drawn, for embedding in a PDF.
+let mut used = GlyphSet::new();
+for (_, glyph, text) in block.glyph_texts(text).filter(|g| g.0 == 1) {
+    match text {
+        Some(text) => used.insert_text(glyph, text),
+        None => used.insert(glyph),
+    }
+}
+let tamil_subset = subset(&tamil, &used, &SubsetOptions::new())?;
+println!("{} bytes, {} glyphs", tamil_subset.data.len(), tamil_subset.glyph_count());
 
 // Outlines as SVG path data.
 let instance = latin.instance(16.0, &bold)?;
@@ -47,12 +62,15 @@ println!("{}", instance.path(a)?.to_svg(2));
 
 Text is split by direction, script and font and each run shaped as HarfBuzz
 would; paragraphs wrap at Unicode line-break opportunities, with bidi
-reordering per line. Characters no font covers are reported, not dropped. Fonts, shapers and
-instances are immutable and can be shared across threads.
+reordering per line. Characters no font covers are reported, not dropped.
+Subsets keep the glyphs a document draws, with the glyph map, `ToUnicode`
+text and widths a PDF needs, and honour the font's embedding rights. Fonts,
+shapers and instances are immutable and can be shared across threads.
 
 > [!NOTE]
-> **In development, not yet released.** Loading, outlines (F1) and shaping
-> (F2) and paragraph layout (F3) are done; subsetting (F4) is next. The API can change before 1.0. See the
+> **In development, not yet released.** Loading and outlines (F1), shaping
+> (F2), paragraph layout (F3) and subsetting (F4) are done; system fonts (F5)
+> are next. The API can change before 1.0. See the
 > [changelog](https://github.com/Open-Tech-Foundation/Fonts/blob/main/CHANGELOG.md).
 
 ## Why Fonts
@@ -62,7 +80,7 @@ instances are immutable and can be shared across threads.
 | 🧩 **One font stack for the ecosystem** | PDF, 2D-Engine, Pixels and ES-Runtime all get fonts from here, so there is one parser, one shaper and one version of each in every build. |
 | 🦀 **Pure Rust** | No FreeType, HarfBuzz or fontconfig; builds the same on every platform. |
 | 🔒 **Safe on hostile input** | `unsafe` is forbidden; malformed fonts are errors, never panics; every target is fuzzed. |
-| 🧪 **Checked against references** | Every glyph outline, metric and cmap is compared with fontTools, shaping with HarfBuzz, and bidi with Unicode's conformance tests. |
+| 🧪 **Checked against references** | Every glyph outline, metric and cmap is compared with fontTools, shaping and subsetting with HarfBuzz, subsets with the OpenType Sanitizer, and bidi and line breaking with Unicode's conformance tests. |
 | 📦 **Stable types** | Our own types at the API, so a Fontations upgrade is a release here, not a breaking change for you. |
 
 ## Compared with other libraries
@@ -104,6 +122,7 @@ cargo add otf-fonts
 | `shape` (default) | Shaping, itemization, bidi and fallback (`otf-fonts-shape`) |
 | `layout` (default) | Paragraph layout: line breaking, wrapping, alignment, ellipsis (`otf-fonts-layout`) |
 | `complex-scripts` (default) | Dictionary line breaking for Thai, Lao, Khmer and Myanmar (adds ICU dictionary data) |
+| `subset` (default) | Subsetting for embedding (`otf-fonts-subset`) |
 
 Requires Rust 1.88+.
 
@@ -123,7 +142,8 @@ Requires Rust 1.88+.
 | `ShapeOptions`, `Feature`, `Direction` | Size, OpenType features, base direction, script and language |
 | `ShapedText`, `GlyphRun`, `Glyph` | Runs in logical and visual order, positioned glyphs, uncovered text |
 | `layout`, `LayoutOptions`, `Align`, `LineHeight` | Wrap a paragraph to a width, align or justify it, cut it with an ellipsis |
-| `Layout`, `Line`, `PositionedRun`, `PositionedGlyph` | Lines with baselines and metrics; glyphs at their final positions |
+| `Layout`, `Line`, `PositionedRun`, `PositionedGlyph` | Lines with baselines and metrics; glyphs at their final positions; `glyph_texts` for what each glyph stands for |
+| `subset`, `GlyphSet`, `SubsetOptions`, `Subset` | Keep the glyphs used; get the font file, old → new glyph map, `ToUnicode` text and widths |
 
 ## Crates
 
@@ -133,7 +153,7 @@ Requires Rust 1.88+.
 | [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations | F1, done |
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, script itemization, bidi, fallback | F2, done |
 | [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraphs: line breaking, wrapping, alignment, ellipsis | F3, done |
-| `otf-fonts-subset` | Subsetting for embedding | F4 |
+| [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding | F4, done |
 | `otf-fonts-system` | Optional system font discovery | F5 |
 | `otf-fonts-woff` | WOFF and WOFF2 decoding | F6 |
 
@@ -164,6 +184,7 @@ tsr ci            # fmt, clippy, readmes, tests, docs
 tsr corpus:fetch  # the external test corpus, at pinned commits
 tsr fonttools     # compare everything read with fontTools (needs fonttools)
 tsr harfbuzz      # compare shaping with HarfBuzz (needs uharfbuzz)
+tsr subset        # check subsets with OTS, fontTools and hb-subset
 tsr fuzz          # a short run of every fuzz target (nightly + cargo-fuzz)
 tsr msrv          # build on Rust 1.88
 tsr deny          # licences, advisories and the single Fontations pin

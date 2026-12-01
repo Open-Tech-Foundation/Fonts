@@ -230,3 +230,53 @@ fn thai_breaks_between_words_without_spaces() {
     // every line ends at a word boundary.
     assert_eq!(lines, ["ภาษาไทยเป็น", "ภาษาที่ไม่มี", "การเว้นวรรค", "ระหว่างคำ"]);
 }
+
+#[test]
+fn glyph_texts_spell_out_each_line() {
+    let stack = stack();
+    for text in SAMPLES {
+        for width in [80.0, 250.0] {
+            let block = layout(&stack, text, &LayoutOptions::new(16.0).width(width)).unwrap();
+            let mut glyphs = block.glyph_texts(text);
+            for line in &block.lines {
+                // The non-empty texts, in logical order, are the line's
+                // content less its tabs.
+                let mut pieces: Vec<(u32, &str)> = Vec::new();
+                for run in &line.runs {
+                    for g in &run.glyphs {
+                        let (font, id, piece) = glyphs.next().unwrap();
+                        assert_eq!((font, id), (run.font, g.id));
+                        if let Some(piece) = piece.filter(|p| !p.is_empty()) {
+                            pieces.push((g.cluster, piece));
+                        }
+                    }
+                }
+                pieces.sort_by_key(|p| p.0);
+                let joined: String = pieces.iter().map(|p| p.1).collect();
+                let want: String = text[line.content.clone()].replace('\t', "");
+                assert_eq!(joined, want, "{text:?} at {width}");
+            }
+            assert!(glyphs.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn glyph_texts_of_clusters_and_ellipsis() {
+    let stack = stack();
+    // Tamil "கொ" is one cluster drawn with two glyphs (ெ before க, then ா):
+    // one carries the text, the other carries none.
+    let block = layout(&stack, "கொ", &LayoutOptions::new(16.0)).unwrap();
+    let texts: Vec<Option<&str>> = block.glyph_texts("கொ").map(|g| g.2).collect();
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    assert_eq!(texts.iter().filter(|t| **t == Some("கொ")).count(), 1);
+    assert_eq!(texts.iter().filter(|t| **t == Some("")).count(), 2);
+
+    // The ellipsis has no text of its own in the paragraph.
+    let options = LayoutOptions::new(16.0).width(60.0).no_wrap("…");
+    let text = "A line that is too long";
+    let block = layout(&stack, text, &options).unwrap();
+    let last = block.glyph_texts(text).last().unwrap();
+    assert_eq!(last.2, None);
+    assert!(block.lines[0].ellipsis);
+}

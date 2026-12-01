@@ -1,0 +1,20 @@
+[package]
+name = "otf-fonts-subset"
+description = "Subset fonts for embedding in PDF and other documents: keep the glyphs you used, get the old-to-new glyph map, ToUnicode text and widths. Honours fsType. Pure Rust."
+readme = "README.md"
+keywords = ["font", "subset", "pdf", "opentype", "truetype"]
+categories = ["text-processing"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+otf-fonts-core.workspace = true
+read-fonts = { workspace = true, features = ["std"] }
+skera.workspace = true
+
+[lints]
+workspace = true

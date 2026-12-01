@@ -1,0 +1,98 @@
+//! Subsets a font and writes the result and a JSON description of it.
+//!
+//! ```text
+//! cargo run -p otf-fonts-subset --example subset -- FONT OUT [options]
+//!   --index N          font in a collection (default 0)
+//!   --text TEXT        keep the glyphs TEXT maps to through cmap
+//!   --gids 1,2,5-9     keep these glyph IDs
+//!   --first N          keep the first N glyphs (fewer if the font has fewer)
+//!   --no-hinting --layout --retain-gids --desubroutinize
+//!   --ignore-fstype    subset even when fsType forbids it
+//! ```
+//!
+//! The JSON (printed to stdout) holds `glyph_map` ([[old, new], …]),
+//! `to_unicode` ({"new": text}) and `widths` (by new ID), which
+//! `scripts/check-subset.py` compares with fontTools and HarfBuzz.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fmt::Write as _;
+
+use otf_fonts_core::{Font, GlyphId};
+use otf_fonts_subset::{GlyphSet, SubsetOptions, subset};
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().expect("FONT");
+    let out = args.next().expect("OUT");
+    let mut index = 0;
+    let mut text = None;
+    let mut gids = Vec::new();
+    let mut first = 0;
+    let mut options = SubsetOptions::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--index" => index = args.next().unwrap().parse().unwrap(),
+            "--text" => text = args.next(),
+            "--gids" => gids.extend(parse_gids(&args.next().unwrap())),
+            "--first" => first = args.next().unwrap().parse().unwrap(),
+            "--no-hinting" => options.hinting = false,
+            "--layout" => options.layout = true,
+            "--retain-gids" => options.retain_gids = true,
+            "--desubroutinize" => options.desubroutinize = true,
+            "--ignore-fstype" => options.ignore_embedding_permissions = true,
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let font = Font::from_bytes(std::fs::read(&path).unwrap().into(), index).unwrap();
+    let mut glyphs = text
+        .map(|t| GlyphSet::from_text(&font, &t))
+        .unwrap_or_default();
+    glyphs.extend(gids.into_iter().map(GlyphId));
+    glyphs.extend((0..font.info().glyph_count.min(first)).map(GlyphId));
+    let result = match subset(&font, &glyphs, &options) {
+        Ok(result) => result,
+        Err(e) => {
+            eprintln!("{path}: {e}");
+            std::process::exit(2);
+        }
+    };
+    std::fs::write(&out, &result.data).unwrap();
+
+    let mut json = String::from("{\"glyph_map\": [");
+    for (i, (old, new)) in result.glyph_map().iter().enumerate() {
+        let sep = if i > 0 { ", " } else { "" };
+        write!(json, "{sep}[{}, {}]", old.0, new.0).unwrap();
+    }
+    json.push_str("], \"to_unicode\": {");
+    for (i, (glyph, text)) in result.to_unicode().enumerate() {
+        let sep = if i > 0 { ", " } else { "" };
+        write!(json, "{sep}\"{}\": \"", glyph.0).unwrap();
+        for ch in text.chars() {
+            match ch {
+                '"' | '\\' => write!(json, "\\{ch}").unwrap(),
+                c if u32::from(c) < 0x20 => write!(json, "\\u{:04x}", u32::from(c)).unwrap(),
+                c => json.push(c),
+            }
+        }
+        json.push('"');
+    }
+    json.push_str("}, \"widths\": [");
+    for (i, w) in result.widths().iter().enumerate() {
+        let sep = if i > 0 { ", " } else { "" };
+        write!(json, "{sep}{w}").unwrap();
+    }
+    writeln!(json, "], \"units_per_em\": {}}}", result.units_per_em).unwrap();
+    print!("{json}");
+}
+
+fn parse_gids(list: &str) -> Vec<u32> {
+    let mut gids = Vec::new();
+    for part in list.split(',').filter(|p| !p.is_empty()) {
+        match part.split_once('-') {
+            Some((a, b)) => gids.extend(a.parse::<u32>().unwrap()..=b.parse().unwrap()),
+            None => gids.push(part.parse().unwrap()),
+        }
+    }
+    gids
+}

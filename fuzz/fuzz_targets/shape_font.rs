@@ -33,6 +33,10 @@ fuzz_target!(|data: &[u8]| {
         for text in SAMPLES {
             let _ = shaper.shape(text, &options);
         }
-        let _ = shape_text(std::slice::from_ref(&shaper), SAMPLES.concat().as_str(), &options);
+        let _ = shape_text(
+            std::slice::from_ref(&shaper),
+            SAMPLES.concat().as_str(),
+            &options,
+        );
     }
 });

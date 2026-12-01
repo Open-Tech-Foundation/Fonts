@@ -79,6 +79,8 @@ reshaping.
 | [`otf-fonts`](https://crates.io/crates/otf-fonts) | The facade most users want |
 | [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations |
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, itemization, bidi, fallback |
+| [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraph layout |
+| [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding |
 
 ## License
 

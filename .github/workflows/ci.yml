@@ -115,6 +115,25 @@ jobs:
       # With BidiCharacterTest.txt fetched, the conformance test runs too.
       - run: tsr test
 
+  subset:
+    name: Subsets vs OTS, fontTools and hb-subset (external corpus)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: pip install fonttools uharfbuzz opentype-sanitizer
+      - uses: actions/cache@v4
+        with:
+          path: corpus/external
+          key: corpus-${{ hashFiles('corpus/sources.tsv', 'scripts/fetch-corpus.sh') }}
+      - uses: ./.github/actions/setup-tsr
+      - run: tsr corpus:fetch
+      - run: tsr subset
+
   fuzz:
     name: fuzz
     runs-on: ubuntu-latest

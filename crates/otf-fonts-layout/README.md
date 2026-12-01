@@ -58,7 +58,7 @@ each glyph's `y` is on its line's baseline.
 | `layout` | Lay out text across a font stack |
 | `LayoutOptions` | Size and shaping, width, alignment, line height, line limit, ellipsis, wrapping, tab size |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
-| `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text |
+| `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font each; glyphs at their final position |
 | `Error` | Shaping errors and invalid widths or spacing |
 
@@ -88,6 +88,7 @@ each glyph's `y` is on its line's baseline.
 | [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations |
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, itemization, bidi, fallback |
 | [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraph layout |
+| [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding |
 
 ## License
 
