@@ -1,0 +1,334 @@
+//! Shaping, itemization, bidi and fallback with the fonts in `corpus/fonts`.
+//!
+//! Exact glyph values come from HarfBuzz 15.0.0 (uharfbuzz 0.57) on the same
+//! files. The wider comparison is `scripts/check-harfbuzz.py`
+//! (`tsr harfbuzz`).
+
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use otf_fonts_core::{Font, GlyphId, Tag, Variations};
+use otf_fonts_shape::{Direction, Error, ShapeOptions, ShapedText, Shaper, shape_text};
+
+fn shaper(name: &str) -> Shaper {
+    let path = format!("{}/../../corpus/fonts/{name}", env!("CARGO_MANIFEST_DIR"));
+    let font = Font::from_bytes(std::fs::read(&path).unwrap().into(), 0).unwrap();
+    Shaper::new(&font, &Variations::new()).unwrap()
+}
+
+fn latin() -> Shaper {
+    shaper("Cantarell-VF.otf")
+}
+fn tamil() -> Shaper {
+    shaper("NotoSansTamil-Regular.ttf")
+}
+fn arabic() -> Shaper {
+    shaper("NotoSansArabic-Regular.ttf")
+}
+fn hebrew() -> Shaper {
+    shaper("NotoSansHebrew-Regular.ttf")
+}
+
+/// Glyphs as (id, cluster, x_advance) in design units.
+fn simple(glyphs: &[otf_fonts_shape::Glyph]) -> Vec<(u32, u32, i32)> {
+    glyphs
+        .iter()
+        .map(|g| (g.id.0, g.cluster, g.x_advance as i32))
+        .collect()
+}
+
+fn runs_text<'a>(shaped: &ShapedText, text: &'a str) -> Vec<(usize, &'a str, u8)> {
+    shaped
+        .runs
+        .iter()
+        .map(|r| (r.font, &text[r.range.clone()], r.level))
+        .collect()
+}
+
+#[test]
+fn single_runs_match_harfbuzz() {
+    let opts = ShapeOptions::new(1000.0);
+    // Tamil: ஸ + ் + ர + ீ forms one ligature.
+    assert_eq!(
+        simple(&tamil().shape("ஸ்ரீ", &opts).unwrap()),
+        [(163, 0, 1514)]
+    );
+    // Arabic lam-alef, right to left: glyphs in visual order. Clusters are
+    // byte offsets (2 bytes per Arabic letter); HarfBuzz agrees given UTF-8.
+    assert_eq!(
+        simple(&arabic().shape("لا", &opts).unwrap()),
+        [(10, 2, 363), (73, 0, 219)]
+    );
+    assert_eq!(
+        simple(&arabic().shape("سلام", &opts).unwrap()),
+        [(74, 6, 484), (11, 4, 379), (71, 2, 220), (37, 0, 784)]
+    );
+    // CFF2: the fi ligature, and turning it off.
+    assert_eq!(
+        simple(&latin().shape("fi AV", &opts).unwrap()),
+        [(489, 0, 586), (1109, 2, 220), (1, 3, 626), (222, 4, 603)]
+    );
+    let no_liga = opts.clone().feature(Tag::new(b"liga"), 0);
+    assert_eq!(
+        simple(&latin().shape("fi AV", &no_liga).unwrap()),
+        [
+            (311, 0, 340),
+            (324, 1, 246),
+            (1109, 2, 220),
+            (1, 3, 626),
+            (222, 4, 603)
+        ]
+    );
+}
+
+#[test]
+fn positions_scale_with_size() {
+    let big = latin().shape("fi AV", &ShapeOptions::new(1000.0)).unwrap();
+    let small = latin().shape("fi AV", &ShapeOptions::new(10.0)).unwrap();
+    for (b, s) in big.iter().zip(&small) {
+        assert_eq!(b.id, s.id);
+        assert!((b.x_advance / 100.0 - s.x_advance).abs() < 1e-4);
+    }
+}
+
+#[test]
+fn variations_change_advances() {
+    let path = format!(
+        "{}/../../corpus/fonts/Cantarell-VF.otf",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let font = Font::from_bytes(std::fs::read(path).unwrap().into(), 0).unwrap();
+    let regular = Shaper::new(&font, &Variations::new()).unwrap();
+    let bold = Shaper::new(&font, &Variations::new().set(Tag::new(b"wght"), 800.0)).unwrap();
+    let opts = ShapeOptions::new(1000.0);
+    let w = |s: &Shaper| -> f32 {
+        s.shape("Hamburg", &opts)
+            .unwrap()
+            .iter()
+            .map(|g| g.x_advance)
+            .sum()
+    };
+    assert!(w(&bold) > w(&regular), "{} vs {}", w(&bold), w(&regular));
+}
+
+#[test]
+fn fallback_splits_by_font_and_keeps_punctuation_with_its_run() {
+    let stack = [latin(), tamil(), arabic()];
+    let text = "Invoice 1042 — வணக்கம் — مرحبا!";
+    let shaped = shape_text(&stack, text, &ShapeOptions::new(12.0)).unwrap();
+    assert!(shaped.missing.is_empty());
+    let runs = runs_text(&shaped, text);
+    assert_eq!(runs[0], (0, "Invoice 1042 — ", 0));
+    // The dash and space after Tamil stay in the Tamil font, which has them.
+    assert_eq!(runs[1], (1, "வணக்கம் — ", 0));
+    assert_eq!(runs[2].0, 2);
+    assert_eq!(runs[2].2, 1, "Arabic is right to left");
+    assert_eq!(shaped.runs[1].script, Tag::new(b"Taml"));
+    assert_eq!(shaped.runs[2].script, Tag::new(b"Arab"));
+    // Every byte is in exactly one run, in order.
+    let mut at = 0;
+    for run in &shaped.runs {
+        assert_eq!(run.range.start, at);
+        at = run.range.end;
+    }
+    assert_eq!(at, text.len());
+}
+
+#[test]
+fn clusters_are_offsets_into_the_whole_text() {
+    let stack = [latin(), tamil()];
+    let text = "ab வணக்கம்";
+    let shaped = shape_text(&stack, text, &ShapeOptions::new(12.0)).unwrap();
+    let tamil_run = &shaped.runs[1];
+    let first = tamil_run.glyphs.first().unwrap().cluster as usize;
+    assert_eq!(first, tamil_run.range.start);
+    assert!(
+        tamil_run
+            .glyphs
+            .iter()
+            .all(|g| tamil_run.range.contains(&(g.cluster as usize)))
+    );
+    // Left to right: clusters never decrease.
+    assert!(
+        tamil_run
+            .glyphs
+            .windows(2)
+            .all(|w| w[0].cluster <= w[1].cluster)
+    );
+}
+
+#[test]
+fn bidi_levels_and_visual_order() {
+    let stack = [hebrew(), latin()];
+    // A Hebrew paragraph (base RTL) with an English phrase inside.
+    let text = "שלום abc עולם";
+    let shaped = shape_text(&stack, text, &ShapeOptions::new(12.0)).unwrap();
+    let logical: Vec<_> = runs_text(&shaped, text);
+    assert_eq!(logical[0], (0, "שלום ", 1));
+    assert_eq!(logical[1], (1, "abc", 2));
+    assert_eq!(logical[2], (0, " עולם", 1));
+    // Displayed right to left: the last Hebrew word comes first from the left.
+    let visual: Vec<&str> = shaped
+        .visual_runs()
+        .iter()
+        .map(|r| &text[r.range.clone()])
+        .collect();
+    assert_eq!(visual, [" עולם", "abc", "שלום "]);
+    assert_eq!(shaped.runs[0].direction(), Direction::RightToLeft);
+    assert_eq!(shaped.runs[1].direction(), Direction::LeftToRight);
+
+    // An English paragraph keeps the Hebrew word in place.
+    let text = "abc שלום def";
+    let shaped = shape_text(&[latin(), hebrew()], text, &ShapeOptions::new(12.0)).unwrap();
+    let visual: Vec<&str> = shaped
+        .visual_runs()
+        .iter()
+        .map(|r| &text[r.range.clone()])
+        .collect();
+    assert_eq!(visual, ["abc ", "שלום", " def"]);
+}
+
+#[test]
+fn forced_base_direction() {
+    let text = "abc";
+    let rtl = ShapeOptions::new(12.0).direction(Direction::RightToLeft);
+    let shaped = shape_text(&[latin()], text, &rtl).unwrap();
+    assert_eq!(shaped.runs[0].level, 2, "LTR text in an RTL paragraph");
+}
+
+#[test]
+fn uncovered_text_is_reported_not_dropped() {
+    let text = "a ทดสอบ b";
+    let shaped = shape_text(&[latin(), hebrew()], text, &ShapeOptions::new(12.0)).unwrap();
+    let thai = text.find('ท').unwrap();
+    let after = text.rfind(' ').unwrap();
+    assert_eq!(shaped.missing, vec![thai..after]);
+    let notdefs: usize = shaped
+        .runs
+        .iter()
+        .flat_map(|r| &r.glyphs)
+        .filter(|g| g.id == GlyphId::NOTDEF)
+        .count();
+    assert!(notdefs >= 1, "missing text still produces glyphs");
+}
+
+#[test]
+fn marks_fall_back_with_their_base() {
+    // Hebrew letters with points: the Latin font lacks both; the whole
+    // cluster goes to the Hebrew font.
+    let text = "x שָׁ";
+    let shaped = shape_text(&[latin(), hebrew()], text, &ShapeOptions::new(12.0)).unwrap();
+    let hebrew_run = shaped.runs.iter().find(|r| r.font == 1).unwrap();
+    assert_eq!(&text[hebrew_run.range.clone()], "שָׁ");
+    assert!(shaped.missing.is_empty());
+}
+
+#[test]
+fn empty_text_and_errors() {
+    let shaped = shape_text(&[latin()], "", &ShapeOptions::new(12.0)).unwrap();
+    assert!(shaped.runs.is_empty());
+    assert_eq!(shaped.width(), 0.0);
+    assert!(
+        latin()
+            .shape("", &ShapeOptions::new(12.0))
+            .unwrap()
+            .is_empty()
+    );
+
+    assert_eq!(
+        shape_text(&[], "abc", &ShapeOptions::new(12.0)).unwrap_err(),
+        Error::NoFonts
+    );
+    let mut opts = ShapeOptions::new(12.0);
+    opts.max_len = 2;
+    assert_eq!(
+        latin().shape("abc", &opts).unwrap_err(),
+        Error::TooLong { len: 3, max: 2 }
+    );
+    assert!(matches!(
+        latin().shape("abc", &ShapeOptions::new(f32::NAN)),
+        Err(Error::Font(otf_fonts_core::Error::InvalidSize(_)))
+    ));
+}
+
+#[test]
+fn width_is_the_sum_of_advances() {
+    let stack = [latin(), tamil()];
+    let shaped = shape_text(&stack, "ab வணக்கம்", &ShapeOptions::new(16.0)).unwrap();
+    let sum: f32 = shaped
+        .runs
+        .iter()
+        .flat_map(|r| &r.glyphs)
+        .map(|g| g.x_advance)
+        .sum();
+    assert!((shaped.width() - sum).abs() < 1e-3);
+    assert!(shaped.width() > 0.0);
+}
+
+#[test]
+fn shaper_is_send_sync_and_language_is_applied() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Shaper>();
+    assert_send_sync::<ShapedText>();
+    // An unknown language is ignored rather than an error.
+    let opts = ShapeOptions::new(12.0).language("not a language!");
+    assert!(latin().shape("abc", &opts).is_ok());
+}
+
+#[test]
+fn hostile_text_never_panics() {
+    let stack = [latin(), tamil(), arabic(), hebrew()];
+    let samples = [
+        "\u{202E}abc\u{202C}\u{2067}שלום\u{2069}",
+        "\u{200D}\u{200C}\u{FE0F}\u{0301}",
+        &"\u{0301}".repeat(500),
+        &"\u{202B}".repeat(200),
+        "\u{FFFF}\u{10FFFF}\u{E0001}",
+        "a\nb\r\nc\u{2029}ש",
+    ];
+    for text in samples {
+        let shaped = shape_text(&stack, text, &ShapeOptions::new(12.0)).unwrap();
+        let covered: usize = shaped.runs.iter().map(|r| r.range.len()).sum();
+        assert_eq!(covered, text.len(), "{text:?}");
+    }
+}
+
+#[test]
+fn many_paragraphs_stay_linear() {
+    // Bidi rule L1 runs per paragraph; it must not touch the whole text each
+    // time (that was quadratic).
+    let text = "a ש\n".repeat(40_000);
+    let start = std::time::Instant::now();
+    let shaped = shape_text(&[latin(), hebrew()], &text, &ShapeOptions::new(12.0)).unwrap();
+    assert!(!shaped.runs.is_empty());
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn plan_cache_never_mixes_settings() {
+    // One shaper, alternating features and directions: each result must
+    // match a fresh shaper's.
+    let shared = latin();
+    let on = ShapeOptions::new(1000.0);
+    let off = on.clone().feature(Tag::new(b"liga"), 0);
+    let rtl = on.clone().direction(Direction::RightToLeft);
+    for _ in 0..3 {
+        for opts in [&on, &off, &rtl] {
+            assert_eq!(
+                shared.shape("fi AV", opts).unwrap(),
+                latin().shape("fi AV", opts).unwrap()
+            );
+        }
+    }
+    // More combinations than the cache holds still shape correctly.
+    for value in 0..40u32 {
+        let opts = on.clone().feature(Tag::new(b"salt"), value);
+        assert_eq!(
+            shared.shape("fi", &opts).unwrap(),
+            latin().shape("fi", &opts).unwrap()
+        );
+    }
+}

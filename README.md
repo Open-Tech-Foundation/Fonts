@@ -4,7 +4,7 @@
 
 ***Load, shape, lay out and subset fonts: pure Rust, built for untrusted input***
 
-[crates.io](https://crates.io/crates/otf-fonts-core) | [Docs](https://docs.rs/otf-fonts-core) | [Plan](https://github.com/Open-Tech-Foundation/Fonts/blob/main/docs/00-proposal.md)
+[crates.io](https://crates.io/crates/otf-fonts) | [Docs](https://docs.rs/otf-fonts) | [Plan](https://github.com/Open-Tech-Foundation/Fonts/blob/main/docs/00-proposal.md)
 
 </div>
 
@@ -19,23 +19,32 @@
 > no `unsafe`, and a malformed font is an error, never a panic.
 
 ```rust
-use otf_fonts_core::{Font, Tag, Variations};
+use otf_fonts::{Font, ShapeOptions, Shaper, Tag, Variations, shape_text};
 
-let font = Font::from_bytes(std::fs::read("NotoSans[wdth,wght].ttf")?.into(), 0)?;
-println!("{:?} has {} glyphs", font.info().family, font.info().glyph_count);
+let load = |path: &str| -> Result<Font, Box<dyn std::error::Error>> {
+    Ok(Font::from_bytes(std::fs::read(path)?.into(), 0)?)
+};
+let (latin, tamil) = (load("NotoSans[wdth,wght].ttf")?, load("NotoSansTamil-Regular.ttf")?);
 
-let bold = font.instance(16.0, &Variations::new().set(Tag::new(b"wght"), 700.0))?;
-let a = font.glyph_id('A').ok_or("no A")?;
-println!("advance {:?}, path {}", bold.advance(a), bold.path(a)?.to_svg(2));
+// Shape mixed text with fallback: Latin first, Tamil for what it lacks.
+let bold = Variations::new().set(Tag::new(b"wght"), 700.0);
+let stack = [Shaper::new(&latin, &bold)?, Shaper::new(&tamil, &Variations::new())?];
+let shaped = shape_text(&stack, "Invoice 1042 — வணக்கம்", &ShapeOptions::new(16.0))?;
+println!("{} runs, {} wide", shaped.runs.len(), shaped.width());
+
+// Outlines as SVG path data.
+let instance = latin.instance(16.0, &bold)?;
+let a = latin.glyph_id('A').ok_or("no A")?;
+println!("{}", instance.path(a)?.to_svg(2));
 ```
 
-One `Instance` resolves the variation location once; metrics, advances and
-outlines from it are then cheap, and both `Font` and `Instance` can be shared
-across threads.
+Text is split by direction, script and font and each run shaped as HarfBuzz
+would; characters no font covers are reported, not dropped. Fonts, shapers and
+instances are immutable and can be shared across threads.
 
 > [!NOTE]
-> **In development, not yet released.** Phase F1 (load, inspect, outlines) is
-> under way; the API can change before 1.0. See the
+> **In development, not yet released.** Loading, outlines (F1) and shaping
+> (F2) are done; paragraph layout (F3) is next. The API can change before 1.0. See the
 > [changelog](https://github.com/Open-Tech-Foundation/Fonts/blob/main/CHANGELOG.md).
 
 ## Why Fonts
@@ -45,7 +54,7 @@ across threads.
 | 🧩 **One font stack for the ecosystem** | PDF, 2D-Engine, Pixels and ES-Runtime all get fonts from here, so there is one parser, one shaper and one version of each in every build. |
 | 🦀 **Pure Rust** | No FreeType, HarfBuzz or fontconfig; builds the same on every platform. |
 | 🔒 **Safe on hostile input** | `unsafe` is forbidden; malformed fonts are errors, never panics; every target is fuzzed. |
-| 🧪 **Checked against references** | Names, metrics, cmaps, advances and every glyph outline are compared with fontTools across a pinned corpus. |
+| 🧪 **Checked against references** | Every glyph outline, metric and cmap is compared with fontTools, shaping with HarfBuzz, and bidi with Unicode's conformance tests. |
 | 📦 **Stable types** | Our own types at the API, so a Fontations upgrade is a release here, not a breaking change for you. |
 
 ## Compared with other libraries
@@ -55,7 +64,8 @@ across threads.
 | **Written in** | Rust | C / C++ | Rust |
 | **Memory-safe** | Yes, no `unsafe` | No | Yes |
 | **Scope** | Load, shape, lay out, subset, match | Load, render, hint, shape, subset | Parse, outlines, shape |
-| **Paragraph layout and fallback** | Planned (F2, F3) | No | No |
+| **Font fallback and bidi** | Yes | No (left to the caller) | No |
+| **Paragraph layout** | Planned (F3) | No | No |
 | **API stability** | Own types, semver | Stable C ABI | Pre-1.0, changes often |
 | **Maturity** | New (0.x) | Decades | Production in Chrome |
 
@@ -78,8 +88,12 @@ switches over once Fonts is released.
 ## Install
 
 ```sh
-cargo add otf-fonts-core
+cargo add otf-fonts
 ```
+
+| Feature | Adds |
+| --- | --- |
+| `shape` (default) | Shaping, itemization, bidi and fallback (`otf-fonts-shape`) |
 
 Requires Rust 1.88+.
 
@@ -95,18 +109,21 @@ Requires Rust 1.88+.
 | `Metrics`, `Decoration` | Ascent, descent, line gap, x and cap height, underline and strikeout |
 | `Pen`, `Path`, `PathCommand` | Glyph outlines as path commands; `Path::to_svg` for SVG path data |
 | `GlyphId`, `Tag`, `Error` | Glyph indices, OpenType tags and the error type |
+| `Shaper`, `shape_text` | Shape one run with one font, or mixed text across a font stack |
+| `ShapeOptions`, `Feature`, `Direction` | Size, OpenType features, base direction, script and language |
+| `ShapedText`, `GlyphRun`, `Glyph` | Runs in logical and visual order, positioned glyphs, uncovered text |
 
 ## Crates
 
 | Crate | Role | Phase |
 | --- | --- | --- |
-| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations | F1, in progress |
-| `otf-fonts-shape` | Shaping, script itemization, bidi, fallback | F2 |
+| [`otf-fonts`](https://crates.io/crates/otf-fonts) | **Start here.** The facade over everything below, by feature | — |
+| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations | F1, done |
+| [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, script itemization, bidi, fallback | F2, done |
 | `otf-fonts-layout` | Paragraphs: line breaking, wrapping, alignment, ellipsis | F3 |
 | `otf-fonts-subset` | Subsetting for embedding | F4 |
 | `otf-fonts-system` | Optional system font discovery | F5 |
 | `otf-fonts-woff` | WOFF and WOFF2 decoding | F6 |
-| `otf-fonts` | **Start here** once released: the facade over everything above | With F2 |
 
 ## Design
 
@@ -134,6 +151,7 @@ Requires Rust 1.88+.
 tsr ci            # fmt, clippy, readmes, tests, docs
 tsr corpus:fetch  # the external test corpus, at pinned commits
 tsr fonttools     # compare everything read with fontTools (needs fonttools)
+tsr harfbuzz      # compare shaping with HarfBuzz (needs uharfbuzz)
 tsr fuzz          # a short run of every fuzz target (nightly + cargo-fuzz)
 tsr msrv          # build on Rust 1.88
 tsr deny          # licences, advisories and the single Fontations pin

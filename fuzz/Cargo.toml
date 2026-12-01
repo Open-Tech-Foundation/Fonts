@@ -15,10 +15,25 @@ cargo-fuzz = true
 # Dev-only fuzzing runtime, never shipped (DECISIONS.md D2).
 libfuzzer-sys = "0.4.13"
 otf-fonts-core = { path = "../crates/otf-fonts-core" }
+otf-fonts-shape = { path = "../crates/otf-fonts-shape" }
 
 [[bin]]
 name = "load"
 path = "fuzz_targets/load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shape_font"
+path = "fuzz_targets/shape_font.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shape_text"
+path = "fuzz_targets/shape_text.rs"
 test = false
 doc = false
 bench = false

@@ -15,9 +15,9 @@ target="$(rustc +nightly -vV | sed -n 's/^host: //p')"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/fuzz"
 
-for fuzz_target in load; do
-    mkdir -p "corpus/$fuzz_target"
+for fuzz_target in load shape_font shape_text; do
+    mkdir -p "corpus/$fuzz_target" "seeds/$fuzz_target"
     cargo +nightly fuzz run --target "$target" "$fuzz_target" \
-        "corpus/$fuzz_target" "$root/corpus/fonts" \
+        "corpus/$fuzz_target" "$root/corpus/fonts" "seeds/$fuzz_target" \
         -- -max_total_time="$seconds" -rss_limit_mb=2048
 done

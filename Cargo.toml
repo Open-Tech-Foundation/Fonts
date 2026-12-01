@@ -11,6 +11,8 @@
 resolver = "3"
 members = [
     "crates/otf-fonts-core",
+    "crates/otf-fonts-shape",
+    "crates/otf-fonts",
 ]
 # cargo-fuzz needs its own workspace: it builds with sanitizer flags on nightly.
 exclude = ["fuzz"]
@@ -32,11 +34,23 @@ authors = ["Open Tech Foundation <https://opentechf.org> and its contributors"]
 [workspace.dependencies]
 # Internal crates.
 otf-fonts-core = { version = "0.1.0", path = "crates/otf-fonts-core" }
+otf-fonts-shape = { version = "0.1.0", path = "crates/otf-fonts-shape" }
+otf-fonts = { version = "0.1.0", path = "crates/otf-fonts" }
 
 # Fontations. `skrifa` re-exports nothing we expose (P3); `read-fonts` is named
 # directly for the table directory and collections.
 read-fonts = { version = "=0.47.0", default-features = false }
 skrifa = { version = "=0.50.0", default-features = false }
+# Shaping. Its `icu` feature stays off: it carries its own Unicode tables.
+harfrust = { version = "=0.16.2", default-features = false }
+
+# Unicode properties and segmentation (ICU4X). `~2.2`, not an exact pin:
+# ES-Runtime reaches ICU through icu_collator, which requires `~2.2.0`, so this
+# unifies with it instead of adding a second ICU and Unicode version (D12).
+icu_properties = { version = "~2.2", default-features = false }
+icu_segmenter = { version = "~2.2", default-features = false }
+# The Unicode Bidirectional Algorithm (UAX #9), fed ICU's bidi classes (D12).
+unicode-bidi = { version = "=0.3.18", default-features = false }
 
 [workspace.lints.rust]
 missing_docs = "deny"

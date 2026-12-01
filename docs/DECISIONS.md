@@ -116,3 +116,54 @@ TrueType, CFF2 and TrueType variable); Source Serif 4. There is no small,
 freely licensed collection to fetch, so the check builds a `.ttc` and an
 `.otc` with fontTools, tables shared between members. The Rust side is the
 `dump` example, so the comparison runs the public API.
+
+## D12: Unicode data from ICU4X `~2.2`; bidi from `unicode-bidi`
+Added to the allowlist (D2) for F2:
+- `icu_properties` and `icu_segmenter` `~2.2` (Unicode 17 data): script,
+  script extensions, bidi class, default-ignorable, grapheme clusters, and
+  line breaks in F3. Pinned with `~2.2` rather than exactly: ES-Runtime
+  reaches ICU through `icu_collator`, which requires `icu_properties ~2.2.0`,
+  so a newer minor here would put two ICU generations, with two Unicode
+  versions, into its build.
+- `unicode-bidi` 0.3.18 (Servo; MIT/Apache-2.0; no required dependencies) for
+  the Unicode Bidirectional Algorithm, which ICU4X does not provide. Its
+  input is text, not a binary format, so it is not on the primary attack
+  surface; it has no RustSec advisories and one sound `unsafe` block (a
+  `repr(transparent)` slice cast). It runs on ICU's bidi classes through
+  `icu_properties`' `unicode_bidi` adapter, so every Unicode property comes
+  from one version; bracket pairs come from its own small table.
+- `harfrust` keeps its `icu` feature off and uses its own Unicode tables.
+
+## D13: Itemization and fallback rules
+`shape_text` splits text into runs of one bidi level, script and font:
+- **Bidi:** UAX #9, each paragraph treated as one line (rule L1 applied per
+  paragraph; F3 re-applies it per broken line). Base direction from
+  `ShapeOptions::direction`, else the first strong character, else LTR.
+- **Script:** Common and Inherited characters take the previous script when
+  it is at the same bidi level, else the next real script, so a space
+  between an embedded phrase and the text around it joins the text around it.
+- **Font:** per grapheme cluster, the first font in the stack covering every
+  visible character (default-ignorables, controls and format characters need
+  not be covered). Clusters of only Common/Inherited characters prefer the
+  previous cluster's font at the same level, so spaces and punctuation do not
+  split a run; otherwise the CSS rule applies (first font in the list). A
+  cluster no font covers fully goes to the first font covering its first
+  visible character, so marks stay with their base; if none, it is listed in
+  `ShapedText::missing` and shaped as `.notdef`.
+- **Context:** each run is shaped with up to 5 characters on each side, as
+  HarfBuzz keeps.
+`Shaper::shape`, a single run, guesses direction and script exactly as
+HarfBuzz's `guess_segment_properties` does (direction from the script), so it
+matches `hb-shape` on the same text.
+
+## D14: F2 acceptance
+`scripts/check-harfbuzz.py` (`tsr harfbuzz`, its own CI job) shapes cases in
+Latin (TrueType, CFF, CFF2 and TrueType variable; ligatures, kerning, `liga`
+off, `smcp`, Serbian `locl`), Tamil, Devanagari, Arabic (joining, lam-alef,
+digits), Hebrew with points, Thai and Japanese, plus four mixed-script
+fallback cases, and requires glyph IDs, clusters, advances and offsets to be
+identical to HarfBuzz 15 (uharfbuzz). Mixed cases reshape each of our runs
+with HarfBuzz from the same substring and context, so itemization's choices
+are checked too. The Unicode 17 `BidiCharacterTest.txt`, fetched with a
+pinned SHA-256, runs as a unit test through the same bidi path: all 91,707
+lines match. Noto Sans JP joins the fetched corpus for CJK.

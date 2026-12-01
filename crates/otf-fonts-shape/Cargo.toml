@@ -1,0 +1,23 @@
+[package]
+name = "otf-fonts-shape"
+description = "Shape text with font fallback: script itemization, bidi (UAX #9) and HarfBuzz-compatible shaping. Pure Rust."
+readme = "README.md"
+keywords = ["font", "shaping", "text", "bidi", "harfbuzz"]
+categories = ["text-processing"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+otf-fonts-core.workspace = true
+read-fonts = { workspace = true, features = ["std"] }
+harfrust = { workspace = true, features = ["std"] }
+icu_properties = { workspace = true, features = ["compiled_data", "unicode_bidi"] }
+icu_segmenter = { workspace = true, features = ["compiled_data"] }
+unicode-bidi = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

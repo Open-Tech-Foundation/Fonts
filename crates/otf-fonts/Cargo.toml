@@ -1,0 +1,24 @@
+[package]
+name = "otf-fonts"
+description = "Fonts for Rust: load, inspect, outline and shape text with fallback, bidi and HarfBuzz-compatible shaping. Pure Rust, built for untrusted input."
+readme = "../../README.md"
+keywords = ["font", "opentype", "shaping", "text", "truetype"]
+categories = ["text-processing", "parser-implementations"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+default = ["shape"]
+# Shaping, itemization, bidi and fallback (otf-fonts-shape).
+shape = ["dep:otf-fonts-shape"]
+
+[dependencies]
+otf-fonts-core.workspace = true
+otf-fonts-shape = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -61,9 +61,10 @@ more than `cmap` and `glyf`, still loads and answers what it can.
 
 | Crate | Role |
 | --- | --- |
+| [`otf-fonts`](https://crates.io/crates/otf-fonts) | The facade most users want |
 | [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations |
-| `otf-fonts-shape`, `-layout`, `-subset`, `-system`, `-woff` | Shaping, paragraph layout, subsetting, system fonts, web fonts (planned) |
-| `otf-fonts` | The facade most users will want (planned) |
+| [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, itemization, bidi, fallback |
+| `otf-fonts-layout`, `-subset`, `-system`, `-woff` | Paragraph layout, subsetting, system fonts, web fonts (planned) |
 
 Built on [Fontations](https://github.com/googlefonts/fontations); none of its
 types appear in this API.

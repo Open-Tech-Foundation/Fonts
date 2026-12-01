@@ -35,5 +35,16 @@ versioning: [SemVer](https://semver.org/).
   `Error::NoOutline` for glyphs with nothing to draw.
 - **otf-fonts-core:** `load` fuzz target, drawing outlines and advances at the
   default instance and each axis's extremes.
+- **otf-fonts-shape:** `Shaper` shapes a run with HarfRust at a variation
+  location; `shape_text` splits mixed text by bidi level (UAX #9 with ICU
+  data), script (UAX #24) and font (first font in the stack covering each
+  grapheme cluster) and shapes each run with its neighbours as context.
+  `ShapedText::visual_runs` orders runs for display; uncovered text is
+  listed in `ShapedText::missing` (D12–D14).
+- **otf-fonts:** the facade: `otf-fonts-core` at the top level, shaping behind
+  the default `shape` feature.
+- **otf-fonts-shape:** `shape_font` and `shape_text` fuzz targets.
+- F2 acceptance: `tsr harfbuzz` compares shaping with HarfBuzz; the Unicode
+  17 `BidiCharacterTest.txt` runs as a test when fetched (D14).
 - External corpus (`corpus/sources.tsv`, `tsr corpus:fetch`) and the F1
   acceptance check against fontTools (`tsr fonttools`, D11).
