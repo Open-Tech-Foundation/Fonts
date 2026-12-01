@@ -18,6 +18,7 @@ otf-fonts-core = { path = "../crates/otf-fonts-core" }
 otf-fonts-shape = { path = "../crates/otf-fonts-shape" }
 otf-fonts-layout = { path = "../crates/otf-fonts-layout" }
 otf-fonts-subset = { path = "../crates/otf-fonts-subset" }
+otf-fonts-system = { path = "../crates/otf-fonts-system", default-features = false }
 
 [[bin]]
 name = "load"
@@ -50,6 +51,13 @@ bench = false
 [[bin]]
 name = "subset"
 path = "fuzz_targets/subset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "probe"
+path = "fuzz_targets/probe.rs"
 test = false
 doc = false
 bench = false

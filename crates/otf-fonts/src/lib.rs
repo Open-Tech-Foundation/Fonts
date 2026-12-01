@@ -13,6 +13,11 @@
 //! [`SubsetError`]. All are on by default, with `complex-scripts`
 //! (dictionary line breaking for Thai, Lao, Khmer and Myanmar).
 //!
+//! Font matching ([`Collection`], [`Query`]) is always there. Two features
+//! are off by default: `system` adds `add_system_fonts`, which finds the
+//! fonts installed on the machine, and `bundled-fallback` compiles in three
+//! Noto fonts (`add_bundled_fonts`) for machines with none.
+//!
 //! ```no_run
 //! use otf_fonts::{Font, ShapeOptions, Shaper, Variations, shape_text};
 //!
@@ -25,6 +30,8 @@
 
 pub use otf_fonts_core::*;
 
+#[cfg(feature = "bundled-fallback")]
+pub use otf_fonts_bundled::add_to as add_bundled_fonts;
 #[cfg(feature = "layout")]
 pub use otf_fonts_layout::{
     Align, Error as LayoutError, Layout, LayoutOptions, Line, LineHeight, PositionedGlyph,
@@ -37,3 +44,8 @@ pub use otf_fonts_shape::{
 };
 #[cfg(feature = "subset")]
 pub use otf_fonts_subset::{Error as SubsetError, GlyphSet, Subset, SubsetOptions, subset};
+#[cfg(feature = "system")]
+pub use otf_fonts_system::{
+    FileSource, Report as ScanReport, ScanOptions, add_fonts_in, add_system_fonts, font_dirs,
+    set_generic_families,
+};

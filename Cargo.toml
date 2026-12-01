@@ -14,6 +14,8 @@ members = [
     "crates/otf-fonts-shape",
     "crates/otf-fonts-layout",
     "crates/otf-fonts-subset",
+    "crates/otf-fonts-bundled",
+    "crates/otf-fonts-system",
     "crates/otf-fonts",
 ]
 # cargo-fuzz needs its own workspace: it builds with sanitizer flags on nightly.
@@ -41,6 +43,8 @@ otf-fonts-shape = { version = "0.1.0", path = "crates/otf-fonts-shape" }
 # cannot turn off a workspace dependency's defaults in a member).
 otf-fonts-layout = { version = "0.1.0", path = "crates/otf-fonts-layout", default-features = false }
 otf-fonts-subset = { version = "0.1.0", path = "crates/otf-fonts-subset" }
+otf-fonts-bundled = { version = "0.1.0", path = "crates/otf-fonts-bundled" }
+otf-fonts-system = { version = "0.1.0", path = "crates/otf-fonts-system", default-features = false }
 otf-fonts = { version = "0.1.0", path = "crates/otf-fonts" }
 
 # Fontations. `skrifa` re-exports nothing we expose (P3); `read-fonts` is named

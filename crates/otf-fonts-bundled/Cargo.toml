@@ -1,0 +1,20 @@
+[package]
+name = "otf-fonts-bundled"
+description = "Fallback fonts compiled into the binary (Noto Sans, Noto Sans Tamil, Noto Sans Arabic), so text renders where no fonts are installed. Part of otf-fonts."
+readme = "README.md"
+keywords = ["font", "fallback", "noto", "embedded"]
+categories = ["text-processing"]
+# The code is Apache-2.0; the fonts in fonts/ are OFL-1.1 (fonts/OFL.txt).
+license = "Apache-2.0 AND OFL-1.1"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+include = ["src/**", "fonts/**", "README.md", "Cargo.toml"]
+
+[dependencies]
+otf-fonts-core.workspace = true
+
+[lints]
+workspace = true

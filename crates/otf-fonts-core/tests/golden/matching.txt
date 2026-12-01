@@ -1,0 +1,137 @@
+# CSS Fonts 4 §5.2 step 4 font matching: golden table.
+#
+# `faces NAME: LABEL WEIGHT WIDTH STYLE; ...` defines a family of faces in the
+# order they are added. WEIGHT and WIDTH are a value or a range `a-b`. STYLE
+# is `normal`, `italic`, `oblique` (14°), `oblique:A` or `oblique:A..B` (a
+# range of angles, as from a slnt axis), or `ital:A..B` (an ital axis, upright
+# at 0 if A is 0).
+#
+# `NAME WEIGHT WIDTH STYLE => LABEL` asks the family for that weight, width
+# and style; LABEL is the face the algorithm must pick. Each expectation
+# follows the spec's rules as quoted in the comment above it.
+
+# --- Weight (step 4.3) ------------------------------------------------------
+faces w5: a100 100 100 normal; a300 300 100 normal; a500 500 100 normal; a700 700 100 normal; a900 900 100 normal
+# Desired weight inside a face's range: that face.
+w5 300 100 normal => a300
+# 400–500: weights >= target ascending until 500.
+w5 400 100 normal => a500
+w5 450 100 normal => a500
+w5 500 100 normal => a500
+# > 500: weights >= target ascending.
+w5 600 100 normal => a700
+w5 950 100 normal => a900
+w5 1000 100 normal => a900
+# < 400: weights <= target descending.
+w5 350 100 normal => a300
+w5 200 100 normal => a100
+# ...then weights above ascending.
+w5 50 100 normal => a100
+
+faces w2: b300 300 100 normal; b600 600 100 normal
+# 400–500 with nothing up to 500: weights below the target, descending.
+w2 400 100 normal => b300
+w2 450 100 normal => b300
+w2 500 100 normal => b300
+# > 500 with something above: ascending.
+w2 550 100 normal => b600
+w2 700 100 normal => b600
+# < 400: below first.
+w2 350 100 normal => b300
+w2 250 100 normal => b300
+
+faces w1: c700 700 100 normal; c900 900 100 normal
+# 400–500 with nothing at or below the target: weights above 500.
+w1 400 100 normal => c700
+w1 300 100 normal => c700
+
+# Ranges, as the spec's example: two files, 100–399 and 400–700.
+faces wr: lo 100-399 100 normal; hi 400-700 100 normal
+wr 300 100 normal => lo
+wr 399 100 normal => lo
+wr 400 100 normal => hi
+wr 550 100 normal => hi
+wr 800 100 normal => hi
+wr 50 100 normal => lo
+# 399.5 < 400: descending from 399.5 reaches 399.
+wr 399.5 100 normal => lo
+
+# A variable face and a static face both containing the weight: the first.
+faces wv: s700 700 100 normal; v 100-900 100 normal
+wv 700 100 normal => s700
+wv 650 100 normal => v
+wv 400 100 normal => v
+
+# --- Width (step 4.1), checked before style and weight ---------------------
+faces wd: n50 400 50 normal; n75 400 75 normal; n125 400 125 normal; n150 400 150 normal
+# <= 100%: narrower widths descending, then wider ascending.
+wd 100 100 normal => n75
+wd 400 62.5 normal => n50
+wd 400 40 normal => n50
+# > 100%: wider ascending, then narrower descending.
+wd 400 110 normal => n125
+wd 400 140 normal => n150
+wd 400 200 normal => n150
+wd 400 100 normal => n75
+
+# Width wins over weight: the only normal-width face, despite its weight.
+faces wp: c75 400 75 normal; b100 700 100 normal
+wp 400 100 normal => b100
+wp 700 75 normal => c75
+
+# --- Style (step 4.2), checked before weight -------------------------------
+faces s3: n 400 100 normal; i 400 100 italic; o 400 100 oblique:20
+s3 400 100 normal => n
+s3 400 100 italic => i
+# oblique >= 11°: obliques >= the angle ascending.
+s3 400 100 oblique => o
+s3 400 100 oblique:20 => o
+# ...then positive obliques below it, descending.
+s3 400 100 oblique:25 => o
+# 0 <= oblique < 11°: positive obliques below descending, then above ascending.
+s3 400 100 oblique:10 => o
+s3 400 100 oblique:0 => n
+# Negative angles mirror: -14° looks for obliques <= -14°, then -14°..0, then
+# italic before upright.
+s3 400 100 oblique:-14 => i
+
+faces s2: n 400 100 normal; i 400 100 italic
+# No oblique faces: oblique falls back to italic, then normal.
+s2 400 100 oblique => i
+s2 400 100 oblique:5 => i
+s2 400 100 italic => i
+s2 400 100 normal => n
+
+faces sn: n 400 100 normal
+# Only upright: every style ends there.
+sn 400 100 italic => n
+sn 400 100 oblique => n
+
+faces si: i 400 100 italic
+# Only italic: normal looks for obliques >= 0, then italics >= 0.
+si 400 100 normal => i
+si 400 100 oblique:-20 => i
+
+faces so: n 400 100 normal; o 400 100 oblique:10
+# Italic: italics first; then obliques >= 11° ascending, then obliques below
+# 11° descending, before upright.
+so 400 100 italic => o
+
+faces sv: v 400 100 oblique:0..15; i 400 100 italic
+# A slnt axis covering 0–15°: upright and oblique come from it.
+sv 400 100 normal => v
+sv 400 100 oblique => v
+sv 400 100 oblique:20 => v
+sv 400 100 italic => i
+
+faces sx: v 400 100 ital:0..1
+# An ital axis: upright at 0, italic at 1.
+sx 400 100 normal => v
+sx 400 100 italic => v
+sx 400 100 oblique => v
+
+# Style before weight: the italic face, whatever its weight.
+faces sw: n4 400 100 normal; n7 700 100 normal; i4 400 100 italic
+sw 700 100 italic => i4
+sw 700 100 normal => n7
+sw 400 100 normal => n4

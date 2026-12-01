@@ -31,6 +31,9 @@ pub enum Error {
     /// The glyph does not exist or the font has no outline for it (a
     /// bitmap-only font, say).
     NoOutline(GlyphId),
+    /// A font's data could not be had: a [`FontSource`](crate::FontSource)
+    /// failed, such as a font file that was removed or cannot be read.
+    Unavailable(String),
 }
 
 impl fmt::Display for Error {
@@ -47,6 +50,7 @@ impl fmt::Display for Error {
             Self::Malformed(reason) => write!(f, "malformed font: {reason}"),
             Self::InvalidSize(size) => write!(f, "invalid font size {size}"),
             Self::NoOutline(glyph) => write!(f, "no outline for glyph {}", glyph.0),
+            Self::Unavailable(reason) => write!(f, "font data unavailable: {reason}"),
         }
     }
 }

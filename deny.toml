@@ -17,7 +17,11 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
-exceptions = []
+# The bundled fallback fonts are OFL-1.1 data, allowed for that crate only
+# (Q-02, D22). ES-Runtime needs the same exception when it adopts Fonts.
+exceptions = [
+    { crate = "otf-fonts-bundled", allow = ["OFL-1.1"] },
+]
 
 [bans]
 multiple-versions = "warn"

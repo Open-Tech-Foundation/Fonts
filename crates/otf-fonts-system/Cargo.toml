@@ -1,0 +1,25 @@
+[package]
+name = "otf-fonts-system"
+description = "Find the fonts installed on Linux, macOS and Windows without fontconfig, describe them from a few tables, and load each only when matched. Bundled fallback for empty containers. Part of otf-fonts."
+readme = "README.md"
+keywords = ["font", "system-fonts", "font-matching", "fallback"]
+categories = ["text-processing", "os"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+default = ["bundled-fallback"]
+# Noto Sans, Noto Sans Tamil and Noto Sans Arabic compiled in (about 1.2 MB,
+# OFL-1.1), added after the system's fonts (Q-02, D22).
+bundled-fallback = ["dep:otf-fonts-bundled"]
+
+[dependencies]
+otf-fonts-core.workspace = true
+otf-fonts-bundled = { workspace = true, optional = true }
+
+[lints]
+workspace = true

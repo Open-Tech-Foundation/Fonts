@@ -19,6 +19,10 @@ pub struct FontInfo {
     /// The family name (`Noto Sans`): the typographic family (name ID 16)
     /// when present, else the legacy family (ID 1).
     pub family: Option<String>,
+    /// Every family name the font gives, in every language: typographic
+    /// (ID 16) and legacy (ID 1), without duplicates. Font matching accepts
+    /// any of them, as CSS does.
+    pub family_names: Vec<String>,
     /// The style within the family (`Bold Italic`): ID 17, else ID 2.
     pub subfamily: Option<String>,
     /// The full name (`Noto Sans Bold Italic`, ID 4).
@@ -52,6 +56,7 @@ impl FontInfo {
     pub(crate) fn empty() -> Self {
         Self {
             family: None,
+            family_names: Vec::new(),
             subfamily: None,
             full_name: None,
             postscript_name: None,
@@ -75,6 +80,10 @@ impl FontInfo {
         );
         Self {
             family: name(
+                font,
+                &[StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME],
+            ),
+            family_names: all_names(
                 font,
                 &[StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME],
             ),
@@ -126,6 +135,28 @@ fn name(font: &FontRef<'_>, ids: &[StringId]) -> Option<String> {
         (!text.trim().is_empty()).then_some(text)
     })
 }
+
+/// Every distinct non-empty string for `ids`, in any language, up to
+/// [`MAX_FAMILY_NAMES`].
+fn all_names(font: &FontRef<'_>, ids: &[StringId]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for &id in ids {
+        for string in font.localized_strings(id) {
+            let text: String = string.chars().take(MAX_NAME_CHARS).collect();
+            if !text.trim().is_empty() && !names.contains(&text) {
+                names.push(text);
+                if names.len() == MAX_FAMILY_NAMES {
+                    return names;
+                }
+            }
+        }
+    }
+    names
+}
+
+/// The most family names kept per font: a font has a handful; a damaged
+/// `name` table can claim thousands.
+const MAX_FAMILY_NAMES: usize = 64;
 
 /// Upright, italic or oblique.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]

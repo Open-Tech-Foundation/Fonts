@@ -260,8 +260,10 @@ accepted as ADR-0001.
 ### F5 — System fonts (`system`)
 **Done when**
 - Discovers fonts on Linux, macOS and Windows CI runners; matching follows the
-  CSS Fonts 4 algorithm on a golden table.
-- Works in an empty container (no fonts installed) without failing — see Q-02.
+  CSS Fonts 4 algorithm on a golden table (golden table met; discovery met on
+  Linux, with the macOS and Windows CI jobs in place, DECISIONS.md D23).
+- Works in an empty container (no fonts installed) without failing — see Q-02
+  (met locally, CI job in place; bundled fallback in `otf-fonts-bundled`, D22).
 
 ### F6 — Web fonts (`woff`)
 **Done when** WOFF and WOFF2 from the corpus decode byte-identical to `fonttools`
@@ -273,7 +275,9 @@ decompression.
   F4 (users pass font bytes; shaping, layout and subsetting happen inside), and
   later Canvas (`measureText` / `TextMetrics`, `FontFace` / `FontFaceSet`), which
   are web standards. A `runtime:fonts` tooling module (inspect, subset, text to
-  path) is added only if a user asks for it.
+  path) is added only if a user asks for it. Adopting Fonts with the
+  bundled fallback needs an OFL-1.1 exception for `otf-fonts-bundled` in its
+  `deny.toml` (D22), and its tests run on ICU 2.4 (D19).
 - **PDF:** replace the direct `skrifa` dependency in `otf-pdf-font` (embedded
   TrueType/OpenType cmap → Unicode for text extraction) with `otf-fonts-core`
   once it is on crates.io, and drop `skrifa`, `read-fonts` and `harfrust` from
@@ -323,7 +327,7 @@ explicit, documented option.
 | # | Question | Recommendation |
 |---|---|---|
 | ~~Q-01~~ | ~~Name~~ | **Closed:** `otf-fonts` |
-| Q-02 | Ship a fallback font in the binary? Noto Sans + Noto Sans Tamil + Noto Sans Arabic adds a few MB to ES-Runtime | Yes, behind a default-on `bundled-fallback` feature; fonts carry the OFL licence (add `OFL-1.1` to the allowlist as data) |
+| ~~Q-02~~ | Ship a fallback font in the binary? Noto Sans + Noto Sans Tamil + Noto Sans Arabic adds a few MB to ES-Runtime | **Closed:** yes, `otf-fonts-bundled` behind `otf-fonts-system`'s default-on `bundled-fallback`; OFL-1.1 allowed for that crate only (D22) |
 | ~~Q-03~~ | Subsetting: Fontations' `skera` (formerly `klippa`; a Rust port of HarfBuzz's `hb-subset`, 0.10 on crates.io, handles TrueType and CFF1/CFF2 including CID fonts and `--retain-gids`) or our own? | **Closed:** `skera`, checked against `hb-subset` (D20, D21) |
 | Q-04 | WOFF2 needs Brotli. `otf-pixels-compress` has none today. Add an owned Brotli decoder there, or use a crate? | Own it in `otf-pixels-compress`, so Pixels (JPEG XL) and ES-Runtime can reuse it too |
 | Q-05 | MSRV: Pixels 1.85, PDF 1.88, 2D-Engine 1.93, ES-Runtime 1.97 | 1.88 (PDF's), if HarfRust and ICU4X allow it — verify |

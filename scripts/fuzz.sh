@@ -15,7 +15,7 @@ target="$(rustc +nightly -vV | sed -n 's/^host: //p')"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/fuzz"
 
-for fuzz_target in load shape_font shape_text layout subset; do
+for fuzz_target in load shape_font shape_text layout subset probe; do
     mkdir -p "corpus/$fuzz_target" "seeds/$fuzz_target"
     cargo +nightly fuzz run --target "$target" "$fuzz_target" \
         "corpus/$fuzz_target" "$root/corpus/fonts" "seeds/$fuzz_target" \

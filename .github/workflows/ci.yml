@@ -27,6 +27,37 @@ jobs:
       - run: tsr test:features
       - run: tsr test:doc
 
+  # F5: system font discovery on each platform's runner, which has fonts
+  # installed; the scan test asserts it finds them and the generic families.
+  system-fonts:
+    name: system fonts (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      OTF_FONTS_EXPECT: system
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/setup-tsr
+      - run: tsr test:system
+
+  # F5 / Q-02: a container with no fonts installed still matches every
+  # generic family, from the bundled fallback.
+  empty-container:
+    name: system fonts (empty container)
+    runs-on: ubuntu-latest
+    container: rust:slim
+    env:
+      OTF_FONTS_EXPECT: none
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-tsr
+      - run: tsr test:system
+
   lint:
     name: fmt, clippy and readmes
     runs-on: ubuntu-latest

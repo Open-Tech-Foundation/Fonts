@@ -82,6 +82,22 @@ versioning: [SemVer](https://semver.org/).
   glyphs with the same IDs as hb-subset (D21).
 - `docs/UPSTREAM.md`: bugs found in dependencies (five skera 0.10 panics),
   their reproducers, workarounds and reporting status.
+- **otf-fonts-core:** `Collection` and `Query`: CSS Fonts 4 font matching
+  (width, style, weight; ranges for variable fonts, returning the
+  variations to apply), generic families, `match_char` fallback and `stack`
+  for shaping; `add_as` for caller-chosen descriptors; `add_deferred` with
+  a `FontSource` for faces loaded on first match; `Collection::font`.
+  `FontInfo::family_names` (every family name, every language),
+  `Descriptors`, `Error::Unavailable` (D22, D23).
+- **otf-fonts-system:** finds installed fonts on Linux, macOS and Windows
+  without fontconfig, describing each from a few tables and loading it only
+  when matched; generic families per platform; bounded, deterministic and
+  never failing (`Report`). `probe` fuzz target; `tsr test:system`, run in
+  CI on all three platforms and in an empty container (D22, D23).
+- **otf-fonts-bundled:** Noto Sans, Noto Sans Tamil and Noto Sans Arabic
+  compiled in, OFL-1.1, added last by `otf-fonts-system`'s default
+  `bundled-fallback` feature (Q-02, D22).
+- **otf-fonts:** `system` and `bundled-fallback` features (off by default).
 - **otf-fonts-layout:** `Layout::glyph_texts` gives each glyph its font and
   the text it stands for (the cluster's text on its first glyph), for a PDF
   `ToUnicode` map or a subset's `GlyphSet`.
@@ -89,6 +105,7 @@ versioning: [SemVer](https://semver.org/).
   `otf-fonts-subset` with its error as `SubsetError`.
 
 ### Changed
+- `setup-tsr` installs tsr on Windows runners too (`install.ps1`).
 - ICU4X 2.4 (Unicode 18): `icu_properties ~2.4`, `icu_segmenter =2.4.0`
   with its Unicode 18 line breaker, which matches every line of Unicode's
   `LineBreakTest.txt`; conformance files moved to 18.0.0 (D19).

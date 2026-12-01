@@ -23,12 +23,20 @@ layout = ["shape", "dep:otf-fonts-layout"]
 complex-scripts = ["layout", "otf-fonts-layout?/complex-scripts"]
 # Subsetting for embedding in PDF and other documents (otf-fonts-subset).
 subset = ["dep:otf-fonts-subset"]
+# Find the fonts installed on Linux, macOS and Windows (otf-fonts-system).
+# Off by default: it reads the file system.
+system = ["dep:otf-fonts-system"]
+# Noto Sans, Noto Sans Tamil and Noto Sans Arabic compiled in (about 1.2 MB,
+# OFL-1.1), for machines with no fonts; `add_system_fonts` adds them last.
+bundled-fallback = ["dep:otf-fonts-bundled", "otf-fonts-system?/bundled-fallback"]
 
 [dependencies]
 otf-fonts-core.workspace = true
 otf-fonts-shape = { workspace = true, optional = true }
 otf-fonts-layout = { workspace = true, optional = true }
 otf-fonts-subset = { workspace = true, optional = true }
+otf-fonts-system = { workspace = true, optional = true }
+otf-fonts-bundled = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -56,17 +56,19 @@ more than `cmap` and `glyf`, still loads and answers what it can.
 | `Metrics`, `Decoration` | Line metrics, x and cap height, underline and strikeout |
 | `Pen`, `Path`, `PathCommand` | Glyph outlines as path commands, and SVG path data |
 | `GlyphId`, `Tag`, `Error` | Glyph indices, OpenType tags and the error type |
+| `Collection`, `Query`, `Match`, `Descriptors` | CSS Fonts 4 font matching over fonts you add, with ranges for variable fonts; `match_char` and `stack` for fallback; `add_deferred` and `FontSource` for faces loaded on first use |
 
 ## Part of Fonts
 
 | Crate | Role |
 | --- | --- |
 | [`otf-fonts`](https://crates.io/crates/otf-fonts) | The facade most users want |
-| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations |
+| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations, matching |
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, itemization, bidi, fallback |
 | [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraph layout |
 | [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding |
-| `otf-fonts-system`, `-woff` | System fonts, web fonts (planned) |
+| [`otf-fonts-system`](https://crates.io/crates/otf-fonts-system) | System font discovery |
+| `otf-fonts-woff` | Web fonts (planned) |
 
 Built on [Fontations](https://github.com/googlefonts/fontations); none of its
 types appear in this API.

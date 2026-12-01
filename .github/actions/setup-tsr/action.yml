@@ -12,9 +12,18 @@ runs:
   using: composite
   steps:
     - name: install tsr
+      if: runner.os != 'Windows'
       shell: bash
       env:
         TSR_VERSION: ${{ inputs.version }}
       run: |
         curl -fsSL https://raw.githubusercontent.com/Open-Tech-Foundation/tsr/main/install.sh | bash
         echo "$HOME/.tsr/bin" >> "$GITHUB_PATH"
+    - name: install tsr (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        TSR_VERSION: ${{ inputs.version }}
+      run: |
+        irm https://raw.githubusercontent.com/Open-Tech-Foundation/tsr/main/install.ps1 | iex
+        Join-Path $HOME '.tsr\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8

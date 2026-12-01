@@ -69,8 +69,8 @@ shapers and instances are immutable and can be shared across threads.
 
 > [!NOTE]
 > **In development, not yet released.** Loading and outlines (F1), shaping
-> (F2), paragraph layout (F3) and subsetting (F4) are done; system fonts (F5)
-> are next. The API can change before 1.0. See the
+> (F2), paragraph layout (F3), subsetting (F4) and font matching with system
+> discovery (F5) are done; web fonts (F6) are next. The API can change before 1.0. See the
 > [changelog](https://github.com/Open-Tech-Foundation/Fonts/blob/main/CHANGELOG.md).
 
 ## Why Fonts
@@ -123,6 +123,8 @@ cargo add otf-fonts
 | `layout` (default) | Paragraph layout: line breaking, wrapping, alignment, ellipsis (`otf-fonts-layout`) |
 | `complex-scripts` (default) | Dictionary line breaking for Thai, Lao, Khmer and Myanmar (adds ICU dictionary data) |
 | `subset` (default) | Subsetting for embedding (`otf-fonts-subset`) |
+| `system` | Find installed fonts on Linux, macOS and Windows (`otf-fonts-system`) |
+| `bundled-fallback` | Noto Sans, Noto Sans Tamil and Noto Sans Arabic compiled in, for machines with no fonts (`otf-fonts-bundled`, OFL-1.1) |
 
 Requires Rust 1.88+.
 
@@ -138,6 +140,8 @@ Requires Rust 1.88+.
 | `Metrics`, `Decoration` | Ascent, descent, line gap, x and cap height, underline and strikeout |
 | `Pen`, `Path`, `PathCommand` | Glyph outlines as path commands; `Path::to_svg` for SVG path data |
 | `GlyphId`, `Tag`, `Error` | Glyph indices, OpenType tags and the error type |
+| `Collection`, `Query`, `Match` | CSS Fonts 4 matching by family, weight, width and style; `match_char` fallback; `stack` for shaping |
+| `add_system_fonts`, `ScanOptions` | Installed fonts, loaded only when matched (feature `system`) |
 | `Shaper`, `shape_text` | Shape one run with one font, or mixed text across a font stack |
 | `ShapeOptions`, `Feature`, `Direction` | Size, OpenType features, base direction, script and language |
 | `ShapedText`, `GlyphRun`, `Glyph` | Runs in logical and visual order, positioned glyphs, uncovered text |
@@ -154,7 +158,8 @@ Requires Rust 1.88+.
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, script itemization, bidi, fallback | F2, done |
 | [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraphs: line breaking, wrapping, alignment, ellipsis | F3, done |
 | [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding | F4, done |
-| `otf-fonts-system` | Optional system font discovery | F5 |
+| [`otf-fonts-system`](https://crates.io/crates/otf-fonts-system) | Optional system font discovery | F5, done |
+| [`otf-fonts-bundled`](https://crates.io/crates/otf-fonts-bundled) | Fallback fonts compiled in | F5, done |
 | `otf-fonts-woff` | WOFF and WOFF2 decoding | F6 |
 
 ## Design
@@ -186,6 +191,7 @@ tsr corpus:fetch  # the external test corpus, at pinned commits
 tsr fonttools     # compare everything read with fontTools (needs fonttools)
 tsr harfbuzz      # compare shaping with HarfBuzz (needs uharfbuzz)
 tsr subset        # check subsets with OTS, fontTools and hb-subset
+tsr test:system   # scan this machine's fonts and verify every face
 tsr fuzz          # a short run of every fuzz target (nightly + cargo-fuzz)
 tsr msrv          # build on Rust 1.88
 tsr deny          # licences, advisories and the single Fontations pin

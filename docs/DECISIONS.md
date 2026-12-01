@@ -329,3 +329,65 @@ and variable across seven scripts, Source Sans 3 and Source Serif 4 in CFF,
 TrueType and CFF2, CID-keyed Noto Sans JP, Cantarell CFF2, and two
 collections), no failures. A damaged subset is rejected by OTS, so the check
 bites. PDF creation itself is gated in the PDF repo.
+
+## D22: Font matching in core; system discovery and bundled fallback
+- **Matching lives in `otf-fonts-core`** (`Collection`, `Query`,
+  `Descriptors`), so it works on fonts a caller loads and needs no I/O.
+  It follows CSS Fonts 4 §5.2 step 4: width, then style, then weight, each
+  narrowing the family's faces, with ranges for variable fonts (`wght`,
+  `wdth`, `slnt`, `ital`). A match returns the variation settings that give
+  the requested values. Ties go to the face added first, so matching is
+  deterministic (P5). Family names match case-insensitively against every
+  ID 16 and ID 1 name in every language (`FontInfo::family_names`).
+  `add_as` gives a face caller-chosen family and descriptors, as
+  `@font-face` (and later Canvas `FontFace`) does. No synthesis: no fake
+  bold or oblique.
+- **Reading of the spec.** The "…, then below, until 0" style steps
+  exclude 0: 0° is upright and has its own later step. Including it would
+  let an upright face beat an italic one for `oblique`, against the
+  spec's own italic → oblique → normal order. For a negative oblique angle
+  the oblique values are mirrored and italic values are not, since italic
+  values are not angles.
+- **Faces load lazily.** `Collection::add_deferred` takes a face described
+  by a small "probe" font and a `FontSource` that loads the file on the
+  first match. A source that fails is remembered and the face is passed
+  over. Coverage is kept as code-point ranges for `match_char` and
+  `stack`, which builds a font stack for `shape_text` and `layout`.
+- **`otf-fonts-system` scans directories itself**: no fontconfig, no
+  platform APIs, std only. It reads the table directory and then only
+  `name`, `OS/2`, `head`, `hhea`, `maxp`, `post`, `cmap` and `fvar`,
+  rebuilt into a small font (the other tables keep an empty entry, so the
+  outline format still shows). The walk follows symlinks, skips loops and
+  repeats, goes in name order, and is bounded (files, depth, file size). It
+  never fails; unreadable files are reported. Generic families are set per
+  platform.
+- **Bundled fallback (Q-02)** is a separate crate, `otf-fonts-bundled`
+  (`Apache-2.0 AND OFL-1.1`): unmodified Noto Sans, Noto Sans Tamil and
+  Noto Sans Arabic Regular, about 1.2 MB. Static Regular, not the variable
+  Noto Sans: bold would need an instancer to embed in a PDF (D20). As a
+  separate crate it is not compiled in by builds that turn it off, and its
+  licence is stated exactly. `otf-fonts-system` turns it on by default and
+  adds the fonts last, ending every generic family's list. `deny.toml`
+  allows OFL-1.1 for that crate only; ES-Runtime's `deny.toml` needs the
+  same exception when it adopts Fonts. In the facade, `system` and
+  `bundled-fallback` are off by default: discovery reads the file system,
+  and 2D-Engine and others should not carry 1.2 MB of fonts unasked.
+
+## D23: F5 acceptance
+- Matching: `crates/otf-fonts-core/tests/golden/matching.txt`, 66
+  expectations derived from CSS Fonts 4 §5.2 (weight's 400–500 rule, width
+  either side of 100%, every style order including negative angles, slnt
+  and ital axes, ranges, ties), all met; plus matching on real fonts
+  (variable weights to `wght`, generics, `match_char` fallback, stacks,
+  lazy loading and failed sources).
+- Discovery: on Linux (this machine), 425 files and 426 faces in 24 ms;
+  every face's description from the probe equals the full font's
+  (`examples/fonts --verify`). CI runs `tsr test:system` on
+  `ubuntu-latest`, `macos-latest` and `windows-latest` with
+  `OTF_FONTS_EXPECT=system` (faces found; `sans-serif`, `serif` and
+  `monospace` match), and in a `rust:slim` container with
+  `OTF_FONTS_EXPECT=none` (no faces; generics match the bundled Noto Sans).
+  Both CI jobs are new and have not run yet, because nothing is pushed.
+  Locally, the empty case was run with every font directory pointing
+  nowhere, and the macOS and Windows code paths type-check.
+- `probe` fuzz target: 1.6 million runs, no crashes.

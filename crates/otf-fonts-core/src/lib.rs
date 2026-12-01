@@ -19,16 +19,20 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod collection;
 mod error;
 mod font;
 mod info;
+mod matching;
 mod metrics;
 mod outline;
 mod types;
 
+pub use collection::{Collection, FaceId, Family, FontSource, Generic, Match, Query};
 pub use error::Error;
 pub use font::Font;
 pub use info::{Axis, Embedding, EmbeddingPermission, FontInfo, OutlineFormat, Style};
+pub use matching::Descriptors;
 pub use metrics::{Decoration, Metrics};
 pub use outline::{Instance, Path, PathCommand, Pen, Variations};
 pub use types::{GlyphId, Tag};
