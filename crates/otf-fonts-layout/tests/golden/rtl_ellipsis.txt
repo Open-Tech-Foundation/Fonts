@@ -1,0 +1,6 @@
+block width=291.3 height=32.6 truncated=true missing=[]
+line 0 "שלום עולם, this is English" x=8.7 width=291.3 top=0.0 baseline=25.6 height=32.6 ellipsis
+  run font=1 level=1 x=8.7 glyphs=1 <ellipsis>
+  run font=1 level=2 x=32.7 glyphs=15 "this is English"
+  run font=1 level=1 x=178.2 glyphs=2 ", "
+  run font=0 level=1 x=189.7 glyphs=9 "שלום עולם"

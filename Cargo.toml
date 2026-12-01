@@ -12,6 +12,7 @@ resolver = "3"
 members = [
     "crates/otf-fonts-core",
     "crates/otf-fonts-shape",
+    "crates/otf-fonts-layout",
     "crates/otf-fonts",
 ]
 # cargo-fuzz needs its own workspace: it builds with sanitizer flags on nightly.
@@ -35,6 +36,9 @@ authors = ["Open Tech Foundation <https://opentechf.org> and its contributors"]
 # Internal crates.
 otf-fonts-core = { version = "0.1.0", path = "crates/otf-fonts-core" }
 otf-fonts-shape = { version = "0.1.0", path = "crates/otf-fonts-shape" }
+# Without defaults: the facade chooses `complex-scripts` itself (Cargo 1.88
+# cannot turn off a workspace dependency's defaults in a member).
+otf-fonts-layout = { version = "0.1.0", path = "crates/otf-fonts-layout", default-features = false }
 otf-fonts = { version = "0.1.0", path = "crates/otf-fonts" }
 
 # Fontations. `skrifa` re-exports nothing we expose (P3); `read-fonts` is named

@@ -180,3 +180,71 @@ Consequences, and what covers each:
   release tag records the commit.
 - Other git tooling (the shared `release` tool included) is checked against
   SHA-256 before the first release.
+
+## D16: Line breaking from ICU4X 2.2 (UAX #14 as of Unicode 15.1)
+Line break opportunities come from `icu_segmenter`'s `LineSegmenter`.
+ICU4X 2.2 implements UAX #14 as of Unicode 15.1 (its own test data is a
+modified 15.1 `LineBreakTest`); 2.3 implements Unicode 17. ICU stays at
+`~2.2` because ES-Runtime's `icu_collator` 2.2 requires `icu_collections
+~2.2.0` and `icu_segmenter` 2.3 requires `~2.3.0`: Cargo cannot hold both,
+so a bump here would stop ES-Runtime building (D12). Against Unicode 17's
+`LineBreakTest.txt`, 321 of 19,338 lines differ, all from rules added after
+15.1, and in every ordinary-text case ICU offers fewer breaks, not wrong ones:
+- LB28a Brahmic orthographic syllables (AK, AP, AS, VF, VI)
+- LB20.1 word-initial hyphen and LB21a Hebrew hyphen; the HH class
+- LB15c `SP ÷ IS NU` (".35" after a space) and Unicode 16's LB25 numeric
+  changes (`)` ÷ `%`, `%` ÷ `(`, `/` ÷ digit)
+- LB19a East Asian quotation marks
+- LB1 SA marks after a non-SA base; unassigned Extended_Pictographic
+The conformance test names each category and fails on anything else, or if
+the count grows. Bump ICU to 2.3+ with ES-Runtime and the list goes away.
+
+Dictionary breaking for Thai, Lao, Khmer and Myanmar (which do not separate
+words with spaces) uses ICU's dictionary data, several megabytes, behind the
+default-on `complex-scripts` feature of `otf-fonts-layout` and `otf-fonts`.
+Without it those scripts break only at spaces and punctuation.
+
+## D17: Layout rules
+`otf-fonts-layout` lays out plain styled text, one size and font stack per
+call:
+- **Paragraphs** come from `BidiParagraphs` (CR LF is one break). Bidi levels
+  are resolved per paragraph; rule L1 and L2 reordering run per line
+  (`shape_line`), so trailing spaces and run order are right for each line.
+- **Breaking** is greedy over UAX #14 opportunities. Widths come from one
+  shaping of the paragraph, summed per cluster; each chosen line is then
+  shaped again on its own, so contextual forms at line edges are correct.
+- **Whitespace** at the end of a line hangs: it is not drawn or measured.
+  A word wider than the line breaks between grapheme clusters
+  (`break_words`, CSS `overflow-wrap: break-word`), with spaces left over
+  hanging on that line rather than making a line of their own.
+- **Alignment**: `Start`/`End` follow the paragraph's direction. `Justify`
+  widens word separators (CSS Text 3 §7.1) on all but a paragraph's last
+  line; lines without spaces (CJK, Thai) are aligned to the start.
+- **Line height**: `Normal` is the largest ascent + descent + gap of the
+  fonts on the line (the first font for an empty line); relative and fixed
+  heights share the difference above and below (CSS half-leading).
+- **Tabs** stop every `tab_size` spaces of the first font. Shapers give a tab
+  `.notdef`, as HarfBuzz does; layout draws the font's space glyph instead.
+- **Ellipsis**: with `max_lines`, or with `no_wrap` and a width, the last
+  kept line is cut at a grapheme boundary so it and the ellipsis fit, and the
+  ellipsis is placed at the line's end in the paragraph's direction (left in
+  RTL).
+- **Coordinates**: origin top left, y down; a glyph's `y` is its line's
+  baseline minus its vertical shaping offset.
+
+## D18: F3 acceptance
+- Unicode 17 `LineBreakTest.txt` (fetched with a pinned SHA-256): every
+  difference is one of D16's named categories, at most 321.
+- Unicode 17 `BidiCharacterTest.txt`: levels and visual order (rule L2,
+  `bidi::visual_order`) match on all 91,707 lines.
+- Golden tests (`tests/golden/*.txt`, regenerated with `UPDATE_GOLDEN=1` and
+  reviewed) cover wrapping with start, end, centre and justify alignment;
+  RTL paragraphs (start and justify), a forced RTL box, an Arabic paragraph
+  with digits and English; ellipsis by `max_lines` (LTR and RTL) and
+  `no_wrap`; long words with and without `break_words`; hard breaks and
+  empty lines; relative and fixed line height; tab stops; Tamil. Each was
+  also drawn with the `svg` example and checked by eye.
+- Property tests: lines tile the text, fit the width (or hold one grapheme),
+  stack without gaps, and justified lines fill the width; Thai breaks at
+  dictionary word boundaries.
+- The `layout` fuzz target: hostile text and options, lines always tile.

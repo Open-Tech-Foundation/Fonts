@@ -1,0 +1,75 @@
+//! Lay out hostile text with hostile options across the committed fonts.
+//! The first four bytes pick the width, alignment, line height and limits;
+//! the rest is the text. Lines must always tile the text in order.
+#![no_main]
+
+use std::sync::{Arc, OnceLock};
+
+use libfuzzer_sys::fuzz_target;
+use otf_fonts_core::{Font, Variations};
+use otf_fonts_layout::{Align, LayoutOptions, LineHeight, layout};
+use otf_fonts_shape::Shaper;
+
+fn stack() -> &'static [Shaper] {
+    static STACK: OnceLock<Vec<Shaper>> = OnceLock::new();
+    STACK.get_or_init(|| {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../corpus/fonts/");
+        [
+            "Cantarell-VF.otf",
+            "NotoSansTamil-Regular.ttf",
+            "NotoSansArabic-Regular.ttf",
+            "NotoSansHebrew-Regular.ttf",
+        ]
+        .iter()
+        .filter_map(|name| std::fs::read(format!("{dir}{name}")).ok())
+        .filter_map(|bytes| Font::from_bytes(Arc::from(bytes), 0).ok())
+        .filter_map(|font| Shaper::new(&font, &Variations::new()).ok())
+        .collect()
+    })
+}
+
+fuzz_target!(|data: &[u8]| {
+    let Some((head, rest)) = data.split_first_chunk::<4>() else {
+        return;
+    };
+    // Bound the work: layout is linear, but a fuzzer run should stay short.
+    let text = String::from_utf8_lossy(&rest[..rest.len().min(4096)]);
+    let mut options = LayoutOptions::new(12.0);
+    options.width = match head[0] {
+        0 => None,
+        w => Some(f32::from(w)),
+    };
+    options.align = match head[1] % 6 {
+        0 => Align::Start,
+        1 => Align::End,
+        2 => Align::Left,
+        3 => Align::Right,
+        4 => Align::Center,
+        _ => Align::Justify,
+    };
+    options.line_height = match head[2] % 3 {
+        0 => LineHeight::Normal,
+        1 => LineHeight::Relative(f32::from(head[2]) / 64.0),
+        _ => LineHeight::Fixed(f32::from(head[2]) / 4.0),
+    };
+    if head[3] & 1 != 0 {
+        options = options.max_lines(usize::from(head[3] >> 4), "…");
+    }
+    if head[3] & 2 != 0 {
+        options = options.no_wrap("...");
+    }
+    options.break_words = head[3] & 4 == 0;
+    let Ok(block) = layout(stack(), &text, &options) else {
+        return;
+    };
+    let mut at = 0;
+    for line in &block.lines {
+        assert_eq!(line.range.start, at, "lines must tile the text");
+        assert!(line.content.end <= line.range.end);
+        at = line.range.end;
+    }
+    if !block.truncated {
+        assert_eq!(at, text.len());
+    }
+    assert!(block.height.is_finite() && block.width.is_finite());
+});

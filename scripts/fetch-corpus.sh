@@ -55,12 +55,13 @@ done < "$manifest"
 unicode_version="17.0.0"
 unicode_files=(
     "BidiCharacterTest.txt a3e6e905ab5afbe318a96df5401d0372a04cd73ef139ab5e3cf0ae241c255488"
+    "auxiliary/LineBreakTest.txt e69884e0dde6a8724873f885d68c52dc14518abf9ae4ca9e2283b8773db3b752"
 )
 if want unicode; then
     mkdir -p "$dest/unicode"
     for entry in "${unicode_files[@]}"; do
         read -r file sum <<< "$entry"
-        target="$dest/unicode/$file"
+        target="$dest/unicode/$(basename "$file")"
         if [[ -f "$target" ]] && echo "$sum  $target" | sha256sum -c --quiet - 2>/dev/null; then
             echo "unicode: $file already at $unicode_version"
             continue

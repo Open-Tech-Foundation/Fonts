@@ -238,7 +238,9 @@ accepted as ADR-0001.
 
 ### F3 — Paragraph layout (`layout`)
 **Done when**
-- Line breaks match ICU's UAX #14 reference on its test data.
+- Line breaks match ICU's UAX #14 reference on its test data (met with the
+  Unicode 17 test file and named, bounded differences from ICU4X 2.2's
+  Unicode 15.1 rules: DECISIONS.md D16, D18).
 - Wrapping, alignment (start, end, centre, justify) and ellipsis have golden tests,
   including RTL and mixed-direction paragraphs.
 - **Unlocks:** the layout PDF creation and `otf-2d-engine-draw` text boxes need.

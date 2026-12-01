@@ -1,0 +1,11 @@
+block width=234.2 height=148.8 truncated=false missing=[]
+line 0 "தமிழ\u{bcd} ஒரு திர\u{bbe}விட" x=0.0 width=232.7 top=0.0 baseline=20.9 height=29.8
+  run font=0 level=0 x=0.0 glyphs=15 "தமிழ\u{bcd} ஒரு திர\u{bbe}விட"
+line 1 "மொழி ஆகும\u{bcd}. இது" x=0.0 width=234.2 top=29.8 baseline=50.6 height=29.8
+  run font=0 level=0 x=0.0 glyphs=13 "மொழி ஆகும\u{bcd}. இது"
+line 2 "இந\u{bcd}திய\u{bbe} மற\u{bcd}றும\u{bcd}" x=0.0 width=206.0 top=59.5 baseline=80.4 height=29.8
+  run font=0 level=0 x=0.0 glyphs=11 "இந\u{bcd}திய\u{bbe} மற\u{bcd}றும\u{bcd}"
+line 3 "இலங\u{bcd}கையில\u{bcd}" x=0.0 width=177.7 top=89.3 baseline=110.2 height=29.8
+  run font=0 level=0 x=0.0 glyphs=8 "இலங\u{bcd}கையில\u{bcd}"
+line 4 "பேசப\u{bcd}படுகிறது." x=0.0 width=194.6 top=119.0 baseline=139.9 height=29.8
+  run font=0 level=0 x=0.0 glyphs=11 "பேசப\u{bcd}படுகிறது."

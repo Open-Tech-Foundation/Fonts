@@ -1,0 +1,4 @@
+block width=296.4 height=28.8 truncated=false missing=[]
+line 0 "Hello, world (in an RTL box)." x=3.6 width=296.4 top=0.0 baseline=23.6 height=28.8
+  run font=0 level=1 x=3.6 glyphs=1 "."
+  run font=0 level=2 x=9.7 glyphs=28 "Hello, world (in an RTL box)"

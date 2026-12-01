@@ -35,13 +35,27 @@ impl BidiParagraphs {
             Direction::RightToLeft => Level::rtl(),
         });
         let info = BidiInfo::new_with_data_source(&data, text, base);
+        // UAX #9 ends a paragraph at every paragraph separator, so CR LF
+        // would make an empty paragraph of its LF. One line break is one
+        // paragraph end: fold the LF into the paragraph its CR ends.
+        let mut paragraphs: Vec<(Range<usize>, u8)> = Vec::with_capacity(info.paragraphs.len());
+        for p in &info.paragraphs {
+            let mut range = p.range.clone();
+            if let Some(prev) = paragraphs.last_mut()
+                && prev.0.end == range.start
+                && text.get(prev.0.clone()).is_some_and(|t| t.ends_with('\r'))
+                && text.get(range.clone()).is_some_and(|t| t.starts_with('\n'))
+            {
+                prev.0.end += 1;
+                range.start += 1;
+            }
+            if !range.is_empty() {
+                paragraphs.push((range, p.level.number()));
+            }
+        }
         Self {
             levels: info.levels.iter().map(|l| l.number()).collect(),
-            paragraphs: info
-                .paragraphs
-                .iter()
-                .map(|p| (p.range.clone(), p.level.number()))
-                .collect(),
+            paragraphs,
             classes: info.original_classes,
         }
     }
@@ -273,6 +287,16 @@ mod tests {
         assert_eq!(paras.len(), 3);
         assert_eq!(paras[0], (0..4, Direction::LeftToRight));
         assert_eq!(paras[1].1, Direction::RightToLeft);
+    }
+
+    #[test]
+    fn crlf_is_one_paragraph_break() {
+        let text = "ab\r\ncd\re\nf";
+        let paras: Vec<_> = BidiParagraphs::new(text, None)
+            .paragraphs()
+            .map(|(r, _)| &text[r])
+            .collect();
+        assert_eq!(paras, ["ab\r\n", "cd\r", "e\n", "f"]);
     }
 
     #[test]

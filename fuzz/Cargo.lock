@@ -268,6 +268,17 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "otf-fonts-core",
+ "otf-fonts-layout",
+ "otf-fonts-shape",
+]
+
+[[package]]
+name = "otf-fonts-layout"
+version = "0.1.0"
+dependencies = [
+ "icu_properties",
+ "icu_segmenter",
+ "otf-fonts-core",
  "otf-fonts-shape",
 ]
 

@@ -1,0 +1,19 @@
+block width=331.0 height=223.9 truncated=false missing=[]
+line 0 "Invoice 1042 — வணக\u{bcd}கம\u{bcd}" x=69.6 width=290.4 top=0.0 baseline=23.6 height=32.5
+  run font=0 level=0 x=69.6 glyphs=15 "Invoice 1042 — "
+  run font=1 level=0 x=236.3 glyphs=5 "வணக\u{bcd}கம\u{bcd}"
+line 1 "உலகம\u{bcd}. The quick brown fox" x=43.4 width=316.6 top=32.5 baseline=56.1 height=32.5
+  run font=1 level=0 x=43.4 glyphs=6 "உலகம\u{bcd}. "
+  run font=0 level=0 x=146.4 glyphs=19 "The quick brown fox"
+line 2 "jumps over the lazy dog; مرحبا" x=47.2 width=312.8 top=64.9 baseline=97.9 height=50.7
+  run font=0 level=0 x=47.2 glyphs=25 "jumps over the lazy dog; "
+  run font=2 level=1 x=309.5 glyphs=6 "مرحبا"
+line 3 "بالعالم (Arabic) and שלום עולם in" x=29.0 width=331.0 top=115.6 baseline=148.6 height=50.7
+  run font=2 level=1 x=29.0 glyphs=8 "بالعالم"
+  run font=0 level=0 x=87.9 glyphs=14 " (Arabic) and "
+  run font=3 level=1 x=224.9 glyphs=9 "שלום עולם"
+  run font=0 level=0 x=335.2 glyphs=3 " in"
+line 4 "one paragraph." x=199.0 width=161.0 top=166.3 baseline=189.9 height=28.8
+  run font=0 level=0 x=199.0 glyphs=14 "one paragraph."
+line 5 "Second paragraph." x=160.9 width=199.1 top=195.1 baseline=218.7 height=28.8
+  run font=0 level=0 x=160.9 glyphs=17 "Second paragraph."

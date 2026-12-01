@@ -1,0 +1,4 @@
+block width=195.0 height=28.8 truncated=true missing=[]
+line 0 "A single line that" x=0.0 width=195.0 top=0.0 baseline=23.6 height=28.8 ellipsis
+  run font=0 level=0 x=0.0 glyphs=18 "A single line that"
+  run font=0 level=0 x=176.6 glyphs=3 <ellipsis>

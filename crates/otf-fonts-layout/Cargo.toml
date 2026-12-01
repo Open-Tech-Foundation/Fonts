@@ -1,0 +1,28 @@
+[package]
+name = "otf-fonts-layout"
+description = "Lay out paragraphs: UAX #14 line breaking, wrapping, bidi per line, alignment, justification and ellipsis, on shaped text with font fallback. Pure Rust."
+readme = "README.md"
+keywords = ["font", "text", "layout", "line-breaking", "typography"]
+categories = ["text-processing"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+default = ["complex-scripts"]
+# Dictionary line breaking for Thai, Lao, Khmer and Myanmar, which do not
+# separate words with spaces. Adds ICU's dictionary data to the binary;
+# without it those scripts break only at spaces and punctuation (D16).
+complex-scripts = []
+
+[dependencies]
+otf-fonts-core.workspace = true
+otf-fonts-shape.workspace = true
+icu_properties = { workspace = true, features = ["compiled_data"] }
+icu_segmenter = { workspace = true, features = ["compiled_data"] }
+
+[lints]
+workspace = true

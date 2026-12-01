@@ -25,6 +25,11 @@ run = "cargo test --workspace --lib --bins --tests --examples"
 [tasks."test:doc"]
 run = "cargo test --workspace --doc"
 
+# Feature combinations: the layout crate without dictionary data, and the
+# facade with nothing but core.
+[tasks."test:features"]
+run = "cargo test -p otf-fonts-layout --no-default-features --lib --tests && cargo check -p otf-fonts --no-default-features && cargo check -p otf-fonts --no-default-features --features shape"
+
 # `missing_docs = "deny"` fails an undocumented public item; this also catches
 # broken intra-doc links.
 [tasks.doc]
@@ -74,4 +79,4 @@ run = "./scripts/fuzz.sh"
 # `msrv`, `deny`, `fonttools`, `harfbuzz` and `fuzz` need extra tools or
 # downloads and run as their own CI jobs.
 [tasks.ci]
-deps = ["fmt", "clippy", "readmes", "test", "test:doc", "doc"]
+deps = ["fmt", "clippy", "readmes", "test", "test:features", "test:doc", "doc"]

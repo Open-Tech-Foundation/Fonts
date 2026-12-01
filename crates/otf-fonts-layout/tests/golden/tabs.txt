@@ -1,0 +1,5 @@
+block width=119.8 height=38.4 truncated=false missing=[]
+line 0 "Name\tQty\tPrice" x=0.0 width=119.8 top=0.0 baseline=15.7 height=19.2
+  run font=0 level=0 x=0.0 glyphs=14 "Name\tQty\tPrice"
+line 1 "Apple\t3\t1.20" x=0.0 width=113.6 top=19.2 baseline=34.9 height=19.2
+  run font=0 level=0 x=0.0 glyphs=12 "Apple\t3\t1.20"

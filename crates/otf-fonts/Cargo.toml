@@ -12,13 +12,20 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-default = ["shape"]
+default = ["shape", "layout", "complex-scripts"]
 # Shaping, itemization, bidi and fallback (otf-fonts-shape).
 shape = ["dep:otf-fonts-shape"]
+# Paragraph layout: line breaking, wrapping, alignment, ellipsis
+# (otf-fonts-layout). Implies `shape`.
+layout = ["shape", "dep:otf-fonts-layout"]
+# Dictionary line breaking for Thai, Lao, Khmer and Myanmar; adds ICU's
+# dictionary data to the binary.
+complex-scripts = ["layout", "otf-fonts-layout?/complex-scripts"]
 
 [dependencies]
 otf-fonts-core.workspace = true
 otf-fonts-shape = { workspace = true, optional = true }
+otf-fonts-layout = { workspace = true, optional = true }
 
 [lints]
 workspace = true

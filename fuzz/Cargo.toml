@@ -16,6 +16,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4.13"
 otf-fonts-core = { path = "../crates/otf-fonts-core" }
 otf-fonts-shape = { path = "../crates/otf-fonts-shape" }
+otf-fonts-layout = { path = "../crates/otf-fonts-layout" }
 
 [[bin]]
 name = "load"
@@ -34,6 +35,13 @@ bench = false
 [[bin]]
 name = "shape_text"
 path = "fuzz_targets/shape_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "layout"
+path = "fuzz_targets/layout.rs"
 test = false
 doc = false
 bench = false

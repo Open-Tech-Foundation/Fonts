@@ -19,7 +19,7 @@
 > no `unsafe`, and a malformed font is an error, never a panic.
 
 ```rust
-use otf_fonts::{Font, ShapeOptions, Shaper, Tag, Variations, shape_text};
+use otf_fonts::{Align, Font, LayoutOptions, ShapeOptions, Shaper, Tag, Variations, layout, shape_text};
 
 let load = |path: &str| -> Result<Font, Box<dyn std::error::Error>> {
     Ok(Font::from_bytes(std::fs::read(path)?.into(), 0)?)
@@ -32,6 +32,13 @@ let stack = [Shaper::new(&latin, &bold)?, Shaper::new(&tamil, &Variations::new()
 let shaped = shape_text(&stack, "Invoice 1042 — வணக்கம்", &ShapeOptions::new(16.0))?;
 println!("{} runs, {} wide", shaped.runs.len(), shaped.width());
 
+// Wrap a paragraph into a justified box of at most three lines.
+let options = LayoutOptions::new(16.0).width(240.0).align(Align::Justify).max_lines(3, "…");
+let block = layout(&stack, "Thank you for your order — நன்றி. Payment is due in 30 days.", &options)?;
+for line in &block.lines {
+    println!("line at y={}: {} runs", line.baseline, line.runs.len());
+}
+
 // Outlines as SVG path data.
 let instance = latin.instance(16.0, &bold)?;
 let a = latin.glyph_id('A').ok_or("no A")?;
@@ -39,12 +46,13 @@ println!("{}", instance.path(a)?.to_svg(2));
 ```
 
 Text is split by direction, script and font and each run shaped as HarfBuzz
-would; characters no font covers are reported, not dropped. Fonts, shapers and
+would; paragraphs wrap at Unicode line-break opportunities, with bidi
+reordering per line. Characters no font covers are reported, not dropped. Fonts, shapers and
 instances are immutable and can be shared across threads.
 
 > [!NOTE]
 > **In development, not yet released.** Loading, outlines (F1) and shaping
-> (F2) are done; paragraph layout (F3) is next. The API can change before 1.0. See the
+> (F2) and paragraph layout (F3) are done; subsetting (F4) is next. The API can change before 1.0. See the
 > [changelog](https://github.com/Open-Tech-Foundation/Fonts/blob/main/CHANGELOG.md).
 
 ## Why Fonts
@@ -65,7 +73,7 @@ instances are immutable and can be shared across threads.
 | **Memory-safe** | Yes, no `unsafe` | No | Yes |
 | **Scope** | Load, shape, lay out, subset, match | Load, render, hint, shape, subset | Parse, outlines, shape |
 | **Font fallback and bidi** | Yes | No (left to the caller) | No |
-| **Paragraph layout** | Planned (F3) | No | No |
+| **Paragraph layout** | Yes: wrapping, bidi per line, justify, ellipsis | No | No |
 | **API stability** | Own types, semver | Stable C ABI | Pre-1.0, changes often |
 | **Maturity** | New (0.x) | Decades | Production in Chrome |
 
@@ -94,6 +102,8 @@ cargo add otf-fonts
 | Feature | Adds |
 | --- | --- |
 | `shape` (default) | Shaping, itemization, bidi and fallback (`otf-fonts-shape`) |
+| `layout` (default) | Paragraph layout: line breaking, wrapping, alignment, ellipsis (`otf-fonts-layout`) |
+| `complex-scripts` (default) | Dictionary line breaking for Thai, Lao, Khmer and Myanmar (adds ICU dictionary data) |
 
 Requires Rust 1.88+.
 
@@ -112,6 +122,8 @@ Requires Rust 1.88+.
 | `Shaper`, `shape_text` | Shape one run with one font, or mixed text across a font stack |
 | `ShapeOptions`, `Feature`, `Direction` | Size, OpenType features, base direction, script and language |
 | `ShapedText`, `GlyphRun`, `Glyph` | Runs in logical and visual order, positioned glyphs, uncovered text |
+| `layout`, `LayoutOptions`, `Align`, `LineHeight` | Wrap a paragraph to a width, align or justify it, cut it with an ellipsis |
+| `Layout`, `Line`, `PositionedRun`, `PositionedGlyph` | Lines with baselines and metrics; glyphs at their final positions |
 
 ## Crates
 
@@ -120,7 +132,7 @@ Requires Rust 1.88+.
 | [`otf-fonts`](https://crates.io/crates/otf-fonts) | **Start here.** The facade over everything below, by feature | — |
 | [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations | F1, done |
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, script itemization, bidi, fallback | F2, done |
-| `otf-fonts-layout` | Paragraphs: line breaking, wrapping, alignment, ellipsis | F3 |
+| [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraphs: line breaking, wrapping, alignment, ellipsis | F3, done |
 | `otf-fonts-subset` | Subsetting for embedding | F4 |
 | `otf-fonts-system` | Optional system font discovery | F5 |
 | `otf-fonts-woff` | WOFF and WOFF2 decoding | F6 |

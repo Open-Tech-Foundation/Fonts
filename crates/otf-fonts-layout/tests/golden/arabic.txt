@@ -1,0 +1,11 @@
+block width=293.4 height=152.1 truncated=false missing=[]
+line 0 "مرحبا بالعالم، هذه فقرة عربية" x=52.7 width=267.3 top=0.0 baseline=33.0 height=50.7
+  run font=0 level=1 x=55.1 glyphs=38 "مرحبا بالعالم، هذه فقرة عربية"
+line 1 "طويلة لاختبار التفاف الأسطر مع" x=26.6 width=293.4 top=50.7 baseline=83.7 height=50.7
+  run font=0 level=1 x=26.6 glyphs=39 "طويلة لاختبار التفاف الأسطر مع"
+line 2 "رقم ١٢٣ و English words." x=53.7 width=266.3 top=101.4 baseline=134.4 height=50.7
+  run font=0 level=1 x=53.7 glyphs=1 "."
+  run font=0 level=2 x=60.1 glyphs=13 "English words"
+  run font=0 level=1 x=217.1 glyphs=3 " و "
+  run font=0 level=2 x=240.3 glyphs=3 "١٢٣"
+  run font=0 level=1 x=281.5 glyphs=5 "رقم "

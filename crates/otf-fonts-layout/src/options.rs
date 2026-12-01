@@ -1,0 +1,130 @@
+//! Layout options.
+
+use otf_fonts_shape::ShapeOptions;
+
+/// Horizontal alignment of each line within the layout width.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Align {
+    /// The start edge of the paragraph's direction: left for left-to-right
+    /// paragraphs, right for right-to-left ones.
+    #[default]
+    Start,
+    /// The end edge of the paragraph's direction.
+    End,
+    /// The left edge, whatever the direction.
+    Left,
+    /// The right edge, whatever the direction.
+    Right,
+    /// Centred.
+    Center,
+    /// Both edges, by widening the spaces between words; the last line of a
+    /// paragraph, and lines without spaces, are aligned to the start.
+    Justify,
+}
+
+/// The height of each line.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum LineHeight {
+    /// The fonts' own line spacing: the largest ascent, descent and line gap
+    /// among the fonts on the line (CSS `line-height: normal`).
+    Normal,
+    /// A multiple of the font size (CSS `line-height: 1.5`).
+    Relative(f32),
+    /// A fixed height, in the units of the size (CSS `line-height: 18px`).
+    Fixed(f32),
+}
+
+/// How to lay out a paragraph.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct LayoutOptions {
+    /// Size, features, base direction and language for shaping.
+    pub shape: ShapeOptions,
+    /// The width to wrap at, in the units of the size. `None` never wraps:
+    /// each paragraph is one line.
+    pub width: Option<f32>,
+    /// Horizontal alignment.
+    pub align: Align,
+    /// Line height.
+    pub line_height: LineHeight,
+    /// The most lines to keep; text after them is cut, and the last kept
+    /// line ends with [`ellipsis`](Self::ellipsis) if one is set.
+    pub max_lines: Option<usize>,
+    /// Text that marks a cut: shown at the end of the last line kept when
+    /// [`max_lines`](Self::max_lines) cuts text, or when a line is wider than
+    /// [`width`](Self::width) with [`wrap`](Self::wrap) off.
+    pub ellipsis: Option<String>,
+    /// Wrap lines at `width`. Off, each paragraph is one line, cut with the
+    /// ellipsis if it is too wide (CSS `white-space: nowrap` with
+    /// `text-overflow: ellipsis`).
+    pub wrap: bool,
+    /// Break inside a word that is wider than the line on its own, rather
+    /// than let it overflow (CSS `overflow-wrap: break-word`).
+    pub break_words: bool,
+    /// Distance between tab stops, in spaces of the first font.
+    pub tab_size: f32,
+}
+
+impl LayoutOptions {
+    /// Layout at `size` with no width limit, start alignment and normal line
+    /// height.
+    pub fn new(size: f32) -> Self {
+        Self {
+            shape: ShapeOptions::new(size),
+            width: None,
+            align: Align::Start,
+            line_height: LineHeight::Normal,
+            max_lines: None,
+            ellipsis: None,
+            wrap: true,
+            break_words: true,
+            tab_size: 8.0,
+        }
+    }
+
+    /// Wraps at `width`.
+    #[must_use]
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Sets the alignment.
+    #[must_use]
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+
+    /// Sets the line height.
+    #[must_use]
+    pub fn line_height(mut self, line_height: LineHeight) -> Self {
+        self.line_height = line_height;
+        self
+    }
+
+    /// Keeps at most `lines` lines, ending the last with `ellipsis` when
+    /// text is cut.
+    #[must_use]
+    pub fn max_lines(mut self, lines: usize, ellipsis: impl Into<String>) -> Self {
+        self.max_lines = Some(lines);
+        self.ellipsis = Some(ellipsis.into());
+        self
+    }
+
+    /// Turns wrapping off: one line per paragraph, cut with `ellipsis` if
+    /// wider than the width.
+    #[must_use]
+    pub fn no_wrap(mut self, ellipsis: impl Into<String>) -> Self {
+        self.wrap = false;
+        self.ellipsis = Some(ellipsis.into());
+        self
+    }
+
+    /// Sets the shaping options (size, features, direction, language).
+    #[must_use]
+    pub fn shape(mut self, shape: ShapeOptions) -> Self {
+        self.shape = shape;
+        self
+    }
+}

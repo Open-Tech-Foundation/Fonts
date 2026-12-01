@@ -1,0 +1,7 @@
+block width=127.3 height=90.0 truncated=false missing=[]
+line 0 "One two three" x=0.0 width=127.3 top=0.0 baseline=22.7 height=30.0
+  run font=0 level=0 x=0.0 glyphs=13 "One two three"
+line 1 "four five six" x=0.0 width=101.1 top=30.0 baseline=52.7 height=30.0
+  run font=0 level=0 x=0.0 glyphs=12 "four five six"
+line 2 "seven" x=0.0 width=51.3 top=60.0 baseline=82.7 height=30.0
+  run font=0 level=0 x=0.0 glyphs=5 "seven"

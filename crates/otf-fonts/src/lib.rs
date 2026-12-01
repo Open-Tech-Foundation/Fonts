@@ -3,9 +3,12 @@
 //!
 //! This crate re-exports the `otf-fonts-*` crates behind feature flags, so
 //! one dependency brings the parts you need. Everything from
-//! [`otf-fonts-core`](otf_fonts_core) is at the top level; shaping (feature
-//! `shape`, on by default) adds [`Shaper`], [`shape_text`] and their types,
-//! with its error as [`ShapeError`].
+//! [`otf-fonts-core`](otf_fonts_core) is at the top level. Shaping (feature
+//! `shape`) adds [`Shaper`], [`shape_text`] and their types, with its error
+//! as [`ShapeError`]; paragraph layout (feature `layout`) adds [`layout()`],
+//! [`LayoutOptions`] and their types, with its error as [`LayoutError`].
+//! Both are on by default, with `complex-scripts` (dictionary line breaking
+//! for Thai, Lao, Khmer and Myanmar).
 //!
 //! ```no_run
 //! use otf_fonts::{Font, ShapeOptions, Shaper, Variations, shape_text};
@@ -19,8 +22,13 @@
 
 pub use otf_fonts_core::*;
 
+#[cfg(feature = "layout")]
+pub use otf_fonts_layout::{
+    Align, Error as LayoutError, Layout, LayoutOptions, Line, LineHeight, PositionedGlyph,
+    PositionedRun, layout,
+};
 #[cfg(feature = "shape")]
 pub use otf_fonts_shape::{
-    Direction, Error as ShapeError, Feature, Glyph, GlyphRun, ShapeOptions, ShapedText, Shaper,
-    shape_text,
+    BidiParagraphs, Direction, Error as ShapeError, Feature, Glyph, GlyphRun, ShapeOptions,
+    ShapedText, Shaper, shape_line, shape_text,
 };

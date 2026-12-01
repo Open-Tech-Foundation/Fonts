@@ -192,6 +192,7 @@ name = "otf-fonts"
 version = "0.1.0"
 dependencies = [
  "otf-fonts-core",
+ "otf-fonts-layout",
  "otf-fonts-shape",
 ]
 
@@ -201,6 +202,16 @@ version = "0.1.0"
 dependencies = [
  "read-fonts",
  "skrifa",
+]
+
+[[package]]
+name = "otf-fonts-layout"
+version = "0.1.0"
+dependencies = [
+ "icu_properties",
+ "icu_segmenter",
+ "otf-fonts-core",
+ "otf-fonts-shape",
 ]
 
 [[package]]

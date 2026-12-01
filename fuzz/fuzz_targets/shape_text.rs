@@ -31,7 +31,9 @@ fuzz_target!(|data: &[u8]| {
     let Some((&flags, rest)) = data.split_first() else {
         return;
     };
-    let text = String::from_utf8_lossy(rest);
+    // Bound each run so the fuzzer explores many inputs rather than a few
+    // whole font files read as text; shaping is linear in the length.
+    let text = String::from_utf8_lossy(&rest[..rest.len().min(16 * 1024)]);
     let mut options = ShapeOptions::new(12.0);
     options.direction = match flags & 3 {
         1 => Some(Direction::LeftToRight),

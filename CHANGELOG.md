@@ -45,6 +45,21 @@ versioning: [SemVer](https://semver.org/).
   `shape_text` is built on them, and `ShapedText::paragraphs` keeps
   `visual_runs` from reordering across paragraphs. `bidi::visual_order`
   (rule L2) is public for layout.
+- **otf-fonts-layout:** `layout` breaks paragraphs into lines at UAX #14
+  opportunities (ICU4X) to fit a width, shapes and reorders each line for
+  display (bidi L1/L2 per line), aligns (start, end, left, right, centre,
+  justify), sets line height (normal, relative, fixed, with half-leading),
+  hangs trailing spaces, breaks over-long words between grapheme clusters,
+  applies tab stops and cuts with an ellipsis (`max_lines`, `no_wrap`).
+  Dictionary breaking for Thai, Lao, Khmer and Myanmar behind the default
+  `complex-scripts` feature (D16, D17).
+- **otf-fonts-layout:** `layout` fuzz target; golden tests for wrapping,
+  alignment, justification, RTL and mixed paragraphs, ellipsis, hard breaks,
+  line heights and tabs; Unicode 17 `LineBreakTest.txt` runs when fetched
+  (D18).
+- **otf-fonts:** `layout` and `complex-scripts` features (default on),
+  re-exporting `otf-fonts-layout`; `tsr test:features` checks feature
+  combinations.
 - **otf-fonts:** the facade: `otf-fonts-core` at the top level, shaping behind
   the default `shape` feature.
 - **otf-fonts-shape:** `shape_font` and `shape_text` fuzz targets.
@@ -54,6 +69,8 @@ versioning: [SemVer](https://semver.org/).
   acceptance check against fontTools (`tsr fonttools`, D11).
 
 ### Changed
+- **otf-fonts-shape:** CR LF ends one paragraph, not two (UAX #9 alone would
+  make an empty paragraph of the LF).
 - CI checks out with `actions/checkout@v6`, which supports this repository's
   SHA-256 object format; v4 failed to fetch.
 - Root and crate READMEs follow the Pixels layout.

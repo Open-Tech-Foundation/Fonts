@@ -1,0 +1,14 @@
+block width=267.3 height=130.6 truncated=false missing=[]
+line 0 "שלום עולם, this is English" x=32.7 width=267.3 top=0.0 baseline=25.6 height=32.6
+  run font=1 level=2 x=32.7 glyphs=15 "this is English"
+  run font=1 level=1 x=178.2 glyphs=2 ", "
+  run font=0 level=1 x=189.7 glyphs=9 "שלום עולם"
+line 1 "inside Hebrew 123, ועוד" x=52.9 width=247.1 top=32.6 baseline=58.3 height=32.6
+  run font=0 level=1 x=52.9 glyphs=4 "ועוד"
+  run font=1 level=1 x=94.6 glyphs=2 ", "
+  run font=1 level=2 x=106.1 glyphs=17 "inside Hebrew 123"
+line 2 "מילים בעברית כדי לשבור" x=50.0 width=250.0 top=65.3 baseline=90.9 height=32.6
+  run font=0 level=1 x=50.0 glyphs=22 "מילים בעברית כדי לשבור"
+line 3 "שורות." x=233.2 width=66.8 top=97.9 baseline=123.6 height=32.6
+  run font=1 level=1 x=233.2 glyphs=1 "."
+  run font=0 level=1 x=239.3 glyphs=5 "שורות"
