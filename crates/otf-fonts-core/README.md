@@ -1,29 +1,73 @@
+<div align="center">
+
 # otf-fonts-core
 
-Load and inspect fonts for the [OTF ecosystem](https://github.com/Open-Tech-Foundation/Fonts):
-TrueType, OpenType/CFF/CFF2, collections (`.ttc`/`.otc`) and variable fonts.
+***Load and inspect fonts: names, metrics, coverage, outlines and variations***
 
-- **Bytes in, no I/O.** A `Font` holds the font file as `Arc<[u8]>` and never opens a file.
-- **Built for untrusted input.** No `unsafe`, no panics: a malformed font is an `Error`.
-- **Stable types.** Names, metrics, glyph IDs and embedding rights come out as this crate's
-  own types, so a Fontations upgrade is not a breaking change for you.
+[crates.io](https://crates.io/crates/otf-fonts-core) | [Docs](https://docs.rs/otf-fonts-core) | [Fonts](https://github.com/Open-Tech-Foundation/Fonts)
 
-```rust,no_run
-use otf_fonts_core::Font;
+</div>
 
-let bytes = std::fs::read("NotoSans-Regular.ttf")?;
+<div align="right">
+
+*An [Open Tech Foundation](https://opentechf.org/) project*
+
+</div>
+
+> The bottom of the Fonts stack. A `Font` holds a TrueType, OpenType/CFF/CFF2
+> or collection file as shared bytes and answers questions about it; an
+> `Instance` fixes a size and a variation location for metrics, advances and
+> outlines. No I/O, no `unsafe`, no panics on malformed input.
+
+## Use it
+
+```rust
+use otf_fonts_core::{Font, Tag, Variations};
+
+let bytes = std::fs::read("NotoSans[wdth,wght].ttf")?;
 let font = Font::from_bytes(bytes.into(), 0)?;
 
 let info = font.info();
 println!("{:?} {:?}, weight {}", info.family, info.subfamily, info.weight);
-
-let metrics = font.metrics(16.0)?;
-println!("ascent {} descent {}", metrics.ascent, metrics.descent);
-
 if let Some(rights) = info.embedding {
     println!("may embed a subset: {}", rights.allows_subset_embedding());
 }
-# Ok::<(), Box<dyn std::error::Error>>(())
+
+let bold = font.instance(16.0, &Variations::new().set(Tag::new(b"wght"), 700.0))?;
+let metrics = bold.metrics()?;
+let a = font.glyph_id('A').ok_or("no A")?;
+println!("ascent {}, advance {:?}", metrics.ascent, bold.advance(a));
+println!("{}", bold.path(a)?.to_svg(2));
 ```
 
-Built on [Fontations](https://github.com/googlefonts/fontations). Licensed under Apache-2.0.
+Only the table directory is checked at load. Each call reads the tables it
+needs, so a stripped subset, such as a font embedded in a PDF with little
+more than `cmap` and `glyf`, still loads and answers what it can.
+
+## API
+
+| Item | Purpose |
+| --- | --- |
+| `Font` | One font from a `.ttf`, `.otf`, `.ttc` or `.otc`; `Font::count` for collections |
+| `FontInfo`, `Style`, `Axis`, `OutlineFormat` | Names, weight, stretch, style, variation axes and outline format |
+| `Embedding`, `EmbeddingPermission` | `OS/2` `fsType` embedding rights |
+| `Font::glyph_id`, `Font::chars` | Character coverage and the cmap |
+| `Variations`, `Instance` | A size and a position on the variation axes |
+| `Metrics`, `Decoration` | Line metrics, x and cap height, underline and strikeout |
+| `Pen`, `Path`, `PathCommand` | Glyph outlines as path commands, and SVG path data |
+| `GlyphId`, `Tag`, `Error` | Glyph indices, OpenType tags and the error type |
+
+## Part of Fonts
+
+| Crate | Role |
+| --- | --- |
+| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations |
+| `otf-fonts-shape`, `-layout`, `-subset`, `-system`, `-woff` | Shaping, paragraph layout, subsetting, system fonts, web fonts (planned) |
+| `otf-fonts` | The facade most users will want (planned) |
+
+Built on [Fontations](https://github.com/googlefonts/fontations); none of its
+types appear in this API.
+
+## License
+
+Apache-2.0 — see [LICENSE](https://github.com/Open-Tech-Foundation/Fonts/blob/main/LICENSE).

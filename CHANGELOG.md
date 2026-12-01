@@ -8,6 +8,9 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Root and crate READMEs follow the Pixels layout.
+
 ### Added
 - Workspace, `tsr` tasks, CI (fmt, clippy, test, doc, MSRV 1.88, `cargo deny`,
   fuzz) and the decision log `docs/DECISIONS.md` (F0).
