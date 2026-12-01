@@ -4,6 +4,7 @@ use core::ops::Range;
 
 use otf_fonts_core::Tag;
 
+use crate::bidi::{BidiParagraphs, visual_order};
 use crate::itemize::itemize;
 use crate::{Direction, Error, Glyph, ShapeOptions, Shaper};
 
@@ -16,6 +17,9 @@ pub struct ShapedText {
     /// Byte ranges of grapheme clusters that no font in the stack covers.
     /// They are shaped with a fallback font and come out as `.notdef`.
     pub missing: Vec<Range<usize>>,
+    /// The paragraphs (or, from [`shape_line`], the one line) the runs
+    /// belong to, as byte ranges. Bidi reordering never crosses them.
+    pub paragraphs: Vec<Range<usize>>,
 }
 
 /// A run of glyphs from one font, in one script and direction.
@@ -53,48 +57,39 @@ impl ShapedText {
         self.runs.iter().map(GlyphRun::width).sum()
     }
 
-    /// The runs in visual order for the text set on a single line (UAX #9
-    /// rule L2: reverse every sequence at or above each odd level, from the
-    /// highest level down). Line breaking reorders per line instead.
+    /// The runs in display order, each paragraph set as a single line (UAX
+    /// #9 rule L2), paragraphs in text order. Paragraph layout reorders per
+    /// line instead.
     pub fn visual_runs(&self) -> Vec<&GlyphRun> {
-        let mut runs: Vec<&GlyphRun> = self.runs.iter().collect();
-        let max = runs.iter().map(|r| r.level).max().unwrap_or(0);
-        let min_odd = runs
-            .iter()
-            .map(|r| r.level)
-            .filter(|l| l % 2 == 1)
-            .min()
-            .unwrap_or(max + 1);
-        let mut level = max;
-        while level >= min_odd && level > 0 {
-            let mut i = 0;
-            while i < runs.len() {
-                if runs.get(i).is_some_and(|r| r.level >= level) {
-                    let start = i;
-                    while runs.get(i).is_some_and(|r| r.level >= level) {
-                        i += 1;
-                    }
-                    if let Some(slice) = runs.get_mut(start..i) {
-                        slice.reverse();
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-            level -= 1;
+        // Runs and paragraphs are both in text order: one forward pass.
+        let mut out = Vec::with_capacity(self.runs.len());
+        let mut rest = self.runs.as_slice();
+        for para in &self.paragraphs {
+            let n = rest.iter().take_while(|r| r.range.start < para.end).count();
+            let (runs, tail) = rest.split_at(n);
+            rest = tail;
+            let levels: Vec<u8> = runs.iter().map(|r| r.level).collect();
+            out.extend(
+                visual_order(&levels)
+                    .into_iter()
+                    .filter_map(|i| runs.get(i)),
+            );
         }
-        runs
+        out.extend(rest);
+        out
     }
 }
 
 /// Shapes `text` with fallback across `stack`, in order of preference.
 ///
-/// The text is split into runs by bidi level (UAX #9, base direction from
-/// `options.direction` or the first strong character), by script (UAX #24,
-/// with Common and Inherited characters joining their neighbours), and by
-/// font: each grapheme cluster goes to the first font that covers all of it.
-/// Each run is shaped with its neighbours as context. Clusters no font covers
-/// are listed in [`ShapedText::missing`], never dropped.
+/// The text is split into paragraphs and runs by bidi level (UAX #9, base
+/// direction from `options.direction` or each paragraph's first strong
+/// character), by script (UAX #24, with Common and Inherited characters
+/// joining their neighbours), and by font: each grapheme cluster goes to the
+/// first font that covers all of it. Each run is shaped with its neighbours
+/// as context. Clusters no font covers are listed in
+/// [`ShapedText::missing`], never dropped. Each paragraph is treated as one
+/// line; for wrapping, see `otf-fonts-layout`.
 pub fn shape_text(
     stack: &[Shaper],
     text: &str,
@@ -104,7 +99,44 @@ pub fn shape_text(
     if stack.is_empty() {
         return Err(Error::NoFonts);
     }
-    let itemized = itemize(text, stack, options.direction);
+    let bidi = BidiParagraphs::new(text, options.direction);
+    let mut out = ShapedText {
+        runs: Vec::new(),
+        missing: Vec::new(),
+        paragraphs: Vec::new(),
+    };
+    for (para, _) in bidi.paragraphs() {
+        let shaped = shape_line(stack, text, para, &bidi, options)?;
+        out.runs.extend(shaped.runs);
+        out.missing.extend(shaped.missing);
+        out.paragraphs.extend(shaped.paragraphs);
+    }
+    Ok(out)
+}
+
+/// Shapes one line: `line`, a byte range of `text` inside one paragraph,
+/// with the paragraph's bidi analysis. Rule L1 is applied for a line ending
+/// at `line.end`, and the text around the line is the shaping context.
+/// Clusters are byte offsets into the whole `text`.
+///
+/// This is what paragraph layout calls for each line it breaks; for text
+/// without line breaking, use [`shape_text`].
+pub fn shape_line(
+    stack: &[Shaper],
+    text: &str,
+    line: Range<usize>,
+    bidi: &BidiParagraphs,
+    options: &ShapeOptions,
+) -> Result<ShapedText, Error> {
+    options.check(text)?;
+    if stack.is_empty() {
+        return Err(Error::NoFonts);
+    }
+    if text.get(line.clone()).is_none() {
+        return Err(Error::InvalidRange);
+    }
+    let levels = bidi.line_levels(text, line.clone());
+    let itemized = itemize(text, line.clone(), &levels, stack);
     let mut runs = Vec::with_capacity(itemized.items.len());
     for item in itemized.items {
         let shaper = stack.get(item.font).ok_or(Error::NoFonts)?;
@@ -126,5 +158,10 @@ pub fn shape_text(
     Ok(ShapedText {
         runs,
         missing: itemized.missing,
+        paragraphs: if line.is_empty() {
+            Vec::new()
+        } else {
+            vec![line]
+        },
     })
 }

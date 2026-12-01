@@ -332,3 +332,40 @@ fn plan_cache_never_mixes_settings() {
         );
     }
 }
+
+#[test]
+fn visual_order_stays_within_paragraphs() {
+    // An RTL paragraph, then an LTR one: reordering must not mix them.
+    let text = "שלום abc\nxyz עולם";
+    let shaped = shape_text(&[hebrew(), latin()], text, &ShapeOptions::new(12.0)).unwrap();
+    assert_eq!(shaped.paragraphs.len(), 2);
+    let visual: Vec<&str> = shaped
+        .visual_runs()
+        .iter()
+        .map(|r| text[r.range.clone()].trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert_eq!(visual, ["abc", "שלום", "xyz", "עולם"]);
+}
+
+#[test]
+fn shape_line_applies_l1_at_the_line_end() {
+    use otf_fonts_shape::{BidiParagraphs, shape_line};
+    // "abc " inside a Hebrew paragraph: as a whole line the trailing space
+    // goes back to the paragraph level (1).
+    let text = "שלום abc def";
+    let bidi = BidiParagraphs::new(text, None);
+    let end = text.find("def").unwrap();
+    let line = shape_line(
+        &[hebrew(), latin()],
+        text,
+        0..end,
+        &bidi,
+        &ShapeOptions::new(12.0),
+    )
+    .unwrap();
+    let last = line.runs.last().unwrap();
+    assert_eq!(&text[last.range.clone()], " ");
+    assert_eq!(last.level, 1);
+    assert_eq!(line.paragraphs, vec![0..end]);
+}

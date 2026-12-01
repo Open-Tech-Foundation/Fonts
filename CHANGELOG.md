@@ -40,6 +40,11 @@ versioning: [SemVer](https://semver.org/).
   grapheme cluster) and shapes each run with its neighbours as context.
   `ShapedText::visual_runs` orders runs for display; uncovered text is
   listed in `ShapedText::missing` (D12–D14).
+- **otf-fonts-shape:** `BidiParagraphs` (paragraph-wide bidi analysis with
+  rule L1 per line) and `shape_line`, which shapes one line of a paragraph;
+  `shape_text` is built on them, and `ShapedText::paragraphs` keeps
+  `visual_runs` from reordering across paragraphs. `bidi::visual_order`
+  (rule L2) is public for layout.
 - **otf-fonts:** the facade: `otf-fonts-core` at the top level, shaping behind
   the default `shape` feature.
 - **otf-fonts-shape:** `shape_font` and `shape_text` fuzz targets.

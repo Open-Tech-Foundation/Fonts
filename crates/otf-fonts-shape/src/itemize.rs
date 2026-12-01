@@ -2,13 +2,12 @@
 
 use core::ops::Range;
 
-use icu_properties::{CodePointMapData, props::BidiClass, props::Script};
+use icu_properties::props::Script;
 use icu_segmenter::GraphemeClusterSegmenter;
 use otf_fonts_core::Tag;
-use unicode_bidi::{BidiInfo, Level};
 
+use crate::Shaper;
 use crate::unicode::{is_ignorable_for_coverage, is_neutral_script, script, script_tag};
-use crate::{Direction, Shaper};
 
 /// A maximal stretch of text with one bidi level, script and font.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,79 +32,6 @@ pub(crate) fn first_script(text: &str) -> Option<Tag> {
         .map(script)
         .find(|s| !is_neutral_script(*s))
         .map(script_tag)
-}
-
-/// Bidi levels for every byte of `text`, with each paragraph treated as one
-/// line: rule L1 resets segment separators (tab), paragraph separators and
-/// the whitespace before them or at the paragraph's end to the paragraph
-/// level. Line layout re-runs L1 per line.
-pub(crate) fn bidi_levels(text: &str, base: Option<Direction>) -> Vec<u8> {
-    let data = CodePointMapData::<BidiClass>::new();
-    let base = base.map(|d| match d {
-        Direction::LeftToRight => Level::ltr(),
-        Direction::RightToLeft => Level::rtl(),
-    });
-    let info = BidiInfo::new_with_data_source(&data, text, base);
-    let mut levels: Vec<u8> = info.levels.iter().map(|l| l.number()).collect();
-    for para in &info.paragraphs {
-        apply_l1(
-            text,
-            &info.original_classes,
-            &mut levels,
-            para.range.clone(),
-            para.level.number(),
-        );
-    }
-    levels
-}
-
-/// UAX #9 rule L1 on one line (`line`, a byte range of `text`): segment and
-/// paragraph separators, and any whitespace or isolate controls before them
-/// or at the end of the line, go back to the paragraph level. Explicit
-/// formatting characters (removed by X9) take the level before them, as
-/// unicode-bidi's own line reordering does. Linear in the line's length.
-pub(crate) fn apply_l1(
-    text: &str,
-    classes: &[unicode_bidi::BidiClass],
-    levels: &mut [u8],
-    line: Range<usize>,
-    para_level: u8,
-) {
-    use unicode_bidi::BidiClass::{B, BN, FSI, LRE, LRI, LRO, PDF, PDI, RLE, RLI, RLO, S, WS};
-    let Some(line_text) = text.get(line.clone()) else {
-        return;
-    };
-    let reset = |levels: &mut [u8], range: Range<usize>| {
-        if let Some(slice) = levels.get_mut(range) {
-            slice.fill(para_level);
-        }
-    };
-    let mut reset_from: Option<usize> = None;
-    let mut prev_level = para_level;
-    for (offset, ch) in line_text.char_indices() {
-        let i = line.start + offset;
-        let end = i + ch.len_utf8();
-        match classes.get(i) {
-            Some(B | S) => {
-                reset(levels, reset_from.unwrap_or(i)..end);
-                reset_from = None;
-            }
-            Some(WS | FSI | LRI | RLI | PDI) => {
-                reset_from.get_or_insert(i);
-            }
-            Some(RLE | LRE | RLO | LRO | PDF | BN) => {
-                reset_from.get_or_insert(i);
-                if let Some(slice) = levels.get_mut(i..end) {
-                    slice.fill(prev_level);
-                }
-            }
-            _ => reset_from = None,
-        }
-        prev_level = levels.get(i).copied().unwrap_or(para_level);
-    }
-    if let Some(from) = reset_from {
-        reset(levels, from..line.end);
-    }
 }
 
 /// Resolved script for every character (by byte offset). Common and
@@ -151,11 +77,20 @@ fn resolved_scripts(text: &str, levels: &[u8]) -> Vec<(usize, Script)> {
     out
 }
 
-/// Splits `text` into items, choosing for each grapheme cluster the first
-/// font in `stack` that covers all of it.
-pub(crate) fn itemize(text: &str, stack: &[Shaper], base: Option<Direction>) -> Itemized {
-    let levels = bidi_levels(text, base);
-    let scripts = resolved_scripts(text, &levels);
+/// Splits `line` (a byte range of `text`) into items, choosing for each
+/// grapheme cluster the first font in `stack` that covers all of it.
+/// `line_levels` has one bidi level per byte of the line. Item ranges are
+/// byte ranges of the whole `text`.
+pub(crate) fn itemize(
+    text: &str,
+    line: Range<usize>,
+    line_levels: &[u8],
+    stack: &[Shaper],
+) -> Itemized {
+    let offset = line.start;
+    let text = text.get(line).unwrap_or_default();
+    let levels = line_levels;
+    let scripts = resolved_scripts(text, levels);
     let script_at = |byte: usize| -> Script {
         match scripts.binary_search_by_key(&byte, |e| e.0) {
             Ok(i) => scripts.get(i).map_or(Script::Common, |e| e.1),
@@ -196,8 +131,8 @@ pub(crate) fn itemize(text: &str, stack: &[Shaper], base: Option<Direction>) -> 
             None => {
                 if !cluster.chars().all(is_ignorable_for_coverage) {
                     match missing.last_mut() {
-                        Some(last) if last.end == start => last.end = end,
-                        _ => missing.push(start..end),
+                        Some(last) if last.end == offset + start => last.end = offset + end,
+                        _ => missing.push(offset + start..offset + end),
                     }
                 }
                 prev_font.unwrap_or(0)
@@ -218,7 +153,7 @@ pub(crate) fn itemize(text: &str, stack: &[Shaper], base: Option<Direction>) -> 
             push_item(
                 &mut items,
                 Item {
-                    range: piece_start..piece_end,
+                    range: offset + piece_start..offset + piece_end,
                     level,
                     script: script_tag(cluster_script),
                     font,
@@ -272,7 +207,7 @@ mod tests {
     #[test]
     fn neutral_scripts_take_their_neighbours() {
         let text = "(வணக்கம்) abc!";
-        let s = resolved_scripts(text, &bidi_levels(text, None));
+        let s = resolved_scripts(text, &vec![0; text.len()]);
         let tags: Vec<String> = s.iter().map(|e| script_tag(e.1).to_string()).collect();
         // Leading '(' takes Tamil from what follows; ") " stay Tamil; "!" is Latin.
         assert_eq!(tags.first().map(String::as_str), Some("Taml"));
@@ -280,68 +215,5 @@ mod tests {
         assert!(tags.iter().all(|t| t == "Taml" || t == "Latn"));
         assert_eq!(first_script("123 ש"), Some(Tag::new(b"Hebr")));
         assert_eq!(first_script("123"), None);
-    }
-
-    /// Every line of Unicode's BidiCharacterTest.txt, at the Unicode version
-    /// of the ICU data, through the same path `shape_text` uses. Skipped
-    /// when the file is not fetched (`tsr corpus:fetch`).
-    #[test]
-    fn bidi_character_test_conformance() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../corpus/external/unicode/BidiCharacterTest.txt"
-        );
-        let Ok(data) = std::fs::read_to_string(path) else {
-            eprintln!("skipped: {path} not fetched");
-            return;
-        };
-        let (mut checked, mut failed) = (0, Vec::new());
-        for (n, line) in data.lines().enumerate() {
-            if line.starts_with('#') || line.trim().is_empty() {
-                continue;
-            }
-            let fields: Vec<&str> = line.split(';').collect();
-            let text: String = fields[0]
-                .split_whitespace()
-                .map(|h| char::from_u32(u32::from_str_radix(h, 16).unwrap()).unwrap())
-                .collect();
-            let base = match fields[1] {
-                "0" => Some(Direction::LeftToRight),
-                "1" => Some(Direction::RightToLeft),
-                _ => None,
-            };
-            let levels = bidi_levels(&text, base);
-            let ours: Vec<u8> = text.char_indices().map(|(i, _)| levels[i]).collect();
-            let ok = fields[3]
-                .split_whitespace()
-                .zip(&ours)
-                .all(|(want, got)| want == "x" || want.parse::<u8>() == Ok(*got));
-            checked += 1;
-            if !ok {
-                if failed.is_empty() {
-                    eprintln!("line {}: want {:?}, got {ours:?}", n + 1, fields[3]);
-                }
-                failed.push(n + 1);
-            }
-        }
-        assert!(checked > 90_000, "{checked} lines");
-        assert!(
-            failed.is_empty(),
-            "{} of {checked} lines differ, first at lines {:?}",
-            failed.len(),
-            &failed[..failed.len().min(10)]
-        );
-    }
-
-    #[test]
-    fn bidi_levels_for_mixed_text() {
-        let text = "abc שלום def";
-        let levels = bidi_levels(text, None);
-        assert_eq!(levels.len(), text.len());
-        assert_eq!(levels.first(), Some(&0));
-        let hebrew = text.find('ש').unwrap();
-        assert_eq!(levels.get(hebrew), Some(&1));
-        let rtl = bidi_levels("abc", Some(Direction::RightToLeft));
-        assert_eq!(rtl, vec![2, 2, 2]);
     }
 }
