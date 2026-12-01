@@ -8,6 +8,10 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `tsr release:clean`: refuses a dirty working tree before publishing, which
+  Cargo cannot check in this SHA-256 repository (D15).
+
 ### Changed
 - CI checks out with `actions/checkout@v6`, which supports this repository's
   SHA-256 object format; v4 failed to fetch.

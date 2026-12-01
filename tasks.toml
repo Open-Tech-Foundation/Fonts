@@ -60,6 +60,11 @@ run = "python3 scripts/check-fonttools.py"
 [tasks.harfbuzz]
 run = "python3 scripts/check-harfbuzz.py"
 
+# Run before every `cargo publish`: Cargo cannot see this SHA-256 repository,
+# so it neither refuses a dirty tree nor records the commit (D15).
+[tasks."release:clean"]
+run = "./scripts/check-clean-tree.sh"
+
 # A short run per target: a regression gate, not a discovery campaign. Needs
 # cargo-fuzz and nightly.
 [tasks.fuzz]

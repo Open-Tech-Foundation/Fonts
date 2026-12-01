@@ -167,3 +167,16 @@ with HarfBuzz from the same substring and context, so itemization's choices
 are checked too. The Unicode 17 `BidiCharacterTest.txt`, fetched with a
 pinned SHA-256, runs as a unit test through the same bidi path: all 91,707
 lines match. Noto Sans JP joins the fetched corpus for CJK.
+
+## D15: Keep the SHA-256 object format
+The GitHub repository was created with SHA-256 object IDs, unlike the other
+Open Tech Foundation repositories (SHA-1). Decided 2026-12-01 to keep it.
+Consequences, and what covers each:
+- `actions/checkout` supports SHA-256 from v6.0.3; CI uses `@v6`.
+- Cargo (libgit2) cannot open the repository, so `cargo publish` still works
+  but omits `.cargo_vcs_info.json` (the commit a crate was built from) and
+  does not refuse uncommitted changes. `tsr release:clean`
+  (`scripts/check-clean-tree.sh`) runs before every publish instead, and the
+  release tag records the commit.
+- Other git tooling (the shared `release` tool included) is checked against
+  SHA-256 before the first release.
