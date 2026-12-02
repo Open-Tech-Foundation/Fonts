@@ -125,6 +125,7 @@ versioning: [SemVer](https://semver.org/).
 - `setup-tsr` installs tsr on Windows runners too (`install.ps1`).
 - The empty-container CI job installs `curl` (and CA certificates), which
   the tsr installer needs and `rust:slim` lacks.
+- README: the crates table drops its Phase column.
 - The external corpus adds Source Sans 3's and Source Serif 4's WOFF and
   WOFF2 releases. `cargo deny` allows BSD-3-Clause for `alloc-no-stdlib`
   only, which comes in under the Brotli decoder.

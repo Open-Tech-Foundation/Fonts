@@ -154,16 +154,16 @@ Requires Rust 1.88+.
 
 ## Crates
 
-| Crate | Role | Phase |
-| --- | --- | --- |
-| [`otf-fonts`](https://crates.io/crates/otf-fonts) | **Start here.** The facade over everything below, by feature | — |
-| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations | F1, done |
-| [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, script itemization, bidi, fallback | F2, done |
-| [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraphs: line breaking, wrapping, alignment, ellipsis | F3, done |
-| [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding | F4, done |
-| [`otf-fonts-system`](https://crates.io/crates/otf-fonts-system) | Optional system font discovery | F5, done |
-| [`otf-fonts-bundled`](https://crates.io/crates/otf-fonts-bundled) | Fallback fonts compiled in | F5, done |
-| [`otf-fonts-woff`](https://crates.io/crates/otf-fonts-woff) | WOFF and WOFF2 decoding, byte-identical to fontTools | F6, done |
+| Crate | Role |
+| --- | --- |
+| [`otf-fonts`](https://crates.io/crates/otf-fonts) | **Start here.** The facade over everything below, by feature |
+| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations |
+| [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, script itemization, bidi, fallback |
+| [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraphs: line breaking, wrapping, alignment, ellipsis |
+| [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding |
+| [`otf-fonts-system`](https://crates.io/crates/otf-fonts-system) | Optional system font discovery |
+| [`otf-fonts-bundled`](https://crates.io/crates/otf-fonts-bundled) | Fallback fonts compiled in |
+| [`otf-fonts-woff`](https://crates.io/crates/otf-fonts-woff) | WOFF and WOFF2 decoding, byte-identical to fontTools |
 
 ## Design
 
