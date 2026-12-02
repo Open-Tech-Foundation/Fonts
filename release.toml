@@ -1,0 +1,125 @@
+adapters = ["crates.io"]
+tag_format = "{name}@{version}"
+provider = "github"
+default_branch = "main"
+changelog_strategy = "curated"
+changelog_scope = "root"
+github_release_notes = "curated-changelog"
+
+[hooks]
+
+# Changes here never reach a published crate's code (docs, tests, examples),
+# so on their own they need no release.
+[publish.ignore_paths]
+otf-fonts = [
+    "**/*.md",
+    "**/tests/**",
+    "**/examples/**",
+]
+otf-fonts-bundled = [
+    "**/*.md",
+    "**/tests/**",
+    "**/examples/**",
+]
+otf-fonts-core = [
+    "**/*.md",
+    "**/tests/**",
+    "**/examples/**",
+]
+otf-fonts-layout = [
+    "**/*.md",
+    "**/tests/**",
+    "**/examples/**",
+]
+otf-fonts-shape = [
+    "**/*.md",
+    "**/tests/**",
+    "**/examples/**",
+]
+otf-fonts-subset = [
+    "**/*.md",
+    "**/tests/**",
+    "**/examples/**",
+]
+otf-fonts-system = [
+    "**/*.md",
+    "**/tests/**",
+    "**/examples/**",
+]
+otf-fonts-woff = [
+    "**/*.md",
+    "**/tests/**",
+    "**/examples/**",
+]
+
+[[package]]
+name = "otf-fonts"
+adapter = "crates.io"
+mode = "publish"
+matrix = false
+command = ""
+artifacts = ""
+manifest = "crates/otf-fonts/Cargo.toml"
+
+[[package]]
+name = "otf-fonts-bundled"
+adapter = "crates.io"
+mode = "publish"
+matrix = false
+command = ""
+artifacts = ""
+manifest = "crates/otf-fonts-bundled/Cargo.toml"
+
+[[package]]
+name = "otf-fonts-core"
+adapter = "crates.io"
+mode = "publish"
+matrix = false
+command = ""
+artifacts = ""
+manifest = "crates/otf-fonts-core/Cargo.toml"
+
+[[package]]
+name = "otf-fonts-layout"
+adapter = "crates.io"
+mode = "publish"
+matrix = false
+command = ""
+artifacts = ""
+manifest = "crates/otf-fonts-layout/Cargo.toml"
+
+[[package]]
+name = "otf-fonts-shape"
+adapter = "crates.io"
+mode = "publish"
+matrix = false
+command = ""
+artifacts = ""
+manifest = "crates/otf-fonts-shape/Cargo.toml"
+
+[[package]]
+name = "otf-fonts-subset"
+adapter = "crates.io"
+mode = "publish"
+matrix = false
+command = ""
+artifacts = ""
+manifest = "crates/otf-fonts-subset/Cargo.toml"
+
+[[package]]
+name = "otf-fonts-system"
+adapter = "crates.io"
+mode = "publish"
+matrix = false
+command = ""
+artifacts = ""
+manifest = "crates/otf-fonts-system/Cargo.toml"
+
+[[package]]
+name = "otf-fonts-woff"
+adapter = "crates.io"
+mode = "publish"
+matrix = false
+command = ""
+artifacts = ""
+manifest = "crates/otf-fonts-woff/Cargo.toml"
