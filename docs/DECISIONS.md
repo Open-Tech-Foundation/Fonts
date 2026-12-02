@@ -397,14 +397,14 @@ bites. PDF creation itself is gated in the PDF repo.
   no other Fonts crate (proposal §5: "woff (bytes only)"). The facade
   re-exports it as `decode_woff` behind a `woff` feature that is on by
   default, because it is pure computation and small.
-- **Compression (Q-04, closed):** `otf-compress` 0.1, the ecosystem's
+- **Compression (Q-04, closed):** `otf-compress` 0.2, the ecosystem's
   compression crate from the Compress repo. We use its `deflate` feature
   (zlib) and its `brotli` feature, which wraps Dropbox's pure-Rust
   `brotli-decompressor` with `unsafe` off, an output limit and RFC 7932's
   16 MiB window. The Brotli decoder now lives there, not in
   `otf-pixels-compress` as Q-04 first suggested, so Pixels (JPEG XL) and
   ES-Runtime can share it.
-  - **Version:** caret `0.1.0`, not an exact pin like the Fontations crates.
+  - **Version:** caret `0.2.0`, not an exact pin like the Fontations crates.
     It is our own crate, and one copy per build is the goal.
   - **Licence:** its allocator dependency `alloc-no-stdlib` is BSD-3-Clause,
     allowed in `deny.toml` for that crate only. ES-Runtime allows

@@ -41,11 +41,36 @@ impl std::error::Error for Error {}
 
 impl From<otf_compress::Error> for Error {
     fn from(e: otf_compress::Error) -> Self {
-        Self::Malformed(e.to_string())
+        // A stream past its declared size is damage here, not a caller's
+        // limit: the limit passed down is the size the container declared.
+        match e.kind() {
+            otf_compress::ErrorKind::Unsupported => Self::Unsupported(e.to_string()),
+            _ => Self::Malformed(e.to_string()),
+        }
     }
 }
 
 /// A [`Error::Malformed`] with this message.
 pub(crate) fn malformed(detail: impl Into<String>) -> Error {
     Error::Malformed(detail.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use otf_compress::ErrorKind;
+
+    #[test]
+    fn compression_errors_keep_their_kind() {
+        let e = |kind| Error::from(otf_compress::Error::new(kind, "brotli", "x"));
+        assert!(matches!(e(ErrorKind::Unsupported), Error::Unsupported(_)));
+        for kind in [
+            ErrorKind::Malformed,
+            ErrorKind::Truncated,
+            ErrorKind::LimitExceeded,
+            ErrorKind::CheckMismatch,
+        ] {
+            assert!(matches!(e(kind), Error::Malformed(_)), "{kind:?}");
+        }
+    }
 }

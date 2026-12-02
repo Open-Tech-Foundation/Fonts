@@ -62,7 +62,7 @@ harfrust = { version = "=0.16.2", default-features = false }
 # WOFF's zlib and WOFF2's Brotli, from the ecosystem's own compression crate
 # (Q-04, D24). Its `brotli` feature wraps Dropbox's pure-Rust decoder with an
 # output limit; nothing else is built.
-otf-compress = { version = "0.1.0", default-features = false }
+otf-compress = { version = "0.2.0", default-features = false }
 
 # Unicode properties and segmentation (ICU4X), Unicode 18 data. `~2.4`, not an
 # exact pin, so consumers on the same ICU minor (ES-Runtime through

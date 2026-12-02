@@ -202,7 +202,7 @@ Output shapes are chosen to fit the consumers directly:
 | `harfrust` | 0.16 | Shaping | MIT |
 | ICU4X (`icu_properties`, `icu_segmenter`) | 2.4 (Unicode 18; ES-Runtime moves to it with Fonts, D19) | Script, bidi class, line breaks | Unicode-3.0 |
 | `skera` | 0.10 (fontations repo) | Subsetting | MIT / Apache-2.0 |
-| `otf-compress` (ecosystem) | 0.1, `deflate` + `brotli` (Dropbox's `brotli-decompressor`, with `alloc-no-stdlib`) | WOFF zlib, WOFF2 Brotli (Q-04, D24) | Apache-2.0; MIT / BSD-3-Clause |
+| `otf-compress` (ecosystem) | 0.2, `deflate` + `brotli` (Dropbox's `brotli-decompressor`, with `alloc-no-stdlib`) | WOFF zlib, WOFF2 Brotli (Q-04, D24) | Apache-2.0; MIT / BSD-3-Clause |
 
 All licences are already on ES-Runtime's `deny.toml` allowlist. This table is
 the ecosystem's only Fontations pin: consumers depend on `otf-fonts-*`, not on
@@ -330,7 +330,7 @@ explicit, documented option.
 | ~~Q-01~~ | ~~Name~~ | **Closed:** `otf-fonts` |
 | ~~Q-02~~ | Ship a fallback font in the binary? Noto Sans + Noto Sans Tamil + Noto Sans Arabic adds a few MB to ES-Runtime | **Closed:** yes, `otf-fonts-bundled` behind `otf-fonts-system`'s default-on `bundled-fallback`; OFL-1.1 allowed for that crate only (D22) |
 | ~~Q-03~~ | Subsetting: Fontations' `skera` (formerly `klippa`; a Rust port of HarfBuzz's `hb-subset`, 0.10 on crates.io, handles TrueType and CFF1/CFF2 including CID fonts and `--retain-gids`) or our own? | **Closed:** `skera`, checked against `hb-subset` (D20, D21) |
-| ~~Q-04~~ | WOFF2 needs Brotli. `otf-pixels-compress` has none today. Add an owned Brotli decoder there, or use a crate? | **Closed:** the ecosystem's `otf-compress` 0.1 (the Compress repo) decodes Brotli, through Dropbox's pure-Rust decoder under its own limits; Pixels and ES-Runtime can share it (D24) |
+| ~~Q-04~~ | WOFF2 needs Brotli. `otf-pixels-compress` has none today. Add an owned Brotli decoder there, or use a crate? | **Closed:** the ecosystem's `otf-compress` (0.2; the Compress repo) decodes Brotli, through Dropbox's pure-Rust decoder under its own limits; Pixels and ES-Runtime can share it (D24) |
 | Q-05 | MSRV: Pixels 1.85, PDF 1.88, 2D-Engine 1.93, ES-Runtime 1.97 | 1.88 (PDF's), if HarfRust and ICU4X allow it — verify |
 | Q-06 | Hyphenation in F3? | No; add when a consumer asks |
 | Q-07 | Does the Go GUI toolkit use this over a C ABI, or stay independent? | Stay independent for now |

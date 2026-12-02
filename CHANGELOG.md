@@ -126,6 +126,8 @@ versioning: [SemVer](https://semver.org/).
 - The empty-container CI job installs `curl` (and CA certificates), which
   the tsr installer needs and `rust:slim` lacks.
 - README: the crates table drops its Phase column.
+- **otf-fonts-woff:** `otf-compress` 0.2. A compressed stream its decoder
+  reports as unsupported is now `Error::Unsupported`, not `Malformed`.
 - The external corpus adds Source Sans 3's and Source Serif 4's WOFF and
   WOFF2 releases. `cargo deny` allows BSD-3-Clause for `alloc-no-stdlib`
   only, which comes in under the Brotli decoder.
