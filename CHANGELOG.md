@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
 ### Added
 - `tsr release:clean`: refuses a dirty working tree before publishing, which
   Cargo cannot check in this SHA-256 repository (D15).
