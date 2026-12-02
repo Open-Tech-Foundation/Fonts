@@ -55,6 +55,9 @@ jobs:
       OTF_FONTS_EXPECT: none
     steps:
       - uses: actions/checkout@v6
+      # The tsr installer needs curl, which the slim image lacks. Neither
+      # package brings fonts, so the machine stays font-free.
+      - run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
       - uses: ./.github/actions/setup-tsr
       - run: tsr test:system
 

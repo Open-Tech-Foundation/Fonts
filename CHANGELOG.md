@@ -106,6 +106,8 @@ versioning: [SemVer](https://semver.org/).
 
 ### Changed
 - `setup-tsr` installs tsr on Windows runners too (`install.ps1`).
+- The empty-container CI job installs `curl` (and CA certificates), which
+  the tsr installer needs and `rust:slim` lacks.
 - ICU4X 2.4 (Unicode 18): `icu_properties ~2.4`, `icu_segmenter =2.4.0`
   with its Unicode 18 line breaker, which matches every line of Unicode's
   `LineBreakTest.txt`; conformance files moved to 18.0.0 (D19).
