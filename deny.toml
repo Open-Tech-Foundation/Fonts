@@ -21,6 +21,9 @@ allow = [
 # (Q-02, D22). ES-Runtime needs the same exception when it adopts Fonts.
 exceptions = [
     { crate = "otf-fonts-bundled", allow = ["OFL-1.1"] },
+    # Brotli's allocator traits, under Dropbox's Brotli decoder in
+    # otf-compress (WOFF2, D24). ES-Runtime allows BSD-3-Clause outright.
+    { crate = "alloc-no-stdlib", allow = ["BSD-3-Clause"] },
 ]
 
 [bans]

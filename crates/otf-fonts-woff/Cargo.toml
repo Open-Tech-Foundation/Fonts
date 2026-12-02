@@ -1,0 +1,21 @@
+[package]
+name = "otf-fonts-woff"
+description = "Decode WOFF and WOFF2 web fonts to OpenType, byte-identical to fontTools. Pure Rust, no unsafe, bounded memory on hostile input."
+readme = "README.md"
+keywords = ["font", "woff", "woff2", "webfont", "opentype"]
+categories = ["text-processing", "encoding"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+otf-compress = { workspace = true, features = ["deflate", "brotli"] }
+
+[dev-dependencies]
+otf-fonts-core.workspace = true
+
+[lints]
+workspace = true

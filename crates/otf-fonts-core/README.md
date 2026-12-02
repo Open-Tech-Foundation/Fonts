@@ -72,6 +72,7 @@ more than `cmap` and `glyf`, still loads and answers what it can.
 
 Built on [Fontations](https://github.com/googlefonts/fontations); none of its
 types appear in this API.
+| [`otf-fonts-woff`](https://crates.io/crates/otf-fonts-woff) | WOFF and WOFF2 decoding |
 
 ## License
 

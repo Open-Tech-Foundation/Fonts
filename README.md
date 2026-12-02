@@ -15,7 +15,7 @@
 </div>
 
 > Fonts take bytes and return plain values: names, metrics, glyph outlines and,
-> as the phases land, shaped runs, laid-out paragraphs and subsets. No file I/O,
+> shaped runs, laid-out paragraphs, subsets and decoded web fonts. No file I/O,
 > no `unsafe`, and a malformed font is an error, never a panic.
 
 ```rust
@@ -64,13 +64,14 @@ Text is split by direction, script and font and each run shaped as HarfBuzz
 would; paragraphs wrap at Unicode line-break opportunities, with bidi
 reordering per line. Characters no font covers are reported, not dropped.
 Subsets keep the glyphs a document draws, with the glyph map, `ToUnicode`
-text and widths a PDF needs, and honour the font's embedding rights. Fonts,
-shapers and instances are immutable and can be shared across threads.
+text and widths a PDF needs, and honour the font's embedding rights. WOFF
+and WOFF2 decode to the same bytes fontTools gives. Fonts, shapers and
+instances are immutable and can be shared across threads.
 
 > [!NOTE]
 > **In development, not yet released.** Loading and outlines (F1), shaping
-> (F2), paragraph layout (F3), subsetting (F4) and font matching with system
-> discovery (F5) are done; web fonts (F6) are next. The API can change before 1.0. See the
+> (F2), paragraph layout (F3), subsetting (F4), font matching with system
+> discovery (F5) and web fonts (F6) are done. The API can change before 1.0. See the
 > [changelog](https://github.com/Open-Tech-Foundation/Fonts/blob/main/CHANGELOG.md).
 
 ## Why Fonts
@@ -123,6 +124,7 @@ cargo add otf-fonts
 | `layout` (default) | Paragraph layout: line breaking, wrapping, alignment, ellipsis (`otf-fonts-layout`) |
 | `complex-scripts` (default) | Dictionary line breaking for Thai, Lao, Khmer and Myanmar (adds ICU dictionary data) |
 | `subset` (default) | Subsetting for embedding (`otf-fonts-subset`) |
+| `woff` (default) | WOFF and WOFF2 decoding (`otf-fonts-woff`) |
 | `system` | Find installed fonts on Linux, macOS and Windows (`otf-fonts-system`) |
 | `bundled-fallback` | Noto Sans, Noto Sans Tamil and Noto Sans Arabic compiled in, for machines with no fonts (`otf-fonts-bundled`, OFL-1.1) |
 
@@ -148,6 +150,7 @@ Requires Rust 1.88+.
 | `layout`, `LayoutOptions`, `Align`, `LineHeight` | Wrap a paragraph to a width, align or justify it, cut it with an ellipsis |
 | `Layout`, `Line`, `PositionedRun`, `PositionedGlyph` | Lines with baselines and metrics; glyphs at their final positions; `glyph_texts` for what each glyph stands for |
 | `subset`, `GlyphSet`, `SubsetOptions`, `Subset` | Keep the glyphs used; get the font file, old → new glyph map, `ToUnicode` text and widths |
+| `decode_woff`, `web_font_format`, `WoffOptions` | WOFF and WOFF2 to OpenType for `Font::from_bytes` (feature `woff`) |
 
 ## Crates
 
@@ -160,7 +163,7 @@ Requires Rust 1.88+.
 | [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding | F4, done |
 | [`otf-fonts-system`](https://crates.io/crates/otf-fonts-system) | Optional system font discovery | F5, done |
 | [`otf-fonts-bundled`](https://crates.io/crates/otf-fonts-bundled) | Fallback fonts compiled in | F5, done |
-| `otf-fonts-woff` | WOFF and WOFF2 decoding | F6 |
+| [`otf-fonts-woff`](https://crates.io/crates/otf-fonts-woff) | WOFF and WOFF2 decoding, byte-identical to fontTools | F6, done |
 
 ## Design
 

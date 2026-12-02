@@ -1,6 +1,6 @@
 [package]
 name = "otf-fonts"
-description = "Fonts for Rust: load, inspect and outline fonts, shape and lay out text with fallback and bidi, and subset fonts for embedding. Pure Rust, built for untrusted input."
+description = "Fonts for Rust: load, inspect and outline fonts, shape and lay out text with fallback and bidi, subset fonts for embedding, decode WOFF and WOFF2. Pure Rust, built for untrusted input."
 readme = "../../README.md"
 keywords = ["font", "opentype", "shaping", "text", "truetype"]
 categories = ["text-processing", "parser-implementations"]
@@ -12,7 +12,7 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-default = ["shape", "layout", "complex-scripts", "subset"]
+default = ["shape", "layout", "complex-scripts", "subset", "woff"]
 # Shaping, itemization, bidi and fallback (otf-fonts-shape).
 shape = ["dep:otf-fonts-shape"]
 # Paragraph layout: line breaking, wrapping, alignment, ellipsis
@@ -23,6 +23,8 @@ layout = ["shape", "dep:otf-fonts-layout"]
 complex-scripts = ["layout", "otf-fonts-layout?/complex-scripts"]
 # Subsetting for embedding in PDF and other documents (otf-fonts-subset).
 subset = ["dep:otf-fonts-subset"]
+# WOFF and WOFF2 web fonts decoded to OpenType (otf-fonts-woff).
+woff = ["dep:otf-fonts-woff"]
 # Find the fonts installed on Linux, macOS and Windows (otf-fonts-system).
 # Off by default: it reads the file system.
 system = ["dep:otf-fonts-system"]
@@ -37,6 +39,7 @@ otf-fonts-layout = { workspace = true, optional = true }
 otf-fonts-subset = { workspace = true, optional = true }
 otf-fonts-system = { workspace = true, optional = true }
 otf-fonts-bundled = { workspace = true, optional = true }
+otf-fonts-woff = { workspace = true, optional = true }
 
 [lints]
 workspace = true

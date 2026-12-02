@@ -2,8 +2,8 @@
 # Every source is pinned to a commit so a fetch is reproducible; bump the commit
 # deliberately, never float it. Paths are sparse-checkout patterns (space-separated,
 # no spaces inside a pattern; `[` is a glob character, so variable fonts are matched
-# by directory). Columns are tab-separated. All fonts here are OFL-1.1.
+# by directory). Columns are tab-separated. All fonts here are OFL-1.1. The WOFF and WOFF2 files are the F6 corpus.
 noto	https://github.com/notofonts/notofonts.github.io.git	7a35fe3411ec512a8a0ed9f9e7ace74a24ea3444	/fonts/NotoSans/full/ttf/NotoSans-Regular.ttf /fonts/NotoSansTamil/full/ttf/NotoSansTamil-Regular.ttf /fonts/NotoSansDevanagari/full/ttf/NotoSansDevanagari-Regular.ttf /fonts/NotoSansArabic/full/ttf/NotoSansArabic-Regular.ttf /fonts/NotoSansHebrew/full/ttf/NotoSansHebrew-Regular.ttf /fonts/NotoSansThai/full/ttf/NotoSansThai-Regular.ttf /fonts/NotoSans/unhinted/variable-ttf/*
-source-sans	https://github.com/adobe-fonts/source-sans.git	87b37a2daaed80fcb8e8ccb0085c4d72ddade12e	/OTF/SourceSans3-Regular.otf /OTF/SourceSans3-It.otf /TTF/SourceSans3-Regular.ttf /VF/SourceSans3VF-Upright.otf /VF/SourceSans3VF-Upright.ttf
-source-serif	https://github.com/adobe-fonts/source-serif.git	80d3f8894c09c937bebfa9011247d2e1c79fd6f4	/OTF/SourceSerif4-Regular.otf /OTF/SourceSerif4-It.otf
+source-sans	https://github.com/adobe-fonts/source-sans.git	87b37a2daaed80fcb8e8ccb0085c4d72ddade12e	/OTF/SourceSans3-Regular.otf /OTF/SourceSans3-It.otf /TTF/SourceSans3-Regular.ttf /VF/SourceSans3VF-Upright.otf /VF/SourceSans3VF-Upright.ttf /WOFF/ /WOFF2/
+source-serif	https://github.com/adobe-fonts/source-serif.git	80d3f8894c09c937bebfa9011247d2e1c79fd6f4	/OTF/SourceSerif4-Regular.otf /OTF/SourceSerif4-It.otf /WOFF/OTF/SourceSerif4-Regular.otf.woff /WOFF2/OTF/SourceSerif4-Regular.otf.woff2 /WOFF/TTF/SourceSerif4-Regular.ttf.woff /WOFF2/TTF/SourceSerif4-Regular.ttf.woff2 /WOFF/VAR/ /WOFF2/VAR/
 noto-cjk	https://github.com/notofonts/noto-cjk.git	f8d157532fbfaeda587e826d4cd5b21a49186f7c	/Sans/SubsetOTF/JP/NotoSansJP-Regular.otf

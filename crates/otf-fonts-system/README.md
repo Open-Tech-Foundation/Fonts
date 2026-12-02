@@ -89,6 +89,7 @@ yourself.
 | [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding |
 | [`otf-fonts-system`](https://crates.io/crates/otf-fonts-system) | System font discovery |
 | [`otf-fonts-bundled`](https://crates.io/crates/otf-fonts-bundled) | Fallback fonts in the binary |
+| [`otf-fonts-woff`](https://crates.io/crates/otf-fonts-woff) | WOFF and WOFF2 decoding |
 
 ## License
 

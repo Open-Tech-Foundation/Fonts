@@ -1,6 +1,6 @@
 //! Fonts for the Open Tech Foundation ecosystem: load, inspect and outline
 //! fonts, shape and lay out text with fallback, bidi and HarfBuzz-compatible
-//! shaping, and subset fonts for embedding.
+//! shaping, subset fonts for embedding, and decode WOFF and WOFF2.
 //!
 //! This crate re-exports the `otf-fonts-*` crates behind feature flags, so
 //! one dependency brings the parts you need. Everything from
@@ -10,8 +10,11 @@
 //! [`LayoutOptions`] and their types, with its error as [`LayoutError`];
 //! subsetting for embedding (feature `subset`) adds [`subset()`],
 //! [`GlyphSet`], [`SubsetOptions`] and [`Subset`], with its error as
-//! [`SubsetError`]. All are on by default, with `complex-scripts`
-//! (dictionary line breaking for Thai, Lao, Khmer and Myanmar).
+//! [`SubsetError`]; web fonts (feature `woff`) add [`decode_woff`], which
+//! turns WOFF and WOFF2 into OpenType for [`Font::from_bytes`], with
+//! [`WoffOptions`], [`web_font_format`] and [`WoffError`]. All are on by
+//! default, with `complex-scripts` (dictionary line breaking for Thai, Lao,
+//! Khmer and Myanmar).
 //!
 //! Font matching ([`Collection`], [`Query`]) is always there. Two features
 //! are off by default: `system` adds `add_system_fonts`, which finds the
@@ -48,4 +51,9 @@ pub use otf_fonts_subset::{Error as SubsetError, GlyphSet, Subset, SubsetOptions
 pub use otf_fonts_system::{
     FileSource, Report as ScanReport, ScanOptions, add_fonts_in, add_system_fonts, font_dirs,
     set_generic_families,
+};
+#[cfg(feature = "woff")]
+pub use otf_fonts_woff::{
+    Error as WoffError, Format as WebFontFormat, Options as WoffOptions, decode as decode_woff,
+    decode_with as decode_woff_with, format as web_font_format,
 };

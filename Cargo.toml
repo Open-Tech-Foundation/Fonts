@@ -16,6 +16,7 @@ members = [
     "crates/otf-fonts-subset",
     "crates/otf-fonts-bundled",
     "crates/otf-fonts-system",
+    "crates/otf-fonts-woff",
     "crates/otf-fonts",
 ]
 # cargo-fuzz needs its own workspace: it builds with sanitizer flags on nightly.
@@ -45,6 +46,7 @@ otf-fonts-layout = { version = "0.1.0", path = "crates/otf-fonts-layout", defaul
 otf-fonts-subset = { version = "0.1.0", path = "crates/otf-fonts-subset" }
 otf-fonts-bundled = { version = "0.1.0", path = "crates/otf-fonts-bundled" }
 otf-fonts-system = { version = "0.1.0", path = "crates/otf-fonts-system", default-features = false }
+otf-fonts-woff = { version = "0.1.0", path = "crates/otf-fonts-woff" }
 otf-fonts = { version = "0.1.0", path = "crates/otf-fonts" }
 
 # Fontations. `skrifa` re-exports nothing we expose (P3); `read-fonts` is named
@@ -56,6 +58,11 @@ skrifa = { version = "=0.50.0", default-features = false }
 skera = { version = "=0.10.0", default-features = false }
 # Shaping. Its `icu` feature stays off: it carries its own Unicode tables.
 harfrust = { version = "=0.16.2", default-features = false }
+
+# WOFF's zlib and WOFF2's Brotli, from the ecosystem's own compression crate
+# (Q-04, D24). Its `brotli` feature wraps Dropbox's pure-Rust decoder with an
+# output limit; nothing else is built.
+otf-compress = { version = "0.1.0", default-features = false }
 
 # Unicode properties and segmentation (ICU4X), Unicode 18 data. `~2.4`, not an
 # exact pin, so consumers on the same ICU minor (ES-Runtime through

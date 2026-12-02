@@ -3,10 +3,25 @@
 version = 4
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+
+[[package]]
+name = "brotli-decompressor"
+version = "6.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50986a054f56ca3e15382f3c09abee2bf494c00311b238daae118a06bc1c15f1"
+dependencies = [
+ "alloc-no-stdlib",
+]
 
 [[package]]
 name = "bytemuck"
@@ -202,6 +217,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "otf-compress"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7481ec2c5f97ceefb5e4924c4daa33557f6c6fb184cb306efb5aa2c8793fe4c5"
+dependencies = [
+ "brotli-decompressor",
+]
+
+[[package]]
 name = "otf-fonts"
 version = "0.1.0"
 dependencies = [
@@ -211,6 +235,7 @@ dependencies = [
  "otf-fonts-shape",
  "otf-fonts-subset",
  "otf-fonts-system",
+ "otf-fonts-woff",
 ]
 
 [[package]]
@@ -264,6 +289,14 @@ name = "otf-fonts-system"
 version = "0.1.0"
 dependencies = [
  "otf-fonts-bundled",
+ "otf-fonts-core",
+]
+
+[[package]]
+name = "otf-fonts-woff"
+version = "0.1.0"
+dependencies = [
+ "otf-compress",
  "otf-fonts-core",
 ]
 

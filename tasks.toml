@@ -28,7 +28,7 @@ run = "cargo test --workspace --doc"
 # Feature combinations: the layout crate without dictionary data, and the
 # facade with nothing but core.
 [tasks."test:features"]
-run = "cargo test -p otf-fonts-layout --no-default-features --lib --tests && cargo check -p otf-fonts --no-default-features && cargo check -p otf-fonts --no-default-features --features shape && cargo check -p otf-fonts --no-default-features --features subset && cargo check -p otf-fonts --no-default-features --features system && cargo check -p otf-fonts --no-default-features --features bundled-fallback && cargo test -p otf-fonts-system --no-default-features"
+run = "cargo test -p otf-fonts-layout --no-default-features --lib --tests && cargo check -p otf-fonts --no-default-features && cargo check -p otf-fonts --no-default-features --features shape && cargo check -p otf-fonts --no-default-features --features subset && cargo check -p otf-fonts --no-default-features --features woff && cargo check -p otf-fonts --no-default-features --features system && cargo check -p otf-fonts --no-default-features --features bundled-fallback && cargo test -p otf-fonts-system --no-default-features"
 
 # `missing_docs = "deny"` fails an undocumented public item; this also catches
 # broken intra-doc links.
@@ -77,6 +77,12 @@ run = "cargo test -p otf-fonts-system -- --nocapture && cargo run -p otf-fonts-s
 [tasks.subset]
 run = "python3 scripts/check-subset.py"
 
+# The F6 acceptance check: every WOFF and WOFF2 in the corpus, and every
+# corpus font encoded by fontTools, decodes byte-identical to fontTools'
+# decompression. Needs fonttools and brotli.
+[tasks.woff]
+run = "python3 scripts/check-woff.py"
+
 # Run before every `cargo publish`: Cargo cannot see this SHA-256 repository,
 # so it neither refuses a dirty tree nor records the commit (D15).
 [tasks."release:clean"]
@@ -88,7 +94,7 @@ run = "./scripts/check-clean-tree.sh"
 run = "./scripts/fuzz.sh"
 
 # What a pull request must pass, needing nothing beyond a Rust toolchain.
-# `msrv`, `deny`, `fonttools`, `harfbuzz`, `subset` and `fuzz` need extra tools or
+# `msrv`, `deny`, `fonttools`, `harfbuzz`, `subset`, `woff` and `fuzz` need extra tools or
 # downloads and run as their own CI jobs.
 [tasks.ci]
 deps = ["fmt", "clippy", "readmes", "test", "test:features", "test:doc", "doc"]

@@ -1,0 +1,19 @@
+# Web font, then the font it must decode to (scripts/make-woff-fixtures.py).
+noto-sans.woff noto-sans.woff.ttf
+noto-sans.none.woff2 noto-sans.none-woff2.ttf
+noto-sans.woff2 noto-sans.woff2.ttf
+noto-sans.hmtx.woff2 noto-sans.woff2.ttf
+noto-sans.hmtx-only.woff2 noto-sans.none-woff2.ttf
+cantarell.woff cantarell.woff.otf
+cantarell.none.woff2 cantarell.none-woff2.otf
+cantarell.hmtx-only.woff2 cantarell.none-woff2.otf
+noto-sans-vf.woff noto-sans-vf.woff.ttf
+noto-sans-vf.none.woff2 noto-sans-vf.none-woff2.ttf
+noto-sans-vf.woff2 noto-sans-vf.woff2.ttf
+noto-sans-vf.hmtx.woff2 noto-sans-vf.woff2.ttf
+noto-sans-vf.hmtx-only.woff2 noto-sans-vf.none-woff2.ttf
+tamil-hmetrics.woff tamil-hmetrics.woff.ttf
+tamil-hmetrics.none.woff2 tamil-hmetrics.none-woff2.ttf
+tamil-hmetrics.woff2 tamil-hmetrics.woff2.ttf
+tamil-hmetrics.hmtx.woff2 tamil-hmetrics.woff2.ttf
+tamil-hmetrics.hmtx-only.woff2 tamil-hmetrics.none-woff2.ttf

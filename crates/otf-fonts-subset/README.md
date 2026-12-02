@@ -96,6 +96,7 @@ desubroutinized.
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, itemization, bidi, fallback |
 | [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraph layout |
 | [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding |
+| [`otf-fonts-woff`](https://crates.io/crates/otf-fonts-woff) | WOFF and WOFF2 decoding |
 
 ## License
 

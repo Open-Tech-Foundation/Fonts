@@ -103,11 +103,31 @@ versioning: [SemVer](https://semver.org/).
   `ToUnicode` map or a subset's `GlyphSet`.
 - **otf-fonts:** `subset` feature (default on), re-exporting
   `otf-fonts-subset` with its error as `SubsetError`.
+- **otf-fonts-woff:** `decode` and `decode_with` turn WOFF and WOFF2 into
+  OpenType, byte-identical to fontTools' decompression. They rebuild WOFF2's
+  transformed `glyf`, `loca` and `hmtx`. `format` reports the container.
+  Limits on size and compression ratio are checked before decompressing,
+  and collections are `Unsupported`. zlib and Brotli come from
+  `otf-compress` (Q-04, D24).
+- **otf-fonts-woff:** `woff` fuzz target, fixtures from
+  `scripts/make-woff-fixtures.py`, and the F6 acceptance check
+  `scripts/check-woff.py` (`tsr woff`, its own CI job). It compares 183
+  WOFF and WOFF2 files with fontTools' output: Adobe's Source Sans 3 and
+  Source Serif 4 releases, plus every corpus font encoded with each set of
+  transforms (D25).
+- **otf-fonts:** `woff` feature (default on), re-exporting `decode_woff`,
+  `decode_woff_with`, `web_font_format`, `WoffOptions`, `WebFontFormat` and
+  `WoffError`.
+- `docs/UPSTREAM.md`: fontTools 4.69 rebuilds a transformed `hmtx` with
+  fewer long metrics than `hhea` declares.
 
 ### Changed
 - `setup-tsr` installs tsr on Windows runners too (`install.ps1`).
 - The empty-container CI job installs `curl` (and CA certificates), which
   the tsr installer needs and `rust:slim` lacks.
+- The external corpus adds Source Sans 3's and Source Serif 4's WOFF and
+  WOFF2 releases. `cargo deny` allows BSD-3-Clause for `alloc-no-stdlib`
+  only, which comes in under the Brotli decoder.
 - ICU4X 2.4 (Unicode 18): `icu_properties ~2.4`, `icu_segmenter =2.4.0`
   with its Unicode 18 line breaker, which matches every line of Unicode's
   `LineBreakTest.txt`; conformance files moved to 18.0.0 (D19).

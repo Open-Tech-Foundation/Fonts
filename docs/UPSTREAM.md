@@ -34,3 +34,28 @@ arithmetic wraps: there is no panic, but the result is still wrong.
 
 **Extra workaround for #1:** `subset` checks that `maxp` can be read before it
 calls skera, and returns `Error::Font` instead (`crates/otf-fonts-subset/src/subset.rs`).
+
+## fontTools 4.69.0 (fonttools/fonttools)
+
+Found while matching its WOFF2 decompression byte for byte (DECISIONS.md D24).
+
+**Bug:** a transformed `hmtx` is rebuilt by `WOFF2HmtxTable.compile`, which
+drops trailing long metrics whose advance equals the last one and sets the
+smaller count on the reader's private `hhea`. The `hhea` that is written is
+the original, so it still claims the old `numberOfHMetrics`. The output's
+`hmtx` is then shorter than `hhea` says: OTS fails it with `hmtx: Failed to
+read metric N`.
+
+**Trigger:** a TrueType font whose `numberOfHMetrics` counts trailing equal
+advances (every glyph a long metric, as some tools write), encoded to WOFF2
+with the `hmtx` transform. fontTools' own encoder keeps the count, so its
+files trigger it too.
+`tamil-hmetrics.hmtx.woff2` in `crates/otf-fonts-woff/tests/fixtures` is a
+reproducer: Noto Sans Tamil, subset, with all 576 glyphs given long metrics.
+
+**Workaround:** `otf-fonts-woff` keeps the font's `numberOfHMetrics`. Its
+output differs from fontTools' here, deliberately. The fixture's expected
+font is fontTools' output with the source's `hmtx` put back.
+
+**Status:** not yet reported upstream.
+

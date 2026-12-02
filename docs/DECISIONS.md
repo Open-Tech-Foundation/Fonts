@@ -391,3 +391,82 @@ bites. PDF creation itself is gated in the PDF repo.
   Locally, the empty case was run with every font directory pointing
   nowhere, and the macOS and Windows code paths type-check.
 - `probe` fuzz target: 1.6 million runs, no crashes.
+
+## D24: WOFF and WOFF2 in `otf-fonts-woff`, on `otf-compress`
+- **Crate:** `otf-fonts-woff` takes bytes and returns bytes. It depends on
+  no other Fonts crate (proposal §5: "woff (bytes only)"). The facade
+  re-exports it as `decode_woff` behind a `woff` feature that is on by
+  default, because it is pure computation and small.
+- **Compression (Q-04, closed):** `otf-compress` 0.1, the ecosystem's
+  compression crate from the Compress repo. We use its `deflate` feature
+  (zlib) and its `brotli` feature, which wraps Dropbox's pure-Rust
+  `brotli-decompressor` with `unsafe` off, an output limit and RFC 7932's
+  16 MiB window. The Brotli decoder now lives there, not in
+  `otf-pixels-compress` as Q-04 first suggested, so Pixels (JPEG XL) and
+  ES-Runtime can share it.
+  - **Version:** caret `0.1.0`, not an exact pin like the Fontations crates.
+    It is our own crate, and one copy per build is the goal.
+  - **Licence:** its allocator dependency `alloc-no-stdlib` is BSD-3-Clause,
+    allowed in `deny.toml` for that crate only. ES-Runtime allows
+    BSD-3-Clause outright.
+- **Target is fontTools' output:** `fonttools ttLib.woff2 decompress`, byte
+  for byte, as F6's acceptance says. That fixes every choice a decoder
+  otherwise makes freely:
+  - **Table layout:** data in OpenType 1.4's order (`DSIG` last), each table
+    padded to 4 bytes, the directory sorted by tag, and `searchRange` 16 for
+    zero tables.
+  - **Rebuilt `glyf`:** each glyph recompiled the way fontTools compiles it.
+    Flags are packed greedily, with a repeat count from the third equal
+    flag. Component argument and scale formats are chosen from the values,
+    and instructions are flagged on the last component. Glyphs get a pad
+    byte when that lets the offsets fit a short `loca`; an all-empty `glyf`
+    is one zero byte.
+  - **Rebuilt `loca`:** in the transform's `indexFormat`.
+- **One deliberate difference:** fontTools recompiles a transformed `hmtx`
+  and drops trailing equal advances, but leaves `hhea.numberOfHMetrics`
+  unchanged. A font with redundant long metrics then decodes to an `hmtx`
+  shorter than `hhea` claims, and the OpenType Sanitizer rejects it
+  (docs/UPSTREAM.md). We keep the font's own count, so our output is the
+  original table. Fonts whose count is already minimal, which covers the
+  whole corpus, decode the same either way.
+- **Limits:**
+  - **fontTools' limits:** at most 300 MiB of decompressed data, and past
+    1 MiB no more than 100 times the compressed size. Both are checked
+    against the directory's claims before anything is decompressed.
+    `Options::max_size` lowers the cap, and it also bounds the rebuilt
+    `glyf` and the output.
+  - **Damaged input:** every read is checked. Where fontTools would slice
+    short data silently, we return `Malformed`.
+  - **Not decoded:** WOFF2 collections (`ttcf`), which fontTools does not
+    read either, are `Unsupported`, as are reserved transform versions.
+- **Tests:**
+  - **Fixtures:** `tests/fixtures`, from `scripts/make-woff-fixtures.py`.
+    These are subsets of Noto Sans (hinted, with composites given every
+    scale and anchor form), Cantarell (CFF2), a variable Noto Sans with
+    overlap flags, and a Tamil font with redundant metrics. Each is encoded
+    with every transform set, along with the fonts they must decode to. The
+    source glyphs are written padded to 4 bytes with their widest flags, so
+    the rebuilt `glyf` differs from the source.
+  - **Robustness:** every prefix and many single-byte changes of the
+    fixtures are tested, plus hand-built hostile headers and the `woff`
+    fuzz target.
+
+## D25: F6 acceptance
+- **`scripts/check-woff.py` (`tsr woff`):** 183 files decode byte-identical
+  to `fonttools ttLib.woff2 decompress` (fontTools 4.69.0), with 0
+  failures.
+  - 76 are the WOFF and WOFF2 releases of Source Sans 3 and Source Serif 4
+    (CFF, TrueType and variable; made by Adobe's tools, pinned in
+    `corpus/sources.tsv`).
+  - The rest are every corpus font, including collection members, encoded
+    by fontTools as WOFF and as WOFF2 with no transforms, glyf/loca,
+    glyf/loca/hmtx, and hmtx alone.
+  - Two deliberate breaks of the decoder each failed the check: no
+    even-length padding, and a narrower short delta range. So the
+    comparison is sensitive.
+- **The one difference (D24):** shown on a constructed font. fontTools'
+  output fails OTS (`hmtx: Failed to read metric 575`); ours passes and
+  equals the source `hmtx`.
+- **`woff` fuzz target:** 1.4 million runs in 10 minutes, seeded with the
+  fixtures, with no crashes.
+- **Platforms:** the crate also builds for `wasm32-unknown-unknown`.
