@@ -136,6 +136,55 @@ fn retain_gids_keeps_ids_and_leaves_gaps_empty() {
 }
 
 #[test]
+fn cid_keyed_subsets_report_each_glyphs_cid() {
+    // Its CIDs are Adobe-Japan1's, not its glyph IDs: 日 is glyph 15, CID
+    // 20220 (fontTools: `cid20220`).
+    let original = font("NotoSansJP-Subset.otf");
+    let glyphs = GlyphSet::from_text(&original, "日本語A");
+    for options in [
+        SubsetOptions::new(),
+        SubsetOptions::new().retain_gids(true),
+        SubsetOptions::new().desubroutinize(true),
+    ] {
+        let result = subset(&original, &glyphs, &options).unwrap();
+        assert!(result.is_cid_keyed());
+        let cid = |ch: char| {
+            let old = original.glyph_id(ch).unwrap();
+            result.cid(result.new_glyph(old).unwrap())
+        };
+        assert_eq!(cid('日'), Some(20220));
+        assert_eq!(cid('本'), Some(20758));
+        assert_eq!(cid('語'), Some(37860));
+        assert_eq!(cid('A'), Some(34));
+        assert_eq!(result.cid(GlyphId(0)), Some(0), ".notdef");
+        assert_eq!(result.cid(GlyphId(result.glyph_count())), None);
+        assert_same_glyphs(&original, &result);
+    }
+}
+
+#[test]
+fn other_subsets_are_not_cid_keyed() {
+    for name in ["NotoSansHebrew-Regular.ttf", "Cantarell-VF.otf"] {
+        let original = font(name);
+        let glyphs = GlyphSet::from_text(&original, "Aa");
+        let result = subset(&original, &glyphs, &SubsetOptions::new()).unwrap();
+        assert!(!result.is_cid_keyed(), "{name}");
+        assert_eq!(result.cid(GlyphId(1)), None, "{name}");
+    }
+}
+
+#[test]
+fn bounds_come_from_the_subsets_head() {
+    let original = font("NotoSansJP-Subset.otf");
+    let glyphs = GlyphSet::from_text(&original, "日本");
+    let result = subset(&original, &glyphs, &SubsetOptions::new()).unwrap();
+    let sub = Font::from_bytes(result.data.clone().into(), 0).unwrap();
+    assert_eq!(result.bounds(), sub.info().bounds);
+    let [x_min, y_min, x_max, y_max] = result.bounds().unwrap();
+    assert!(x_min < x_max && y_min < y_max);
+}
+
+#[test]
 fn composite_components_come_along_without_text() {
     // Arabic letters with dots are composites in Noto Sans Arabic.
     let original = font("NotoSansArabic-Regular.ttf");
@@ -350,4 +399,260 @@ fn build_ttc(fonts: &[&[u8]]) -> Vec<u8> {
         out.extend_from_slice(&copy);
     }
     out
+}
+
+/// Advances of `text`'s characters in a subset, by character.
+fn widths_of(original: &Font, result: &Subset, text: &str) -> Vec<f32> {
+    text.chars()
+        .map(|ch| {
+            let new = result.new_glyph(original.glyph_id(ch).unwrap()).unwrap();
+            result.widths()[new.0 as usize]
+        })
+        .collect()
+}
+
+fn at(settings: &[(&[u8; 4], f32)]) -> Variations {
+    settings.iter().map(|&(tag, v)| (tag, v)).collect()
+}
+
+/// The subset is static, and each kept glyph draws as the original does
+/// at `location`, to within the rounding of its points.
+fn assert_instance_of(original: &Font, result: &Subset, location: &Variations, tolerance: f32) {
+    let sub = Font::from_bytes(result.data.clone().into(), 0).unwrap();
+    assert!(sub.info().axes.is_empty(), "still variable");
+    let upem = f32::from(result.units_per_em);
+    let want = original.instance(upem, location).unwrap();
+    let got = sub.instance(upem, &Variations::new()).unwrap();
+    for &(old, new) in result.glyph_map() {
+        if old.0 == 0 {
+            continue;
+        }
+        let (a, b) = (want.path(old).unwrap(), got.path(new).unwrap());
+        assert_eq!(a.commands.len(), b.commands.len(), "glyph {old:?}");
+        for (x, y) in a.commands.iter().zip(&b.commands) {
+            let (x, y) = (format!("{x:?}"), format!("{y:?}"));
+            let nums = |s: &str| -> Vec<f32> {
+                s.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                    .filter_map(|n| n.parse().ok())
+                    .collect()
+            };
+            for (p, q) in nums(&x).iter().zip(nums(&y)) {
+                assert!((p - q).abs() <= tolerance, "glyph {old:?}: {x} vs {y}");
+            }
+        }
+        // The advance is the rounded advance at the location.
+        let w = result.widths()[new.0 as usize];
+        assert_eq!(Some(w), got.advance(new));
+        assert!(
+            (w - want.advance(old).unwrap()).abs() <= 0.5 + 1e-3,
+            "glyph {old:?}"
+        );
+    }
+}
+
+#[test]
+fn truetype_instances_match_fonttools() {
+    let original = font("NotoSansVF-Subset.ttf");
+    let glyphs = GlyphSet::from_text(&original, "Hamé");
+    // fontTools' instancer: advances of H, a, m, é; weight and width class.
+    for (location, widths, weight, stretch) in [
+        (
+            at(&[(b"wght", 700.0)]),
+            [765.0, 599.0, 975.0, 597.0],
+            700.0,
+            1.0,
+        ),
+        // Between masters on both axes, through avar.
+        (
+            at(&[(b"wght", 543.2), (b"wdth", 81.7)]),
+            [650.0, 504.0, 826.0, 504.0],
+            543.0,
+            0.875,
+        ),
+        (
+            at(&[(b"wght", 900.0), (b"wdth", 100.0)]),
+            [766.0, 623.0, 1000.0, 618.0],
+            900.0,
+            1.0,
+        ),
+    ] {
+        let result = subset(
+            &original,
+            &glyphs,
+            &SubsetOptions::new().instance(&location),
+        )
+        .unwrap();
+        assert_eq!(result.outline_format, OutlineFormat::TrueType);
+        assert_eq!(
+            widths_of(&original, &result, "Hamé"),
+            widths,
+            "{location:?}"
+        );
+        let info = Font::from_bytes(result.data.clone().into(), 0)
+            .unwrap()
+            .info();
+        assert_eq!(
+            (info.weight, info.stretch),
+            (weight, stretch),
+            "{location:?}"
+        );
+        assert_instance_of(&original, &result, &location, 0.5 + 1e-3);
+        assert!(!result.is_cid_keyed());
+    }
+}
+
+#[test]
+fn instances_carry_mvar_metrics() {
+    let original = font("NotoSansVF-Subset.ttf");
+    let glyphs = GlyphSet::from_text(&original, "x");
+    let bold = at(&[(b"wght", 700.0)]);
+    let result = subset(&original, &glyphs, &SubsetOptions::new().instance(&bold)).unwrap();
+    let sub = Font::from_bytes(result.data.clone().into(), 0).unwrap();
+    // fontTools: OS/2 sxHeight 536 at the default, 546 at wght 700.
+    assert_eq!(sub.metrics(1000.0).unwrap().x_height, Some(546.0));
+    let varied = original.instance(1000.0, &bold).unwrap().metrics().unwrap();
+    assert_eq!(varied.x_height.map(f32::round), Some(546.0));
+}
+
+#[test]
+fn cff2_instances_become_cid_keyed_cff() {
+    let original = font("Cantarell-VF.otf");
+    let glyphs = GlyphSet::from_text(&original, "Hamé");
+    for (location, widths) in [
+        (at(&[(b"wght", 700.0)]), [742.0, 531.0, 898.0, 537.0]),
+        (at(&[(b"wght", 100.0)]), [728.0, 501.0, 880.0, 520.0]),
+    ] {
+        for options in [SubsetOptions::new(), SubsetOptions::new().retain_gids(true)] {
+            let result = subset(&original, &glyphs, &options.instance(&location)).unwrap();
+            assert_eq!(result.outline_format, OutlineFormat::Cff);
+            assert_eq!(
+                widths_of(&original, &result, "Hamé"),
+                widths,
+                "{location:?}"
+            );
+            // CID = glyph ID, so PDF can address it either way.
+            assert!(result.is_cid_keyed());
+            for g in 0..result.glyph_count() {
+                assert_eq!(result.cid(GlyphId(g)), Some(g));
+            }
+            // skrifa draws CFF at whole units (DECISIONS.md D10).
+            assert_instance_of(&original, &result, &location, 1.0);
+        }
+    }
+}
+
+#[test]
+fn instancing_at_the_default_keeps_the_default_widths() {
+    for name in ["NotoSansVF-Subset.ttf", "Cantarell-VF.otf"] {
+        let original = font(name);
+        let glyphs = GlyphSet::from_text(&original, "Hamé");
+        let plain = subset(&original, &glyphs, &SubsetOptions::new()).unwrap();
+        let pinned = subset(
+            &original,
+            &glyphs,
+            &SubsetOptions::new().instance(&Variations::new()),
+        )
+        .unwrap();
+        assert_eq!(plain.widths(), pinned.widths(), "{name}");
+        assert_eq!(plain.glyph_map(), pinned.glyph_map(), "{name}");
+        assert_instance_of(&original, &pinned, &Variations::new(), 1.0);
+    }
+}
+
+#[test]
+fn instance_values_are_clamped_to_the_axis() {
+    let original = font("NotoSansVF-Subset.ttf");
+    let glyphs = GlyphSet::from_text(&original, "Hamé");
+    let max = subset(
+        &original,
+        &glyphs,
+        &SubsetOptions::new().instance(&at(&[(b"wght", 900.0)])),
+    )
+    .unwrap();
+    let beyond = subset(
+        &original,
+        &glyphs,
+        &SubsetOptions::new().instance(&at(&[(b"wght", 5000.0)])),
+    )
+    .unwrap();
+    assert_eq!(max.data, beyond.data);
+}
+
+#[test]
+fn instancing_refuses_what_it_cannot_pin() {
+    let cantarell = font("Cantarell-VF.otf");
+    let glyphs = GlyphSet::from_text(&cantarell, "a");
+    let wdth = at(&[(b"wdth", 75.0)]);
+    assert_eq!(
+        subset(&cantarell, &glyphs, &SubsetOptions::new().instance(&wdth)).unwrap_err(),
+        Error::UnknownAxis(otf_fonts_core::Tag::new(b"wdth"))
+    );
+    // A static font has no axes to pin, but pinning none is a no-op.
+    let hebrew = font("NotoSansHebrew-Regular.ttf");
+    let glyphs = GlyphSet::from_text(&hebrew, "שלום");
+    let err = subset(
+        &hebrew,
+        &glyphs,
+        &SubsetOptions::new().instance(&at(&[(b"wght", 700.0)])),
+    );
+    assert_eq!(
+        err.unwrap_err(),
+        Error::UnknownAxis(otf_fonts_core::Tag::new(b"wght"))
+    );
+    let plain = subset(&hebrew, &glyphs, &SubsetOptions::new()).unwrap();
+    let pinned = subset(
+        &hebrew,
+        &glyphs,
+        &SubsetOptions::new().instance(&Variations::new()),
+    )
+    .unwrap();
+    assert_eq!(plain, pinned);
+    // Not a number.
+    let nan = at(&[(b"wght", f32::NAN)]);
+    let glyphs = GlyphSet::from_text(&cantarell, "a");
+    assert!(matches!(
+        subset(&cantarell, &glyphs, &SubsetOptions::new().instance(&nan)),
+        Err(Error::Instance(_))
+    ));
+    // Kept layout tables whose positions vary (GDEF's variation store,
+    // which hb-subset prunes when no kept glyph's positions vary: so all).
+    let bold = SubsetOptions::new()
+        .layout(true)
+        .instance(&at(&[(b"wght", 700.0)]));
+    assert!(
+        subset(&cantarell, &glyphs, &bold).is_ok(),
+        "nothing varies for `a`"
+    );
+    let all: GlyphSet = (0..cantarell.info().glyph_count).map(GlyphId).collect();
+    let err = subset(&cantarell, &all, &bold).unwrap_err();
+    assert!(
+        matches!(&err, Error::Instance(why) if why.contains("GDEF")),
+        "{err}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "instancing failed: the GDEF table varies; instance without keeping the layout tables"
+    );
+}
+
+#[test]
+fn damaged_variable_fonts_never_panic_when_instanced() {
+    // Byte runs scrambled across a variable font, pinned: errors or fonts,
+    // never a panic (the instancer is not behind the subsetter's guard).
+    let location = at(&[(b"wght", 650.0), (b"wdth", 90.0)]);
+    for name in ["NotoSansVF-Subset.ttf", "Cantarell-VF.otf"] {
+        let data = bytes(name);
+        for step in 0..48 {
+            let mut damaged = data.clone();
+            let at_byte = (step * 7919 + 13) % damaged.len();
+            for b in damaged.iter_mut().skip(at_byte).take(16) {
+                *b = b.wrapping_mul(31).wrapping_add(step as u8);
+            }
+            let Ok(font) = Font::from_bytes(damaged.into(), 0) else {
+                continue;
+            };
+            let all: GlyphSet = (0..font.info().glyph_count.min(64)).map(GlyphId).collect();
+            let _ = subset(&font, &all, &SubsetOptions::new().instance(&location));
+        }
+    }
 }

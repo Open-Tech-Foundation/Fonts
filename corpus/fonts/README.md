@@ -10,6 +10,8 @@ target (`scripts/fuzz.sh`). All are licensed under the SIL Open Font License
 | `Cantarell-VF.otf` | CFF2, variable (`wght` 100–800) | Debian `fonts-cantarell` 0.303.1-4 | `2b77edbd4fef6bb2683dd25dba4c7ba285ad07d6566291623a4225af789a3aaf` |
 | `NotoSansTamil-Regular.ttf` | TrueType, static, Tamil shaping | notofonts.github.io `7a35fe34`, `fonts/NotoSansTamil/full/ttf/` | `0afbc221964b6048c6d771c525be474d21b288a621dce0fafedd695cc5c98e4e` |
 | `NotoSansArabic-Regular.ttf` | TrueType, static, Arabic joining | notofonts.github.io `7a35fe34`, `fonts/NotoSansArabic/full/ttf/` | `7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7` |
+| `NotoSansJP-Subset.otf` | CID-keyed CFF, static; CIDs differ from glyph IDs | noto-cjk `f8d15753`, `Sans/SubsetOTF/JP/NotoSansJP-Regular.otf`, cut by `scripts/make-test-fonts.py` | `c54483d88ce3f590b98fcf5647d0f3c8e0e6af959f0c14bf42e889f4afc6354c` |
+| `NotoSansVF-Subset.ttf` | TrueType, variable (`wdth` 62.5–100, `wght` 100–900; `gvar`, `HVAR`, `MVAR`, `avar`), composites | notofonts.github.io `7a35fe34`, `fonts/NotoSans/unhinted/variable-ttf/`, cut by `scripts/make-test-fonts.py` | `8568597f48a4ffbf808e9eb2e37cfdb6366aba3763fef37a9fce98b347e72331` |
 
 Expected values in the tests come from fontTools and HarfBuzz on these exact files. A
 collection (`.ttc`) is built from both inside the tests rather than committed.

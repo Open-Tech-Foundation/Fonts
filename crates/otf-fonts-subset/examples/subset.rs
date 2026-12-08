@@ -8,17 +8,19 @@
 //!   --first N          keep the first N glyphs (fewer if the font has fewer)
 //!   --no-hinting --layout --retain-gids --desubroutinize
 //!   --ignore-fstype    subset even when fsType forbids it
+//!   --instance wght=700,wdth=75   pin the axes and write a static font
 //! ```
 //!
 //! The JSON (printed to stdout) holds `glyph_map` ([[old, new], …]),
-//! `to_unicode` ({"new": text}) and `widths` (by new ID), which
-//! `scripts/check-subset.py` compares with fontTools and HarfBuzz.
+//! `to_unicode` ({"new": text}), `widths` (by new ID), `cids` (by new ID,
+//! or null) and `bounds`, which `scripts/check-subset.py` compares with
+//! fontTools and HarfBuzz.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fmt::Write as _;
 
-use otf_fonts_core::{Font, GlyphId};
+use otf_fonts_core::{Font, GlyphId, Tag, Variations};
 use otf_fonts_subset::{GlyphSet, SubsetOptions, subset};
 
 fn main() {
@@ -41,6 +43,7 @@ fn main() {
             "--retain-gids" => options.retain_gids = true,
             "--desubroutinize" => options.desubroutinize = true,
             "--ignore-fstype" => options.ignore_embedding_permissions = true,
+            "--instance" => options.instance = Some(parse_location(&args.next().unwrap())),
             other => panic!("unknown option {other}"),
         }
     }
@@ -82,8 +85,34 @@ fn main() {
         let sep = if i > 0 { ", " } else { "" };
         write!(json, "{sep}{w}").unwrap();
     }
-    writeln!(json, "], \"units_per_em\": {}}}", result.units_per_em).unwrap();
+    json.push_str("], \"cids\": ");
+    if result.is_cid_keyed() {
+        json.push('[');
+        for g in 0..result.glyph_count() {
+            let sep = if g > 0 { ", " } else { "" };
+            write!(json, "{sep}{}", result.cid(GlyphId(g)).unwrap()).unwrap();
+        }
+        json.push(']');
+    } else {
+        json.push_str("null");
+    }
+    match result.bounds() {
+        Some([a, b, c, d]) => write!(json, ", \"bounds\": [{a}, {b}, {c}, {d}]").unwrap(),
+        None => json.push_str(", \"bounds\": null"),
+    }
+    writeln!(json, ", \"units_per_em\": {}}}", result.units_per_em).unwrap();
     print!("{json}");
+}
+
+fn parse_location(list: &str) -> Variations {
+    list.split(',')
+        .filter(|p| !p.is_empty())
+        .map(|part| {
+            let (tag, value) = part.split_once('=').expect("TAG=VALUE");
+            let tag: [u8; 4] = tag.as_bytes().try_into().expect("a four-letter tag");
+            (Tag(tag), value.parse::<f32>().unwrap())
+        })
+        .collect()
 }
 
 fn parse_gids(list: &str) -> Vec<u32> {

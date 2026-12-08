@@ -8,6 +8,30 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+### Added
+- **otf-fonts-subset:** `SubsetOptions::instance` pins a variable font at a
+  position on its axes. The subset is a static font drawing that instance,
+  with its widths, matching fontTools' instancer. CFF2 becomes CID-keyed CFF
+  for PDF embedding. `Error::UnknownAxis` and `Error::Instance` report axes
+  the font lacks and fonts that cannot be instanced (D27).
+- **otf-fonts-subset:** `Subset::cid` and `Subset::is_cid_keyed` give each
+  glyph's CID in a CID-keyed CFF subset, the code a PDF must write for it
+  (D26).
+- **otf-fonts-core:** `FontInfo::bounds`, `head`'s bounding box (a PDF
+  `FontBBox`); **otf-fonts-subset:** `Subset::bounds` (D26).
+- **otf-fonts-subset:** the `subset` example takes `--instance wght=700,…`
+  and reports `cids` and `bounds`.
+- Test fonts `NotoSansJP-Subset.otf` (CID-keyed) and `NotoSansVF-Subset.ttf`
+  (variable TrueType), made by `scripts/make-test-fonts.py`. `tsr subset`
+  checks instances against fontTools' instancer, and CIDs and bounds (D29).
+
+### Changed
+- **otf-fonts-subset:** `SubsetOptions` is no longer `Eq` (it holds a
+  `Variations`); it is still `PartialEq`. Breaking.
+- Minimum Rust version 1.98.1, the organisation's single toolchain (D28).
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

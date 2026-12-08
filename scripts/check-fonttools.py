@@ -3,9 +3,9 @@
 
 For every font in corpus/fonts and corpus/external (and every font in each
 collection), at the default instance and at each axis's minimum and maximum,
-this checks names, units per em, glyph count, weight class, fsType, axes,
-the full cmap, line metrics, x/cap height, every glyph's advance and every
-glyph's outline. It is the F1 acceptance check (docs/00-proposal.md §8).
+this checks names, units per em, the head bounding box, glyph count, weight
+class, fsType, axes, the full cmap, line metrics, x/cap height, every glyph's
+advance and every glyph's outline. It is the F1 acceptance check (docs/00-proposal.md §8).
 
 The Rust side is `cargo run --example dump`; it is built once in release
 mode. Needs fontTools (`pip install fonttools`).
@@ -222,6 +222,10 @@ class Checker:
         expect("postscript_name", h["postscript_name"][0], name(font, 6))
         expect("units_per_em", int(h["units_per_em"][0]), font["head"].unitsPerEm)
         expect("glyph_count", int(h["glyph_count"][0]), font["maxp"].numGlyphs)
+        if "head" in font:
+            head = font["head"]
+            expect("bounds", [int(v) for v in h.get("bounds", [])],
+                   [head.xMin, head.yMin, head.xMax, head.yMax])
         if "OS/2" in font:
             expect("fs_type", int(h["fs_type"][0]), font["OS/2"].fsType)
         if "fvar" in font:

@@ -11,6 +11,13 @@
 //! A font whose `OS/2` `fsType` forbids subset embedding is refused with
 //! [`Error::NotEmbeddable`]: that is the font's licence speaking.
 //!
+//! A variable font stays variable unless [`SubsetOptions::instance`] pins it
+//! at a position on its axes: the subset is then a static font drawing that
+//! instance, with that instance's widths. A CFF2 font pinned this way
+//! becomes CID-keyed CFF, which every PDF reader can embed. For a CID-keyed
+//! CFF subset, [`Subset::cid`] gives each glyph's CID, the code a PDF uses
+//! for it.
+//!
 //! ```no_run
 //! use otf_fonts_core::Font;
 //! use otf_fonts_subset::{GlyphSet, SubsetOptions, subset};
@@ -27,6 +34,7 @@
 
 mod error;
 mod glyphs;
+mod instance;
 mod subset;
 
 pub use error::Error;

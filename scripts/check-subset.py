@@ -14,7 +14,18 @@ collection), several glyph selections are subset with several options by
 - map every kept character to the new ID of its original glyph;
 - give each requested glyph its character as `to_unicode` text;
 - keep exactly the glyphs hb-subset keeps for the same request, with the
-  same new IDs.
+  same new IDs;
+- report the subset's `head` bounding box, and, for a CID-keyed CFF font,
+  each glyph's CID as its `charset` has it.
+
+Each variable font is also pinned (`--instance`) at each axis's extremes
+and at one position inside the design space, and the static font must pass
+OTS and match fontTools' instancer run on the same subset: every outline
+(collinear points merged: fontTools' charstring specializer joins
+consecutive lines), every advance, side bearing and `widths` entry, and the
+`head`, `hhea`, `OS/2` and `post` values instancing changes. For CFF2
+fonts, `hhea`'s side bearing extents are left out: fontTools keeps the
+default instance's side bearings there, we use the instance's outlines.
 
 Needs fontTools, uharfbuzz and opentype-sanitizer
 (`pip install fonttools uharfbuzz opentype-sanitizer`).
@@ -33,6 +44,7 @@ from pathlib import Path
 import ots
 import uharfbuzz as hb
 from fontTools.ttLib import TTCollection, TTFont
+from fontTools.varLib import instancer
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -71,6 +83,57 @@ def option_sets(font):
     yield ["--layout"]
     if "CFF " in font or "CFF2" in font:
         yield ["--desubroutinize"]
+
+
+def instance_locations(font):
+    """Where to pin a variable font: each axis's extremes, then every axis
+    at once a little way from its default."""
+    if "fvar" not in font:
+        return
+    axes = font["fvar"].axes
+    for axis in axes:
+        for value in (axis.minValue, axis.maxValue):
+            if value != axis.defaultValue:
+                yield {axis.axisTag: value}
+    inside = {}
+    for axis in axes:
+        end = axis.maxValue if axis.maxValue > axis.defaultValue else axis.minValue
+        inside[axis.axisTag] = round(axis.defaultValue + (end - axis.defaultValue) * 0.37, 2)
+    yield inside
+
+
+def merge_collinear(contours):
+    """Contours with each line point that lies on the straight run from the
+    point before it to the line point after it removed."""
+    def between(a, b, c):
+        cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        dot = (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])
+        return abs(cross) < 1e-6 and dot >= 0
+    out = []
+    for contour in contours:
+        merged = [contour[0]]
+        for i, seg in enumerate(contour[1:], 1):
+            nxt = contour[i + 1] if i + 1 < len(contour) else None
+            if (seg[0] == "L" and nxt is not None and nxt[0] == "L"
+                    and between(merged[-1][-1], seg[1], nxt[1])):
+                continue
+            merged.append(seg)
+        out.append(merged)
+    return out
+
+
+# Fields instancing changes, compared with fontTools' instancer.
+INSTANCE_FIELDS = {
+    "head": ["xMin", "yMin", "xMax", "yMax"],
+    "hhea": ["ascent", "descent", "lineGap", "advanceWidthMax", "caretSlopeRise",
+             "caretSlopeRun", "caretOffset"],
+    "OS/2": ["xAvgCharWidth", "usWeightClass", "usWidthClass", "sTypoAscender",
+             "sTypoDescender", "sTypoLineGap", "usWinAscent", "usWinDescent",
+             "sxHeight", "sCapHeight", "yStrikeoutSize", "yStrikeoutPosition",
+             "ySubscriptYOffset", "ySuperscriptYOffset"],
+    "post": ["underlinePosition", "underlineThickness", "italicAngle"],
+}
+GLYF_HHEA_FIELDS = ["minLeftSideBearing", "minRightSideBearing", "xMaxExtent"]
 
 
 class Checker:
@@ -181,6 +244,18 @@ class Checker:
                     if to_unicode.get(k) != want_text.get(k)}
             self.fail(label, f"to_unicode differs (ours, want): {dict(list(diff.items())[:5])}")
 
+        # CIDs, from the subset's charset as fontTools names its glyphs.
+        cff = sub["CFF "].cff.topDictIndex[0] if "CFF " in sub else None
+        if cff is not None and hasattr(cff, "ROS"):
+            want_cids = [0 if n == ".notdef" else int(n[3:]) for n in sub_order]
+            if info["cids"] != want_cids:
+                self.fail(label, f"cids differ from the charset: {str(info['cids'])[:80]}")
+        elif info["cids"] is not None:
+            self.fail(label, "cids reported for a font that is not CID-keyed")
+        head = sub["head"]
+        if info["bounds"] != [head.xMin, head.yMin, head.xMax, head.yMax]:
+            self.fail(label, f"bounds {info['bounds']} ≠ head {[head.xMin, head.yMin, head.xMax, head.yMax]}")
+
         # hb-subset keeps the same glyphs with the same new IDs.
         unicodes = [cp for cp, gname in orig_cmap.items() if gid[gname] in requested]
         hb_map = self.hb_plan(path, index, gids, unicodes, options)
@@ -192,6 +267,78 @@ class Checker:
         status = "✓" if self.failures == before else "✗"
         print(f"{status} {label}: {len(gids)} asked, {len(glyph_map)} kept, "
               f"{os.path.getsize(out)} bytes")
+
+    def run(self, path, index, gids, options, out):
+        run = subprocess.run(
+            [str(self.bin), str(path), str(out), "--index", str(index),
+             "--gids", ",".join(map(str, gids)), *options],
+            capture_output=True, text=True,
+        )
+        return run, (json.loads(run.stdout) if run.returncode == 0 else None)
+
+    def check_instance(self, path, index, font, name, gids, options, location):
+        spec = ",".join(f"{k}={v:g}" for k, v in location.items())
+        label = f"{path.name}#{index} {name} {' '.join(options) or 'default'} @{spec}"
+        before = self.failures
+        plain_path, inst_path = self.work / "plain.font", self.work / "instance.font"
+        _, plain = self.run(path, index, gids, options, plain_path)
+        run, info = self.run(path, index, gids, [*options, "--instance", spec], inst_path)
+        if plain is None or info is None:
+            self.fail(label, f"subset failed: {run.stderr.strip()}")
+            return
+        self.checked += 1
+        if info["glyph_map"] != plain["glyph_map"]:
+            self.fail(label, "instancing changed the glyph map")
+        ok, why = self.ots_ok(inst_path)
+        if not ok:
+            self.fail(label, f"OTS rejects the instance: {why}")
+
+        # fontTools pins every axis; ours fills the axes left out with their
+        # defaults, so give it all of them.
+        reference = TTFont(plain_path)
+        full = {a.axisTag: location.get(a.axisTag, a.defaultValue) for a in reference["fvar"].axes}
+        reference = instancer.instantiateVariableFont(reference, full)
+        reference.save(self.work / "reference.font")
+        ref = TTFont(self.work / "reference.font")
+        ours = TTFont(inst_path)
+        if "fvar" in ours or "gvar" in ours or "CFF2" in ours:
+            self.fail(label, "the instance still has variation tables")
+        ref_order, our_order = ref.getGlyphOrder(), ours.getGlyphOrder()
+        if len(ref_order) != len(our_order):
+            self.fail(label, f"{len(our_order)} glyphs, fontTools {len(ref_order)}")
+            return
+        ref_set, our_set = ref.getGlyphSet(), ours.getGlyphSet()
+        glyf = "glyf" in ref
+        kept = {new for _, new in info["glyph_map"]}
+        bad = 0
+        for gid, (rn, on) in enumerate(zip(ref_order, our_order)):
+            want = ft.RecordingPen(ref_set)
+            ref_set[rn].draw(want)
+            got = ft.RecordingPen(our_set)
+            our_set[on].draw(got)
+            if not ft.same_outline(merge_collinear(got.contours), merge_collinear(want.contours), 0.001):
+                bad += 1
+                if bad <= 3:
+                    self.fail(label, f"glyph {gid} outline differs from fontTools'")
+            (ra, rl), (oa, ol) = ref["hmtx"][rn], ours["hmtx"][on]
+            # widths are 0 for the empty slots retain-gids leaves.
+            if ra != oa or info["widths"][gid] != (ra if gid in kept else 0):
+                self.fail(label, f"glyph {gid} advance {oa} (widths {info['widths'][gid]}), fontTools {ra}")
+            elif glyf and rl != ol:
+                self.fail(label, f"glyph {gid} side bearing {ol}, fontTools {rl}")
+        if bad > 3:
+            self.fail(label, f"{bad} outlines differ in total")
+        for table, fields in INSTANCE_FIELDS.items():
+            if glyf and table == "hhea":
+                fields = fields + GLYF_HHEA_FIELDS
+            for field in fields:
+                if table in ref and getattr(ref[table], field) != getattr(ours[table], field):
+                    self.fail(label, f"{table}.{field} {getattr(ours[table], field)}, "
+                                     f"fontTools {getattr(ref[table], field)}")
+        if info["bounds"] != [ours["head"].xMin, ours["head"].yMin, ours["head"].xMax, ours["head"].yMax]:
+            self.fail(label, "bounds do not match the instance's head")
+        status = "✓" if self.failures == before else "✗"
+        print(f"{status} {label}: {len(ref_order)} glyphs, {os.path.getsize(inst_path)} bytes")
 
     def hb_plan(self, path, index, gids, unicodes, options):
         blob = hb.Blob.from_file_path(str(path))
@@ -240,6 +387,9 @@ def main():
             for name, gids in selections(font):
                 for options in option_sets(font):
                     checker.check(path, index, font, name, gids, options)
+                for location in instance_locations(font):
+                    for options in ([], ["--retain-gids"]):
+                        checker.check_instance(path, index, font, name, gids, options, location)
     print(f"\n{checker.checked} subsets checked, {checker.failures} failures")
     return 1 if checker.failures else 0
 

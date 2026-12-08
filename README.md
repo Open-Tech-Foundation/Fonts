@@ -128,14 +128,14 @@ cargo add otf-fonts
 | `system` | Find installed fonts on Linux, macOS and Windows (`otf-fonts-system`) |
 | `bundled-fallback` | Noto Sans, Noto Sans Tamil and Noto Sans Arabic compiled in, for machines with no fonts (`otf-fonts-bundled`, OFL-1.1) |
 
-Requires Rust 1.88+.
+Requires Rust 1.98.1+.
 
 ## API
 
 | Item | Purpose |
 | --- | --- |
 | `Font` | One font from a `.ttf`, `.otf`, `.ttc` or `.otc`; `count` the fonts in a file |
-| `FontInfo`, `Style`, `Axis`, `OutlineFormat` | Names, weight, stretch, style, variation axes and outline format |
+| `FontInfo`, `Style`, `Axis`, `OutlineFormat` | Names, weight, stretch, style, variation axes, outline format and bounding box |
 | `Embedding`, `EmbeddingPermission` | `OS/2` `fsType` rights: may this font be embedded, or subset? |
 | `Font::glyph_id`, `Font::chars` | Character coverage and the cmap |
 | `Variations`, `Instance` | A size and a position on the variation axes |
@@ -149,7 +149,7 @@ Requires Rust 1.88+.
 | `ShapedText`, `GlyphRun`, `Glyph` | Runs in logical and visual order, positioned glyphs, uncovered text |
 | `layout`, `LayoutOptions`, `Align`, `LineHeight` | Wrap a paragraph to a width, align or justify it, cut it with an ellipsis |
 | `Layout`, `Line`, `PositionedRun`, `PositionedGlyph` | Lines with baselines and metrics; glyphs at their final positions; `glyph_texts` for what each glyph stands for |
-| `subset`, `GlyphSet`, `SubsetOptions`, `Subset` | Keep the glyphs used; get the font file, old → new glyph map, `ToUnicode` text and widths |
+| `subset`, `GlyphSet`, `SubsetOptions`, `Subset` | Keep the glyphs used, optionally pinning a variable font's instance; get the font file, old → new glyph map, `ToUnicode` text, widths, bounding box and CIDs |
 | `decode_woff`, `web_font_format`, `WoffOptions` | WOFF and WOFF2 to OpenType for `Font::from_bytes` (feature `woff`) |
 
 ## Crates
@@ -196,7 +196,7 @@ tsr harfbuzz      # compare shaping with HarfBuzz (needs uharfbuzz)
 tsr subset        # check subsets with OTS, fontTools and hb-subset
 tsr test:system   # scan this machine's fonts and verify every face
 tsr fuzz          # a short run of every fuzz target (nightly + cargo-fuzz)
-tsr msrv          # build on Rust 1.88
+tsr msrv          # build on Rust 1.98.1
 tsr deny          # licences, advisories and the single Fontations pin
 ```
 
