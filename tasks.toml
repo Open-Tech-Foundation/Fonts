@@ -77,6 +77,11 @@ run = "cargo test -p otf-fonts-system -- --nocapture && cargo run -p otf-fonts-s
 [tasks.subset]
 run = "python3 scripts/check-subset.py"
 
+# CFF subsets embedded in a PDF as bare CFF (`Subset::cff`) draw the right
+# glyphs in poppler and Ghostscript (D30). Needs fonttools, pdftoppm and gs.
+[tasks.pdf-cff]
+run = "python3 scripts/check-pdf-cff.py"
+
 # The F6 acceptance check: every WOFF and WOFF2 in the corpus, and every
 # corpus font encoded by fontTools, decodes byte-identical to fontTools'
 # decompression. Needs fonttools and brotli.
@@ -94,7 +99,7 @@ run = "./scripts/check-clean-tree.sh"
 run = "./scripts/fuzz.sh"
 
 # What a pull request must pass, needing nothing beyond a Rust toolchain.
-# `msrv`, `deny`, `fonttools`, `harfbuzz`, `subset`, `woff` and `fuzz` need extra tools or
+# `msrv`, `deny`, `fonttools`, `harfbuzz`, `subset`, `pdf-cff`, `woff` and `fuzz` need extra tools or
 # downloads and run as their own CI jobs.
 [tasks.ci]
 deps = ["fmt", "clippy", "readmes", "test", "test:features", "test:doc", "doc"]

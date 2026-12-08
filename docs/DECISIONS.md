@@ -562,3 +562,40 @@ users need, so it goes in the next minor release.
   - each refusal, and damaged fonts.
 - **Fuzzing:** the `subset` target, with instancing, ran 35k inputs in
   3 minutes without a crash.
+
+## D30: CFF subsets are embedded as bare CFF (`Subset::cff`)
+Requested by PDF (its D42). D26 said a CID-keyed CFF font is shown by CID,
+but `Subset::data` is the whole OpenType file, and its docs called that
+"ready to embed" as `FontFile3 /OpenType`. For a CID-keyed font whose CIDs
+differ from its glyph IDs, readers disagree on that form. With
+`NotoSansJP-Subset.otf` we see what PDF saw:
+
+| `FontFile3` | Codes | poppler 25.03 | Ghostscript 10.05.1 |
+|---|---|---|---|
+| `/OpenType` (whole file) | CIDs | draws nothing | correct |
+| `/OpenType` (whole file) | glyph IDs | correct | draws nothing |
+| `/CIDFontType0C` (bare CFF) | CIDs | correct | correct |
+
+- **`Subset::cff()`** returns the subset's `CFF ` table, a slice of `data`
+  read when it is called, so it cannot go stale if a caller changes `data`.
+  It is `None` for TrueType and for CFF2 left variable. PDF cannot embed
+  CFF2; an instanced CFF2 font is CFF (D27). This is what Adobe's own CJK
+  PDFs embed, and every reader finds a CID-keyed font's glyphs in it through
+  the font's `charset`.
+- **The `data` docs** now say to embed `data` for TrueType (`FontFile2`)
+  and `cff()` for CFF.
+- **Check: `tsr pdf-cff`** (`scripts/check-pdf-cff.py`, its own CI job).
+  It builds PDFs in each form for five subsets:
+  - Noto Sans JP, plain, with retained IDs, and desubroutinized;
+  - Cantarell pinned at `wght` 700;
+  - name-keyed Source Sans 3.
+
+  Each is rendered with poppler and Ghostscript and compared cell by cell
+  with a page that draws fontTools' outlines of the original font as paths.
+  The bare form must match in both renderers. A control with every code
+  moved to the next glyph must match nowhere, which shows the comparison can
+  tell glyphs apart: right glyphs differ by at most about 0.3 of their ink,
+  wrong ones by at least about 0.5, and the threshold is 0.4. The
+  OpenType-wrapped forms are reported, not required. They reproduce the
+  table above, and agree only when CID = glyph ID (pinned CFF2) or the font
+  is name-keyed. Result: 5 subsets, 0 failures.

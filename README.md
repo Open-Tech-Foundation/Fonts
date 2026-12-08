@@ -194,6 +194,7 @@ tsr corpus:fetch  # the external test corpus, at pinned commits
 tsr fonttools     # compare everything read with fontTools (needs fonttools)
 tsr harfbuzz      # compare shaping with HarfBuzz (needs uharfbuzz)
 tsr subset        # check subsets with OTS, fontTools and hb-subset
+tsr pdf-cff       # render bare CFF subsets in PDFs with poppler and Ghostscript
 tsr test:system   # scan this machine's fonts and verify every face
 tsr fuzz          # a short run of every fuzz target (nightly + cargo-fuzz)
 tsr msrv          # build on Rust 1.98.1

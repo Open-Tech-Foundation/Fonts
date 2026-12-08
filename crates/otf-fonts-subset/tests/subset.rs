@@ -656,3 +656,80 @@ fn damaged_variable_fonts_never_panic_when_instanced() {
         }
     }
 }
+
+/// The `CFF ` table of an OpenType file, found through its table directory.
+fn cff_table(data: &[u8]) -> Option<&[u8]> {
+    let be32 = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let tables = u16::from_be_bytes([data[4], data[5]]) as usize;
+    (0..tables).map(|i| 12 + 16 * i).find_map(|record| {
+        (&data[record..record + 4] == b"CFF ")
+            .then(|| &data[be32(record + 8)..be32(record + 8) + be32(record + 12)])
+    })
+}
+
+#[test]
+fn cff_subsets_give_their_bare_cff() {
+    let jp = font("NotoSansJP-Subset.otf");
+    let cantarell = font("Cantarell-VF.otf");
+    let bold = Variations::from_iter([(b"wght", 700.0)]);
+    for (original, text, options) in [
+        (&jp, "日本語のテキスト", SubsetOptions::new()),
+        (
+            &jp,
+            "日本語のテキスト",
+            SubsetOptions::new().retain_gids(true),
+        ),
+        (
+            &jp,
+            "日本語のテキスト",
+            SubsetOptions::new().desubroutinize(true),
+        ),
+        (&cantarell, "Hamburg", SubsetOptions::new().instance(&bold)),
+    ] {
+        let result = subset(original, &GlyphSet::from_text(original, text), &options).unwrap();
+        let cff = result.cff().expect("a CFF subset has a CFF table");
+        assert_eq!(Some(cff), cff_table(&result.data));
+        // A whole CFF font program on its own: header version 1, then the
+        // header size, and one glyph per subset glyph.
+        assert_eq!(cff[0], 1);
+        assert!(usize::from(cff[2]) >= 4 && usize::from(cff[2]) < cff.len());
+        let program = read_fonts::ps::cff::CffFontRef::new_cff(cff, 0, None).unwrap();
+        assert_eq!(program.is_cid(), result.is_cid_keyed());
+        assert_eq!(program.num_glyphs(), result.glyph_count());
+    }
+}
+
+#[test]
+fn only_cff_subsets_have_bare_cff() {
+    // TrueType, and CFF2 left variable (PDF cannot embed CFF2).
+    for name in [
+        "NotoSansHebrew-Regular.ttf",
+        "NotoSansVF-Subset.ttf",
+        "Cantarell-VF.otf",
+    ] {
+        let original = font(name);
+        let glyphs = GlyphSet::from_text(&original, "a");
+        let result = subset(&original, &glyphs, &SubsetOptions::new()).unwrap();
+        assert_eq!(result.cff(), None, "{name}");
+    }
+    // A TrueType instance is still TrueType.
+    let vf = font("NotoSansVF-Subset.ttf");
+    let bold = Variations::from_iter([(b"wght", 700.0)]);
+    let pinned = subset(
+        &vf,
+        &GlyphSet::from_text(&vf, "a"),
+        &SubsetOptions::new().instance(&bold),
+    );
+    assert_eq!(pinned.unwrap().cff(), None);
+}
+
+#[test]
+fn bare_cff_follows_the_data() {
+    // `cff` reads `data` when called, so it never describes stale bytes.
+    let jp = font("NotoSansJP-Subset.otf");
+    let mut result = subset(&jp, &GlyphSet::from_text(&jp, "日"), &SubsetOptions::new()).unwrap();
+    result.data.truncate(20);
+    assert_eq!(result.cff(), None);
+    result.data.clear();
+    assert_eq!(result.cff(), None);
+}

@@ -102,9 +102,13 @@ impl SubsetOptions {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Subset {
-    /// The subset font file (TrueType or OpenType/CFF), ready to embed: as
-    /// `FontFile2` for TrueType outlines, or `FontFile3` with subtype
-    /// `OpenType` in a PDF.
+    /// The subset font file (TrueType or OpenType/CFF). In a PDF, embed
+    /// TrueType outlines as this file, `FontFile2`. For CFF outlines embed
+    /// the bare CFF instead ([`cff`](Self::cff)): readers disagree on how
+    /// to find a CID-keyed font's glyphs in the whole OpenType file
+    /// (`FontFile3` with subtype `OpenType`). poppler looks codes up as
+    /// glyph IDs, Ghostscript as CIDs, so whenever a CID differs from its
+    /// glyph ID one of them draws nothing (DECISIONS.md D30).
     pub data: Vec<u8>,
     /// How the subset stores its outlines: as the original font does,
     /// except that an instanced CFF2 font is CFF.
@@ -154,6 +158,23 @@ impl Subset {
     /// its `hmtx` has them).
     pub fn widths(&self) -> &[f32] {
         &self.widths
+    }
+
+    /// The subset's bare CFF font program: its `CFF ` table, a slice of
+    /// [`data`](Self::data). `None` for TrueType outlines, and for CFF2
+    /// outlines left variable, which PDF cannot embed: pin them with
+    /// [`SubsetOptions::instance`] to get CFF.
+    ///
+    /// This is what a PDF embeds for CFF outlines: `FontFile3` with subtype
+    /// `CIDFontType0C` under a `CIDFontType0` font, or `Type1C` under a
+    /// `Type1` font. Every reader finds a CID-keyed font's glyphs in it
+    /// through its `charset`, so content streams write [`cid`](Self::cid)
+    /// codes. A name-keyed CFF font is addressed by glyph ID. An instanced
+    /// CFF2 font is CID-keyed with CID = glyph ID, so either works.
+    pub fn cff(&self) -> Option<&[u8]> {
+        let font = FontRef::new(&self.data).ok()?;
+        font.table_data(RawTag::new(b"CFF "))
+            .map(|data| data.as_bytes())
     }
 
     /// Whether the subset is a CID-keyed CFF font, whose glyphs a PDF

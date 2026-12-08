@@ -8,6 +8,18 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **otf-fonts-subset:** `Subset::cff` gives the subset's bare CFF, the
+  `FontFile3 /CIDFontType0C` program PDF readers agree on; the `subset`
+  example writes it with `--cff PATH` (D30).
+- `tsr pdf-cff` (`scripts/check-pdf-cff.py`) embeds CFF subsets in PDFs
+  and checks that poppler and Ghostscript draw the right glyphs (D30).
+
+### Fixed
+- **otf-fonts-subset:** the `Subset::data` docs no longer call the whole
+  OpenType file ready to embed for CFF outlines: readers disagree on a
+  CID-keyed font in `FontFile3 /OpenType` (D30).
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

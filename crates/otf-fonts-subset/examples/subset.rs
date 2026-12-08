@@ -9,6 +9,7 @@
 //!   --no-hinting --layout --retain-gids --desubroutinize
 //!   --ignore-fstype    subset even when fsType forbids it
 //!   --instance wght=700,wdth=75   pin the axes and write a static font
+//!   --cff PATH         also write the bare CFF (`Subset::cff`), if any
 //! ```
 //!
 //! The JSON (printed to stdout) holds `glyph_map` ([[old, new], …]),
@@ -32,6 +33,7 @@ fn main() {
     let mut gids = Vec::new();
     let mut first = 0;
     let mut options = SubsetOptions::new();
+    let mut cff_out = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--index" => index = args.next().unwrap().parse().unwrap(),
@@ -44,6 +46,7 @@ fn main() {
             "--desubroutinize" => options.desubroutinize = true,
             "--ignore-fstype" => options.ignore_embedding_permissions = true,
             "--instance" => options.instance = Some(parse_location(&args.next().unwrap())),
+            "--cff" => cff_out = args.next(),
             other => panic!("unknown option {other}"),
         }
     }
@@ -61,6 +64,12 @@ fn main() {
         }
     };
     std::fs::write(&out, &result.data).unwrap();
+    if let Some(cff_out) = cff_out {
+        let cff = result
+            .cff()
+            .unwrap_or_else(|| panic!("{path}: no CFF outlines"));
+        std::fs::write(cff_out, cff).unwrap();
+    }
 
     let mut json = String::from("{\"glyph_map\": [");
     for (i, (old, new)) in result.glyph_map().iter().enumerate() {

@@ -49,8 +49,14 @@ for (glyph, text) in subset.to_unicode() {
 ```
 
 Write content streams with `subset.new_glyph(old)`, or keep the original IDs
-with `SubsetOptions::retain_gids` and an identity `CIDToGIDMap`. A CID-keyed
-CFF subset is addressed by CID, not glyph ID: use `subset.cid(new)`.
+with `SubsetOptions::retain_gids` and an identity `CIDToGIDMap`.
+
+Embed `subset.data` for TrueType outlines (`FontFile2`). For CFF outlines,
+embed the bare CFF from `subset.cff()` as `FontFile3` with subtype
+`CIDFontType0C` (or `Type1C`). A CID-keyed CFF subset is addressed by CID,
+not glyph ID: use `subset.cid(new)`. Don't embed the whole OpenType file
+(`FontFile3 /OpenType`) for a CID-keyed font: poppler reads its codes as
+glyph IDs and Ghostscript as CIDs, so one of them draws nothing.
 
 To embed one instance of a variable font, pin its axes:
 
@@ -69,7 +75,7 @@ let subset = subset(&font, &glyphs, &SubsetOptions::new().instance(&bold))?;
 | `subset` | Subset a font to a glyph set |
 | `GlyphSet` | The glyphs to keep, each with the text it stands for when known; `from_text` maps text through the cmap |
 | `SubsetOptions` | Keep hinting, keep layout tables, retain glyph IDs, desubroutinize CFF, override `fsType`, pin a variable font (`instance`) |
-| `Subset` | The font file, outline format, units per em, `glyph_map`, `new_glyph`, `to_unicode`, `widths`, `bounds` (the `head` box, a PDF `FontBBox`), `cid` and `is_cid_keyed` |
+| `Subset` | The font file, outline format, units per em, `glyph_map`, `new_glyph`, `to_unicode`, `widths`, `bounds` (the `head` box, a PDF `FontBBox`), `cff` (the bare CFF to embed), `cid` and `is_cid_keyed` |
 | `Error` | Font errors, a licence that forbids embedding, a glyph not in the font, no outlines, a subsetter failure, an axis the font lacks, a font that cannot be instanced |
 
 ## Behaviour
@@ -84,6 +90,7 @@ let subset = subset(&font, &glyphs, &SubsetOptions::new().instance(&bold))?;
 | **Embedding rights** | `OS/2` `fsType` restricted, no-subsetting or bitmap-only is `Error::NotEmbeddable`; `ignore_embedding_permissions` overrides it for callers who hold the rights |
 | **Variable fonts** | Stay variable, with widths at the default location, unless `instance` pins them: then a static font at that position (axes not given stay at their defaults; values are clamped to each axis), with its widths. TrueType stays TrueType; CFF2 becomes CID-keyed CFF with CID = glyph ID. Refused with `Error::Instance`: `avar` 2, `VARC`, varying vertical metrics, and with `layout`, `GDEF`/`GPOS`/`GSUB` that vary |
 | **CIDs** | For a CID-keyed CFF subset, `cid(new)` is the glyph's CID from the font's `charset`; a PDF's `CIDToGIDMap` cannot replace it, since CFF fonts ignore that map |
+| **Embedding CFF** | `cff()` is the subset's `CFF ` table, a whole CFF font program, read from `data` when called; `None` for TrueType and for CFF2 left variable |
 | **Hostile fonts** | A panic inside the subsetter becomes `Error::Subset`, and the result must load before it is returned |
 
 ## Checked against references
@@ -93,6 +100,7 @@ let subset = subset(&font, &glyphs, &SubsetOptions::new().instance(&bold))?;
 | OpenType Sanitizer (OTS 9.2) | Every subset passes |
 | fontTools 4.69 | Every table reads; every kept glyph draws the same outline at the default location and each axis's extremes, with the same advance; every kept character maps to its glyph's new ID |
 | hb-subset (HarfBuzz 15) | The same glyphs kept with the same new IDs |
+| poppler 25 and Ghostscript 10.05 | CFF subsets embedded as bare CFF (CID-keyed, name-keyed, pinned CFF2) draw the reference outlines (`tsr pdf-cff`) |
 | fontTools' instancer | Each pinned subset draws every glyph as fontTools' instancer does (TrueType exactly), with the same advances, side bearings and `head`, `hhea`, `OS/2` and `post` values |
 
 Across 312 subsets (76 of them pinned instances): Noto Sans (static and variable, Latin, Tamil, Devanagari,
