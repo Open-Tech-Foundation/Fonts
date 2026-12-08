@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use otf_fonts_core::{Font, GlyphId, OutlineFormat, Tag, Variations};
 use read_fonts::collections::IntSet;
+use read_fonts::ps::cff::CffFontRef;
 use read_fonts::types::{GlyphId as RawGlyphId, NameId, Tag as RawTag};
 use read_fonts::{FontRef, ReadError, TableProvider};
 use skera::{DEFAULT_DROP_TABLES, DEFAULT_LAYOUT_FEATURES, Plan, SubsetFlags, subset_font};
@@ -13,7 +14,7 @@ use crate::{Error, GlyphSet};
 
 /// What to keep in a subset. The defaults suit embedding in a document,
 /// where text is already shaped and laid out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SubsetOptions {
     /// Keep TrueType hinting instructions and CFF hints (default `true`).
@@ -36,6 +37,15 @@ pub struct SubsetOptions {
     /// Only for callers that hold the embedding rights some other way: the
     /// font's licence is what `fsType` records (proposal R4).
     pub ignore_embedding_permissions: bool,
+    /// Pin a variable font's axes at this position and write a static font
+    /// (default `None`: a variable font stays variable). Axes left out stay
+    /// at their default; values are clamped to each axis's range. Outlines,
+    /// [`widths`](Subset::widths) and font metrics are those of the
+    /// position, as fontTools' instancer computes them; CFF2 outlines come
+    /// out as a CID-keyed CFF font. An axis the font does not have is
+    /// [`Error::UnknownAxis`]; variation data the instancer cannot pin is
+    /// [`Error::Instance`].
+    pub instance: Option<Variations>,
 }
 
 impl Default for SubsetOptions {
@@ -46,6 +56,7 @@ impl Default for SubsetOptions {
             retain_gids: false,
             desubroutinize: false,
             ignore_embedding_permissions: false,
+            instance: None,
         }
     }
 }
@@ -79,6 +90,12 @@ impl SubsetOptions {
         self.desubroutinize = inline;
         self
     }
+
+    /// Sets [`instance`](Self::instance): pin the axes at `location`.
+    pub fn instance(mut self, location: &Variations) -> Self {
+        self.instance = Some(location.clone());
+        self
+    }
 }
 
 /// A subset font and what a document needs to use it.
@@ -89,13 +106,16 @@ pub struct Subset {
     /// `FontFile2` for TrueType outlines, or `FontFile3` with subtype
     /// `OpenType` in a PDF.
     pub data: Vec<u8>,
-    /// How the subset stores its outlines, the same as the original font.
+    /// How the subset stores its outlines: as the original font does,
+    /// except that an instanced CFF2 font is CFF.
     pub outline_format: OutlineFormat,
     /// Design units per em; [`widths`](Self::widths) are in these units.
     pub units_per_em: u16,
     glyph_map: Vec<(GlyphId, GlyphId)>,
     to_unicode: BTreeMap<GlyphId, String>,
     widths: Vec<f32>,
+    cids: Option<Vec<u32>>,
+    bounds: Option<[i16; 4]>,
 }
 
 impl Subset {
@@ -129,9 +149,35 @@ impl Subset {
 
     /// Advance widths in design units, indexed by new glyph ID; `0` for an
     /// empty slot left by `retain_gids`. Scale by `1000 / units_per_em` for a
-    /// PDF `W` array. A variable font's widths are at its default location.
+    /// PDF `W` array. A variable font's widths are at its default location,
+    /// or, with [`SubsetOptions::instance`], the instance's (whole units, as
+    /// its `hmtx` has them).
     pub fn widths(&self) -> &[f32] {
         &self.widths
+    }
+
+    /// Whether the subset is a CID-keyed CFF font, whose glyphs a PDF
+    /// content stream must address by CID ([`cid`](Self::cid)) rather than
+    /// by glyph ID. Most CJK OpenType/CFF fonts are CID-keyed.
+    pub fn is_cid_keyed(&self) -> bool {
+        self.cids.is_some()
+    }
+
+    /// The CID of a new glyph: what its `charset` gives it in a CID-keyed
+    /// CFF subset, the code a PDF `CIDFontType0` font uses for the glyph.
+    /// `None` for a TrueType, name-keyed CFF or CFF2 subset, which is
+    /// addressed by glyph ID, and for a glyph beyond the subset.
+    pub fn cid(&self, new: GlyphId) -> Option<u32> {
+        let i = usize::try_from(new.0).ok()?;
+        self.cids.as_ref()?.get(i).copied()
+    }
+
+    /// The subset's bounding box, `[x_min, y_min, x_max, y_max]` in design
+    /// units, from its `head` table: the PDF `FontBBox`. It may be the
+    /// original font's box, which encloses the subset's glyphs. `None` when
+    /// the font has no `head` table.
+    pub fn bounds(&self) -> Option<[i16; 4]> {
+        self.bounds
     }
 }
 
@@ -139,9 +185,9 @@ impl Subset {
 ///
 /// Refuses a font whose `OS/2` `fsType` forbids subset embedding (unless
 /// [`SubsetOptions::ignore_embedding_permissions`]), a glyph ID beyond the
-/// font, and a font with no outlines. A variable font stays variable; its
-/// widths are at the default location. A font from a collection comes out as
-/// a single font.
+/// font, and a font with no outlines. A variable font stays variable, its
+/// widths at the default location, unless [`SubsetOptions::instance`] pins
+/// it. A font from a collection comes out as a single font.
 pub fn subset(font: &Font, glyphs: &GlyphSet, options: &SubsetOptions) -> Result<Subset, Error> {
     let info = font.info();
     if !options.ignore_embedding_permissions
@@ -194,6 +240,11 @@ pub fn subset(font: &Font, glyphs: &GlyphSet, options: &SubsetOptions) -> Result
     })?
     .map_err(|e| Error::Subset(e.to_string()))?;
     glyph_map.sort_unstable();
+    let instanced = options.instance.is_some();
+    let data = match &options.instance {
+        Some(location) => crate::instance::instantiate(&data, location)?,
+        None => data,
+    };
 
     let mut to_unicode = BTreeMap::new();
     for &(old, new) in &glyph_map {
@@ -209,21 +260,28 @@ pub fn subset(font: &Font, glyphs: &GlyphSet, options: &SubsetOptions) -> Result
         }
     }
 
+    // The result must load as a font with the glyphs the map promises.
+    let check = Font::from_bytes(data.clone().into(), 0)
+        .map_err(|e| Error::Subset(format!("the subset does not load: {e}")))?;
+
     // Widths from the original at the default location, through the same
-    // code that measures text for layout.
+    // code that measures text for layout; an instance's from its own hmtx.
     let units_per_em = info.units_per_em;
-    let scaler = font.instance(f32::from(units_per_em), &Variations::new())?;
+    let (source, by_new) = if instanced {
+        (&check, true)
+    } else {
+        (font, false)
+    };
+    let scaler = source.instance(f32::from(units_per_em), &Variations::new())?;
     let count = glyph_map.iter().map(|m| m.1.0 + 1).max().unwrap_or(1);
     let mut widths = vec![0.0; usize::try_from(count).unwrap_or(0)];
     for &(old, new) in &glyph_map {
         if let Some(w) = usize::try_from(new.0).ok().and_then(|i| widths.get_mut(i)) {
-            *w = scaler.advance(old).unwrap_or(0.0);
+            *w = scaler
+                .advance(if by_new { new } else { old })
+                .unwrap_or(0.0);
         }
     }
-
-    // The result must load as a font with the glyphs the map promises.
-    let check = Font::from_bytes(data.clone().into(), 0)
-        .map_err(|e| Error::Subset(format!("the subset does not load: {e}")))?;
     let check_count = check.info().glyph_count;
     if check_count < count {
         return Err(Error::Subset(format!(
@@ -231,15 +289,42 @@ pub fn subset(font: &Font, glyphs: &GlyphSet, options: &SubsetOptions) -> Result
         )));
     }
     widths.resize(usize::try_from(check_count).unwrap_or(0), 0.0);
+    let cids = cids(&data, check_count)?;
+    let bounds = check.info().bounds;
 
     Ok(Subset {
+        outline_format: check.info().outline_format,
         data,
-        outline_format: info.outline_format,
         units_per_em,
         glyph_map,
         to_unicode,
         widths,
+        cids,
+        bounds,
     })
+}
+
+/// Each glyph's CID, by glyph ID, when `data` is a CID-keyed CFF font.
+fn cids(data: &[u8], glyph_count: u32) -> Result<Option<Vec<u32>>, Error> {
+    let bad = |what: &str| Error::Subset(format!("the subset's CFF {what} does not read"));
+    let font = FontRef::new(data).map_err(|_| bad("font"))?;
+    let Some(cff) = font.table_data(RawTag::new(b"CFF ")) else {
+        return Ok(None);
+    };
+    let cff = CffFontRef::new_cff(cff.as_bytes(), 0, None).map_err(|_| bad("table"))?;
+    if !cff.is_cid() {
+        return Ok(None);
+    }
+    let charset = cff.charset().ok_or_else(|| bad("charset"))?;
+    (0..glyph_count)
+        .map(|g| {
+            charset
+                .string_id(RawGlyphId::new(g))
+                .map(|sid| u32::from(sid.to_u16()))
+                .ok_or_else(|| bad("charset"))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 fn build_plan(

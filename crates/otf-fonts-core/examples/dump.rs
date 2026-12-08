@@ -53,6 +53,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "fs_type\t{}",
         info.embedding.map_or(-1, |e| i32::from(e.fs_type))
     )?;
+    if let Some([x_min, y_min, x_max, y_max]) = info.bounds {
+        writeln!(out, "bounds\t{x_min}\t{y_min}\t{x_max}\t{y_max}")?;
+    }
     for axis in &info.axes {
         writeln!(
             out,

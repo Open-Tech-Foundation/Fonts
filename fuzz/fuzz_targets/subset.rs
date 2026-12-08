@@ -1,6 +1,8 @@
 //! Subset hostile fonts. The input is a font file; the first glyphs and the
 //! glyphs of a short mixed-script text are kept, with options picked from the
-//! input's length. Every outcome must be a subset that loads, or an error.
+//! input's length, which also pins a variable font's axes at their extremes
+//! (instancing) half the time. Every outcome must be a subset that loads, or
+//! an error.
 //!
 //! skera panics on some damaged fonts (D20); `subset` turns those panics into
 //! `Error::Subset`. This target lets a panic unwind to that guard only when
@@ -13,7 +15,7 @@
 use std::sync::{Arc, Once};
 
 use libfuzzer_sys::fuzz_target;
-use otf_fonts_core::{Font, GlyphId};
+use otf_fonts_core::{Font, GlyphId, Variations};
 use otf_fonts_subset::{GlyphSet, SubsetOptions, subset};
 
 fn tolerate_skera_panics() {
@@ -46,6 +48,12 @@ fuzz_target!(|data: &[u8]| {
         .retain_gids(bits & 4 != 0)
         .desubroutinize(bits & 8 != 0);
     options.ignore_embedding_permissions = true;
+    if bits & 16 != 0 {
+        let location: Variations = (font.info().axes.iter().enumerate())
+            .map(|(i, a)| (a.tag, if (bits >> (5 + i % 8)) & 1 == 0 { a.min } else { a.max }))
+            .collect();
+        options = options.instance(&location);
+    }
     if let Ok(result) = subset(&font, &glyphs, &options) {
         let again = Font::from_bytes(result.data.clone().into(), 0).unwrap();
         assert_eq!(again.info().glyph_count, result.glyph_count());

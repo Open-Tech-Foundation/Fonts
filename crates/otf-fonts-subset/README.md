@@ -18,8 +18,9 @@
 > the document needs to use it: the old → new glyph map, the text each glyph
 > stands for (a PDF `ToUnicode` map) and advance widths (a PDF `W` array).
 > TrueType, OpenType/CFF (including CID fonts) and CFF2, through Fontations'
-> `skera`, a port of HarfBuzz's `hb-subset`. A font whose licence forbids
-> subset embedding is refused.
+> `skera`, a port of HarfBuzz's `hb-subset`. A variable font can be pinned
+> at a position on its axes, giving a static font. A font whose licence
+> forbids subset embedding is refused.
 
 > [!TIP]
 > **Want everything in one dependency?** Use [`otf-fonts`](https://crates.io/crates/otf-fonts):
@@ -48,7 +49,18 @@ for (glyph, text) in subset.to_unicode() {
 ```
 
 Write content streams with `subset.new_glyph(old)`, or keep the original IDs
-with `SubsetOptions::retain_gids` and an identity `CIDToGIDMap`.
+with `SubsetOptions::retain_gids` and an identity `CIDToGIDMap`. A CID-keyed
+CFF subset is addressed by CID, not glyph ID: use `subset.cid(new)`.
+
+To embed one instance of a variable font, pin its axes:
+
+```rust
+use otf_fonts_core::Variations;
+
+let bold = Variations::from_iter([(b"wght", 700.0)]);
+let subset = subset(&font, &glyphs, &SubsetOptions::new().instance(&bold))?;
+// A static font; `widths()` are the bold advances.
+```
 
 ## API
 
@@ -56,9 +68,9 @@ with `SubsetOptions::retain_gids` and an identity `CIDToGIDMap`.
 | --- | --- |
 | `subset` | Subset a font to a glyph set |
 | `GlyphSet` | The glyphs to keep, each with the text it stands for when known; `from_text` maps text through the cmap |
-| `SubsetOptions` | Keep hinting, keep layout tables, retain glyph IDs, desubroutinize CFF, override `fsType` |
-| `Subset` | The font file, outline format, units per em, `glyph_map`, `new_glyph`, `to_unicode`, `widths` |
-| `Error` | Font errors, a licence that forbids embedding, a glyph not in the font, no outlines, a subsetter failure |
+| `SubsetOptions` | Keep hinting, keep layout tables, retain glyph IDs, desubroutinize CFF, override `fsType`, pin a variable font (`instance`) |
+| `Subset` | The font file, outline format, units per em, `glyph_map`, `new_glyph`, `to_unicode`, `widths`, `bounds` (the `head` box, a PDF `FontBBox`), `cid` and `is_cid_keyed` |
+| `Error` | Font errors, a licence that forbids embedding, a glyph not in the font, no outlines, a subsetter failure, an axis the font lacks, a font that cannot be instanced |
 
 ## Behaviour
 
@@ -70,7 +82,8 @@ with `SubsetOptions::retain_gids` and an identity `CIDToGIDMap`.
 | **Tables** | hb-subset's defaults, and without `layout` no `GSUB`, `GPOS`, `GDEF`, `BASE`, `MATH` or `JSTF`: a document has already shaped its text |
 | **Names** | IDs 0–6 in English, as hb-subset keeps; the PostScript name a PDF needs is among them |
 | **Embedding rights** | `OS/2` `fsType` restricted, no-subsetting or bitmap-only is `Error::NotEmbeddable`; `ignore_embedding_permissions` overrides it for callers who hold the rights |
-| **Variable fonts** | Stay variable; widths are at the default location. Instancing to a fixed location is not yet supported |
+| **Variable fonts** | Stay variable, with widths at the default location, unless `instance` pins them: then a static font at that position (axes not given stay at their defaults; values are clamped to each axis), with its widths. TrueType stays TrueType; CFF2 becomes CID-keyed CFF with CID = glyph ID. Refused with `Error::Instance`: `avar` 2, `VARC`, varying vertical metrics, and with `layout`, `GDEF`/`GPOS`/`GSUB` that vary |
+| **CIDs** | For a CID-keyed CFF subset, `cid(new)` is the glyph's CID from the font's `charset`; a PDF's `CIDToGIDMap` cannot replace it, since CFF fonts ignore that map |
 | **Hostile fonts** | A panic inside the subsetter becomes `Error::Subset`, and the result must load before it is returned |
 
 ## Checked against references
@@ -80,8 +93,9 @@ with `SubsetOptions::retain_gids` and an identity `CIDToGIDMap`.
 | OpenType Sanitizer (OTS 9.2) | Every subset passes |
 | fontTools 4.69 | Every table reads; every kept glyph draws the same outline at the default location and each axis's extremes, with the same advance; every kept character maps to its glyph's new ID |
 | hb-subset (HarfBuzz 15) | The same glyphs kept with the same new IDs |
+| fontTools' instancer | Each pinned subset draws every glyph as fontTools' instancer does (TrueType exactly), with the same advances, side bearings and `head`, `hhea`, `OS/2` and `post` values |
 
-Across 218 subsets: Noto Sans (static and variable, Latin, Tamil, Devanagari,
+Across 312 subsets (76 of them pinned instances): Noto Sans (static and variable, Latin, Tamil, Devanagari,
 Arabic, Hebrew, Thai), Source Sans 3 and Source Serif 4 (CFF, TrueType, CFF2),
 Noto Sans JP (CID-keyed CFF), Cantarell (CFF2) and collections, each with
 default options, without hinting, with retained IDs, with layout tables and

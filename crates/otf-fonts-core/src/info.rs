@@ -49,6 +49,11 @@ pub struct FontInfo {
     pub is_monospace: bool,
     /// Variation axes; empty for a static font.
     pub axes: Vec<Axis>,
+    /// The bounding box of every glyph, `[x_min, y_min, x_max, y_max]` in
+    /// design units, as the `head` table records it (a PDF `FontBBox`).
+    /// For a variable font it is the default instance's. `None` when the
+    /// font has no `head` table.
+    pub bounds: Option<[i16; 4]>,
 }
 
 impl FontInfo {
@@ -69,6 +74,7 @@ impl FontInfo {
             outline_format: OutlineFormat::None,
             is_monospace: false,
             axes: Vec::new(),
+            bounds: None,
         }
     }
 
@@ -122,6 +128,10 @@ impl FontInfo {
                     hidden: axis.is_hidden(),
                 })
                 .collect(),
+            bounds: font
+                .head()
+                .ok()
+                .map(|head| [head.x_min(), head.y_min(), head.x_max(), head.y_max()]),
         }
     }
 }

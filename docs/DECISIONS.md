@@ -18,7 +18,7 @@ licences (a subset of ES-Runtime's allowlist), sources (crates.io only) and
 bans. Dev-only tooling that never ships, such as `libfuzzer-sys` in the
 separate `fuzz` workspace, is outside the allowlist.
 
-## D3: MSRV 1.88 (closes Q-05)
+## D3: MSRV 1.88 (closes Q-05) (superseded by D28)
 Verified against crates.io metadata on 2026-12-01: `read-fonts`, `skrifa` and
 `harfrust` declare 1.85; `icu_properties`/`icu_segmenter` 2.3+ declare 1.88;
 `skera` declares none. 1.88 matches PDF and is at or below 2D-Engine (1.93) and
@@ -307,7 +307,8 @@ Rust 1.88. None of its types reach our API (P3).
   other panic, so it still finds stack overflows, hangs, memory blow-ups and
   bugs in our code. Each skera bug is listed in `docs/UPSTREAM.md` and should
   be reported upstream; keep the guard even after fixes.
-- **Variable fonts stay variable.** skera 0.10 has no instancer (hb-subset's
+- **Variable fonts stay variable** (superseded by D27: we instance them
+  ourselves). skera 0.10 has no instancer (hb-subset's
   `pin_axis_location`), so a subset of a variable font keeps its variations
   and its widths are at the default location. PDF viewers draw the default
   instance, so a PDF using a non-default instance needs an instancer first:
@@ -470,3 +471,94 @@ bites. PDF creation itself is gated in the PDF repo.
 - **`woff` fuzz target:** 1.4 million runs in 10 minutes, seeded with the
   fixtures, with no crashes.
 - **Platforms:** the crate also builds for `wasm32-unknown-unknown`.
+
+## D26: CIDs and the bounding box for PDF embedding
+Requested by PDF.
+- **`Subset::cid(new)` and `Subset::is_cid_keyed()`.** A PDF shows a
+  CID-keyed CFF font (`FontFile3`/`CIDFontType0C`) by CID: CFF fonts ignore
+  `CIDToGIDMap`, and a viewer looks each code up in the font's `charset`.
+  After subsetting, CIDs and glyph IDs differ, so writing glyph IDs shows the
+  wrong glyphs. The CIDs are read from the subset's own `charset` when the
+  `Subset` is built, so `cid` is what the embedded font says. Other fonts give
+  `None`. We do not rewrite the `charset` to identity (CID = glyph ID): that
+  would mean changing skera's CFF writer.
+- **`FontInfo::bounds` and `Subset::bounds()`**: `head`'s xMin, yMin, xMax,
+  yMax in design units, the PDF `FontBBox`; `None` without `head`. For a
+  variable font it is the default instance's, as `head` states it.
+- **Checks:** `tsr fonttools` compares `bounds` with fontTools' `head` over
+  the corpus; `tsr subset` compares each CID-keyed subset's `cid` with
+  fontTools' `cidNNNNN` glyph names. `NotoSansJP-Subset.otf`, cut from Noto
+  Sans JP by `scripts/make-test-fonts.py`, gives the unit tests CIDs that are
+  not glyph IDs. Whether the glyphs then show correctly in poppler and pdf.js
+  is checked in the PDF repo.
+
+## D27: Our own instancer (`SubsetOptions::instance`)
+Supersedes D20's "Variable fonts stay variable". PDF needs one instance of a
+variable font, and skera 0.10 cannot pin axes (only TODOs: `lib.rs:1114`,
+`1480`, `1505`, `fvar.rs:7`). So `otf-fonts-subset` has its own instancer
+(`src/instance/`). It runs on skera's output, so it only sees the kept glyphs.
+It follows fontTools' `varLib.instancer` with every axis pinned, which is the
+reference it is checked against:
+- **Location.** Axes not given stay at their defaults; values are clamped
+  to the axis. Normalisation and `avar` 1 maps work in floating point, then
+  round to F2Dot14, as fontTools does. An unknown axis is
+  `Error::UnknownAxis`, and so is any axis on a static font. Pinning no axes
+  on a static font returns the subset unchanged; on a variable font it gives
+  the default instance.
+- **TrueType.** `gvar` deltas, with IUP for points left out, are summed in
+  floating point and rounded once per point. Advances and side bearings come
+  from the phantom points. `cvar` is applied to `cvt`, `MVAR` to `OS/2`,
+  `hhea` and `post`, and `glyf` gets fontTools' overlap flags. Result:
+  outlines, advances, side bearings, `head`, `hhea`, `OS/2` and `post` equal
+  fontTools'.
+- **CFF2 becomes CID-keyed CFF** (`Adobe-Identity-0`, CID = glyph ID, one
+  FD per CFF2 Font DICT). PDF cannot embed CFF2, and CFF has no variations
+  to keep. Charstrings are blended, desubroutinized, and rounded as
+  fontTools does (points of blended glyphs; Private DICT values except
+  BlueScale, ExpansionFactor and the stem widths). Advances come from
+  `HVAR`. **Deliberate difference:** side bearings and `hhea`'s side-bearing
+  extents come from the instance's outlines. fontTools keeps the default
+  instance's for CFF2, which are wrong for the instance.
+- **Dropped:** `fvar`, `avar`, `gvar`, `cvar`, `HVAR`, `VVAR`, `MVAR`,
+  `CFF2`, and `STAT`, `hdmx`, `VDMX`, `LTSH` and `DSIG`, which no longer
+  describe the font. fontTools keeps a filtered `STAT`, but a static font
+  has no use for one.
+- **Refused** with `Error::Instance`, never silently wrong: `avar` 2; `VARC`;
+  vertical metrics that vary (`VVAR`, or `vmtx` in a TrueType font, whose
+  vertical phantom points we do not apply); and, when `layout` keeps them,
+  a `GDEF` variation store or `GSUB`/`GPOS` `FeatureVariations`, a `BASE`
+  variation store, or `COLR` v1 variations. Without `layout`, which is the
+  default for embedding, the layout tables are already gone.
+- **`OS/2`** `usWeightClass` and `usWidthClass` follow `wght` and `wdth`
+  only when those axes are given, and `post.italicAngle` follows `slnt`;
+  `xAvgCharWidth` is recalculated.
+- **Hostile input.** The instancer is our code on hostile bytes, outside
+  skera's panic guard. It uses checked reads and no panicking indexing,
+  bounds composite depth (64) and stack sizes, and the `subset` fuzz target
+  instances half its inputs.
+
+## D28: Rust 1.98.1 (supersedes D3)
+The organisation now builds every project with one Rust version, 1.98.1
+(PDF D36). `rust-version`, `tsr msrv` and CI follow it. This raises what
+users need, so it goes in the next minor release.
+
+## D29: Instancing and CID acceptance
+- **`tsr subset`** now also pins every variable font in the corpus at each
+  axis's extremes and at one mixed interior position, with and without
+  retained IDs. That makes 76 instances of 6 variable fonts: Noto Sans
+  upright and italic, Source Sans 3 as TrueType and as CFF2, Cantarell, and
+  `NotoSansVF-Subset.ttf`. Each must pass OTS and match
+  fontTools 4.69's instancer, run on the same subset with every axis pinned.
+  Outlines are compared after merging collinear line points, because
+  fontTools' charstring specializer joins consecutive lines. Advances, side
+  bearings (TrueType only, see D27), `widths`, and the `head`, `hhea`,
+  `OS/2` and `post` fields are compared too. The run also checks CIDs
+  against the charset and `bounds` against `head`. Result: 312 subsets, 0
+  failures.
+- **Unit and integration tests** check:
+  - advances and weight/width classes at three positions against fontTools'
+    values, including a position through `avar`;
+  - `MVAR` metrics, clamping, and pinning at the default;
+  - each refusal, and damaged fonts.
+- **Fuzzing:** the `subset` target, with instancing, ran 35k inputs in
+  3 minutes without a crash.

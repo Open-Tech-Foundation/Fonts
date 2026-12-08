@@ -25,9 +25,9 @@ exclude = ["fuzz"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# PDF's MSRV, and the highest `rust-version` in the allowlist below (ICU4X 2.3+
-# needs 1.88; Fontations needs 1.85). DECISIONS.md D3.
-rust-version = "1.88"
+# The organisation's one Rust version (DECISIONS.md D28), at or above every
+# `rust-version` in the allowlist below (ICU4X 2.3+ needs 1.88).
+rust-version = "1.98.1"
 license = "Apache-2.0"
 repository = "https://github.com/Open-Tech-Foundation/Fonts"
 authors = ["Open Tech Foundation <https://opentechf.org> and its contributors"]

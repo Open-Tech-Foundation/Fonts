@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use otf_fonts_core::{Embedding, GlyphId};
+use otf_fonts_core::{Embedding, GlyphId, Tag};
 
 /// Why a font could not be subset.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +26,13 @@ pub enum Error {
     NoOutlines,
     /// The subsetter rejected the font or could not write the result.
     Subset(String),
+    /// [`SubsetOptions::instance`](crate::SubsetOptions::instance) sets an
+    /// axis the font does not have; a static font has none.
+    UnknownAxis(Tag),
+    /// The font cannot be pinned at a position: it has variation data the
+    /// instancer does not handle, such as `avar` 2 or variable vertical
+    /// metrics. The reason says which.
+    Instance(String),
 }
 
 impl fmt::Display for Error {
@@ -42,6 +49,8 @@ impl fmt::Display for Error {
             }
             Self::NoOutlines => f.write_str("the font has no glyph outlines to subset"),
             Self::Subset(reason) => write!(f, "subsetting failed: {reason}"),
+            Self::UnknownAxis(tag) => write!(f, "the font has no {tag} axis to pin"),
+            Self::Instance(reason) => write!(f, "instancing failed: {reason}"),
         }
     }
 }

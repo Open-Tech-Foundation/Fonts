@@ -70,6 +70,7 @@ fn truetype_info_matches_fonttools() {
     assert_eq!(info.outline_format, OutlineFormat::TrueType);
     assert!(!info.is_monospace);
     assert!(info.axes.is_empty());
+    assert_eq!(info.bounds, Some([-210, -239, 814, 820]));
 
     let embedding = info.embedding.unwrap();
     assert_eq!(embedding.fs_type, 0);
@@ -86,6 +87,11 @@ fn cff2_variable_info_matches_fonttools() {
     assert_eq!(info.units_per_em, 1000);
     assert_eq!(info.glyph_count, 1322);
     assert_eq!(info.outline_format, OutlineFormat::Cff2);
+    assert_eq!(
+        info.bounds,
+        Some([-346, -256, 1309, 1099]),
+        "the default instance's"
+    );
     assert_eq!(info.axes.len(), 1);
     let wght = info.axes[0];
     assert_eq!(wght.tag, Tag::new(b"wght"));
@@ -273,4 +279,12 @@ fn stripped_font_with_head_has_metrics() {
     assert_eq!((m.ascent, m.descent), (1068.0, -292.0));
     assert_eq!(m.x_height, None, "no OS/2");
     assert_eq!(font.info().glyph_count, 149);
+    assert_eq!(font.info().bounds, Some([-210, -239, 814, 820]));
+}
+
+#[test]
+fn stripped_font_without_head_has_no_bounds() {
+    let data = strip_to(&corpus("NotoSansHebrew-Regular.ttf"), &[b"cmap", b"maxp"]);
+    let font = Font::from_bytes(data.into(), 0).unwrap();
+    assert_eq!(font.info().bounds, None);
 }

@@ -9,6 +9,9 @@ licensed under the SIL Open Font License 1.1 (corpus/fonts/OFL.txt):
                               2010-2011 Jakub Steiner
   NotoSansTamil-Regular.ttf   Copyright 2022 The Noto Project Authors
   NotoSansArabic-Regular.ttf  Copyright 2022 The Noto Project Authors
+  NotoSansJP-Subset.otf       Copyright 2014-2021 Adobe (a subset)
+  NotoSansVF-Subset.ttf       Copyright 2022 The Noto Project Authors
+                              (a subset)
 
 The crate otf-fonts-bundled ships these fonts, unmodified, licensed under the
 SIL Open Font License 1.1 (crates/otf-fonts-bundled/fonts/OFL.txt):

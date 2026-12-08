@@ -331,6 +331,6 @@ explicit, documented option.
 | ~~Q-02~~ | Ship a fallback font in the binary? Noto Sans + Noto Sans Tamil + Noto Sans Arabic adds a few MB to ES-Runtime | **Closed:** yes, `otf-fonts-bundled` behind `otf-fonts-system`'s default-on `bundled-fallback`; OFL-1.1 allowed for that crate only (D22) |
 | ~~Q-03~~ | Subsetting: Fontations' `skera` (formerly `klippa`; a Rust port of HarfBuzz's `hb-subset`, 0.10 on crates.io, handles TrueType and CFF1/CFF2 including CID fonts and `--retain-gids`) or our own? | **Closed:** `skera`, checked against `hb-subset` (D20, D21) |
 | ~~Q-04~~ | WOFF2 needs Brotli. `otf-pixels-compress` has none today. Add an owned Brotli decoder there, or use a crate? | **Closed:** the ecosystem's `otf-compress` (0.2; the Compress repo) decodes Brotli, through Dropbox's pure-Rust decoder under its own limits; Pixels and ES-Runtime can share it (D24) |
-| Q-05 | MSRV: Pixels 1.85, PDF 1.88, 2D-Engine 1.93, ES-Runtime 1.97 | 1.88 (PDF's), if HarfRust and ICU4X allow it — verify |
+| ~~Q-05~~ | ~~MSRV: Pixels 1.85, PDF 1.88, 2D-Engine 1.93, ES-Runtime 1.97~~ | **Closed:** 1.88 (D3), then 1.98.1, the one Rust version the organisation now uses (PDF D36; D28) |
 | Q-06 | Hyphenation in F3? | No; add when a consumer asks |
 | Q-07 | Does the Go GUI toolkit use this over a C ABI, or stay independent? | Stay independent for now |
