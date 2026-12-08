@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 - **otf-fonts-subset:** `SubsetOptions::instance` pins a variable font at a
   position on its axes. The subset is a static font drawing that instance,
