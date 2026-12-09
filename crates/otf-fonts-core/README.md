@@ -52,7 +52,7 @@ more than `cmap` and `glyf`, still loads and answers what it can.
 | `FontInfo`, `Style`, `Axis`, `OutlineFormat` | Names, weight, stretch, style, variation axes and outline format |
 | `Embedding`, `EmbeddingPermission` | `OS/2` `fsType` embedding rights |
 | `Font::glyph_id`, `Font::chars` | Character coverage and the cmap |
-| `Variations`, `Instance` | A size and a position on the variation axes |
+| `Variations`, `Instance` | A size and a position on the variation axes, by tag or as one value per axis in `fvar` order (`from_coordinates`) |
 | `Metrics`, `Decoration` | Line metrics, x and cap height, underline and strikeout |
 | `Pen`, `Path`, `PathCommand` | Glyph outlines as path commands, and SVG path data |
 | `GlyphId`, `Tag`, `Error` | Glyph indices, OpenType tags and the error type |

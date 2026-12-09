@@ -599,3 +599,30 @@ differ from its glyph IDs, readers disagree on that form. With
   OpenType-wrapped forms are reported, not required. They reproduce the
   table above, and agree only when CID = glyph ID (pinned CFF2) or the font
   is name-keyed. Result: 5 subsets, 0 failures.
+
+## D31: Variation coordinates by position (`Variations::from_coordinates`)
+Requested by 2D-Engine, whose D-90 gives a glyph run's variations as one
+value per axis, in the font's `fvar` order and own units (`wght` 700).
+Missing axes take their defaults, and too many values are refused. PDF
+assumed the same. `Variations` is keyed by tag instead: order does not
+matter, setting a tag again replaces it, missing axes stay at their
+defaults, values are clamped to the axis, and tags the font lacks are
+ignored by core and shaping. `SubsetOptions::instance` refuses them
+(`Error::UnknownAxis`, D27): a pinned instance at a misspelt axis would
+silently be the default.
+- **`Variations::from_coordinates(&font, &[f32])`** implements D-90's rule
+  on top of that. The values go to `FontInfo::axes` in order (`fvar`
+  order, hidden axes included). Axes past the last value keep their
+  defaults. More values than axes is `Error::TooManyCoordinates { given,
+  axes }`, so a static font takes only `[]`. Out-of-range values are
+  clamped, like every setting.
+- **NaN and infinite values are refused** (`Error::InvalidCoordinate`).
+  Through `Variations::set`, NaN currently acts as the axis minimum and
+  ±infinity as its ends: a silently wrong instance. `from_coordinates` does
+  not inherit that; `set` is unchanged for now.
+- **Docs:** the `Variations` type documents the tag rule and points to
+  `from_coordinates` for the positional one.
+- **Tests** check, on `NotoSansVF-Subset.ttf` (`wght`, `wdth`), that
+  positional and tag settings give the same advances, matching fontTools'
+  instancer. They also cover too few values, too many, clamping, NaN and
+  infinity, a static font, ignored tags and replaced settings.

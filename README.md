@@ -138,7 +138,7 @@ Requires Rust 1.98.1+.
 | `FontInfo`, `Style`, `Axis`, `OutlineFormat` | Names, weight, stretch, style, variation axes, outline format and bounding box |
 | `Embedding`, `EmbeddingPermission` | `OS/2` `fsType` rights: may this font be embedded, or subset? |
 | `Font::glyph_id`, `Font::chars` | Character coverage and the cmap |
-| `Variations`, `Instance` | A size and a position on the variation axes |
+| `Variations`, `Instance` | A size and a position on the variation axes, by tag or as one value per axis in `fvar` order (`from_coordinates`) |
 | `Metrics`, `Decoration` | Ascent, descent, line gap, x and cap height, underline and strikeout |
 | `Pen`, `Path`, `PathCommand` | Glyph outlines as path commands; `Path::to_svg` for SVG path data |
 | `GlyphId`, `Tag`, `Error` | Glyph indices, OpenType tags and the error type |

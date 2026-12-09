@@ -31,9 +31,20 @@ pub trait Pen {
 
 /// User-space positions on a variable font's axes: `wght` 700, `wdth` 75.
 ///
-/// Values are clamped to each axis's range; tags the font does not have are
-/// ignored; axes left out stay at their default. A static font ignores them
-/// all.
+/// Each value is set for an axis tag, in the font's own units (`wght` 700,
+/// not a normalised −1…1), so the order settings are made in does not
+/// matter; setting a tag again replaces its value.
+///
+/// - **Missing axes** stay at their default.
+/// - **Values outside an axis's range** are clamped to it.
+/// - **Tags the font does not have** are ignored when drawing, measuring or
+///   shaping (a static font ignores every setting). `otf-fonts-subset`'s
+///   `SubsetOptions::instance` refuses them instead, since an instance
+///   pinned at a misspelt axis would silently be the default.
+///
+/// For one value per axis in the font's `fvar` order, as a list of
+/// coordinates, use [`from_coordinates`](Self::from_coordinates): it applies
+/// the same rules by position and refuses too many values.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Variations {
     settings: Vec<(Tag, f32)>,
@@ -56,6 +67,47 @@ impl Variations {
     /// The settings, in the order they were made.
     pub fn settings(&self) -> &[(Tag, f32)] {
         &self.settings
+    }
+
+    /// Settings from one value per axis, in `font`'s `fvar` order (the order
+    /// of [`FontInfo::axes`](crate::FontInfo::axes), hidden axes included),
+    /// in the font's own units.
+    ///
+    /// - **Too few values:** the axes past the last value stay at their
+    ///   defaults; no values at all is the default instance.
+    /// - **Too many values:** more values than the font has axes is
+    ///   [`Error::TooManyCoordinates`]. A static font has no axes, so it
+    ///   accepts only an empty list.
+    /// - **Out of range:** clamped to the axis, as every setting is.
+    /// - **NaN or infinite:** [`Error::InvalidCoordinate`].
+    ///
+    /// ```
+    /// # use otf_fonts_core::{Font, Tag, Variations};
+    /// # fn demo(font: &Font) -> Result<(), otf_fonts_core::Error> {
+    /// // A font whose axes are wght, wdth: wght 700, wdth at its default.
+    /// let bold = Variations::from_coordinates(font, &[700.0])?;
+    /// assert_eq!(bold.settings(), &[(Tag::new(b"wght"), 700.0)]);
+    /// # Ok(()) }
+    /// ```
+    pub fn from_coordinates(font: &Font, values: &[f32]) -> Result<Self, Error> {
+        let axes = font.info().axes;
+        if values.len() > axes.len() {
+            return Err(Error::TooManyCoordinates {
+                given: values.len(),
+                axes: axes.len(),
+            });
+        }
+        let mut variations = Self::new();
+        for (axis, &value) in axes.iter().zip(values) {
+            if !value.is_finite() {
+                return Err(Error::InvalidCoordinate {
+                    axis: axis.tag,
+                    value,
+                });
+            }
+            variations = variations.set(axis.tag, value);
+        }
+        Ok(variations)
     }
 }
 

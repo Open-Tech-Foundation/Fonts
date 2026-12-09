@@ -12,6 +12,12 @@ versioning: [SemVer](https://semver.org/).
 - **otf-fonts-subset:** `Subset::cff` gives the subset's bare CFF, the
   `FontFile3 /CIDFontType0C` program PDF readers agree on; the `subset`
   example writes it with `--cff PATH` (D30).
+- **otf-fonts-core:** `Variations::from_coordinates` takes one value per
+  axis in the font's `fvar` order, in the font's units. Axes past the last
+  value stay at their defaults; too many values are
+  `Error::TooManyCoordinates`, and NaN or infinite ones
+  `Error::InvalidCoordinate`. The `Variations` docs now state the rule for
+  missing axes, out-of-range values and tags the font lacks (D31).
 - `tsr pdf-cff` (`scripts/check-pdf-cff.py`) embeds CFF subsets in PDFs
   and checks that poppler and Ghostscript draw the right glyphs (D30).
 

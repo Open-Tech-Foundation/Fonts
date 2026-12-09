@@ -249,3 +249,91 @@ fn svg_output_for_a_real_glyph() {
         "M126 -593L487 -593L477 -535L298 0L203 0L378 -517L34 -517L34 -749L126 -760Z"
     );
 }
+
+/// `H`'s advance at `variations` in `NotoSansVF-Subset.ttf` (axes `wght`
+/// 100–400–900, then `wdth` 62.5–100–100).
+fn h_advance(font: &Font, variations: &Variations) -> f32 {
+    let h = font.glyph_id('H').unwrap();
+    font.instance(1000.0, variations)
+        .unwrap()
+        .advance(h)
+        .unwrap()
+}
+
+#[test]
+fn coordinates_are_one_value_per_axis_in_fvar_order() {
+    let font = Font::from_bytes(corpus("NotoSansVF-Subset.ttf"), 0).unwrap();
+    let tags: Vec<Tag> = font.info().axes.iter().map(|a| a.tag).collect();
+    assert_eq!(tags, [Tag::new(b"wght"), Tag::new(b"wdth")]);
+    let wght = Tag::new(b"wght");
+    let wdth = Tag::new(b"wdth");
+
+    // Both axes, by position: the same as setting them by tag, in any order.
+    let both = Variations::from_coordinates(&font, &[543.2, 81.7]).unwrap();
+    assert_eq!(both.settings(), &[(wght, 543.2), (wdth, 81.7)]);
+    let by_tag = Variations::new().set(wdth, 81.7).set(wght, 543.2);
+    // fontTools' instancer: 650 units.
+    assert_eq!(h_advance(&font, &both), 650.0);
+    assert_eq!(h_advance(&font, &by_tag), 650.0);
+
+    // Too few: the rest stay at their defaults.
+    let bold = Variations::from_coordinates(&font, &[700.0]).unwrap();
+    assert_eq!(bold.settings(), &[(wght, 700.0)]);
+    assert_eq!(h_advance(&font, &bold), 765.0);
+    let none = Variations::from_coordinates(&font, &[]).unwrap();
+    assert_eq!(none, Variations::new());
+    assert_eq!(h_advance(&font, &none), 741.0);
+
+    // Out of range: clamped.
+    let beyond = Variations::from_coordinates(&font, &[5000.0, 0.0]).unwrap();
+    let ends = Variations::from_coordinates(&font, &[900.0, 62.5]).unwrap();
+    assert_eq!(h_advance(&font, &beyond), h_advance(&font, &ends));
+}
+
+#[test]
+fn too_many_or_non_finite_coordinates_are_refused() {
+    let font = Font::from_bytes(corpus("NotoSansVF-Subset.ttf"), 0).unwrap();
+    let err = Variations::from_coordinates(&font, &[700.0, 100.0, 1.0]).unwrap_err();
+    assert_eq!(err, Error::TooManyCoordinates { given: 3, axes: 2 });
+    assert_eq!(err.to_string(), "3 variation values for a font with 2 axes");
+
+    let err = Variations::from_coordinates(&font, &[f32::NAN]).unwrap_err();
+    assert!(matches!(err, Error::InvalidCoordinate { axis, value }
+        if axis == Tag::new(b"wght") && value.is_nan()));
+    let err = Variations::from_coordinates(&font, &[700.0, f32::INFINITY]).unwrap_err();
+    assert_eq!(
+        err,
+        Error::InvalidCoordinate {
+            axis: Tag::new(b"wdth"),
+            value: f32::INFINITY
+        }
+    );
+    assert_eq!(err.to_string(), "invalid value inf for the 'wdth' axis");
+
+    // A static font has no axes: only an empty list fits.
+    let hebrew = Font::from_bytes(corpus("NotoSansHebrew-Regular.ttf"), 0).unwrap();
+    assert_eq!(
+        Variations::from_coordinates(&hebrew, &[]).unwrap(),
+        Variations::new()
+    );
+    assert_eq!(
+        Variations::from_coordinates(&hebrew, &[400.0]).unwrap_err(),
+        Error::TooManyCoordinates { given: 1, axes: 0 }
+    );
+}
+
+#[test]
+fn tags_the_font_lacks_are_ignored_when_drawing() {
+    let font = Font::from_bytes(corpus("NotoSansVF-Subset.ttf"), 0).unwrap();
+    let stray = Variations::new().set(Tag::new(b"opsz"), 72.0);
+    assert_eq!(
+        h_advance(&font, &stray),
+        h_advance(&font, &Variations::new())
+    );
+    // Setting a tag again replaces its value.
+    let twice = Variations::new()
+        .set(Tag::new(b"wght"), 100.0)
+        .set(Tag::new(b"wght"), 700.0);
+    assert_eq!(twice.settings(), &[(Tag::new(b"wght"), 700.0)]);
+    assert_eq!(h_advance(&font, &twice), 765.0);
+}
