@@ -869,3 +869,9 @@ Windows runners have Segoe UI Emoji (`COLR`), so CI checks that too.
   its rectangle on a canvas laid out like a CG bitmap context) matched
   within a pixel, and the control failed everywhere. The Core Text calls
   themselves only run on macOS, so CI is their first run.
+- **Result.** The first macOS run passed both checks. Apple Color Emoji's
+  placement matched Core Text within the tolerance, the shifted control
+  matched nowhere, and HarfRust's `morx` (AAT) shaping joined every
+  sequence (flag, ZWJ family, skin tone, keycap) into one glyph. Windows
+  passed once the sequence check allowed Segoe UI Emoji's composed
+  families.
