@@ -14,8 +14,9 @@
 
 </div>
 
-> Fonts take bytes and return plain values: names, metrics, glyph outlines and,
-> shaped runs, laid-out paragraphs, subsets and decoded web fonts. No file I/O,
+> Fonts take bytes and return plain values: names, metrics, glyph outlines,
+> colour glyphs and emoji, shaped runs, laid-out paragraphs, subsets and
+> decoded web fonts. No file I/O,
 > no `unsafe`, and a malformed font is an error, never a panic.
 
 ```rust
@@ -71,8 +72,65 @@ instances are immutable and can be shared across threads.
 > [!NOTE]
 > **In development, not yet released.** Loading and outlines (F1), shaping
 > (F2), paragraph layout (F3), subsetting (F4), font matching with system
-> discovery (F5) and web fonts (F6) are done. The API can change before 1.0. See the
+> discovery (F5) and web fonts (F6) are done, and so are colour glyphs and
+> emoji (`COLR`, `sbix`, `CBDT`). The API can change before 1.0. See the
 > [changelog](https://github.com/Open-Tech-Foundation/Fonts/blob/main/CHANGELOG.md).
+
+## Colour glyphs and emoji
+
+Every major colour font format is read as data, never painted: Fonts tells
+your renderer what to draw, and the renderer draws it. Coordinates are font
+units, y up, the same space as outlines.
+
+| Format | Found in | Fonts gives you |
+| --- | --- | --- |
+| `COLRv1` | Modern colour and emoji fonts (Google's `COLRv1` Noto Color Emoji, Segoe UI Emoji), variable colour fonts | `Instance::paint_color`: the paint graph (solid, linear, radial and sweep fills, transforms, glyph and box clips, every composite mode) through a `ColorPainter` callback, with variations applied |
+| `COLRv0` | Segoe UI Emoji, icon fonts | The same callbacks: one solid-filled glyph per layer |
+| `CPAL` | The palettes of both | `Font::palette`: straight-alpha sRGB colours, light and dark background flags |
+| `sbix` | Apple Color Emoji (macOS, iOS) | `Font::bitmap`: the PNG of the nearest size, and the rectangle it covers |
+| `CBDT`/`CBLC` | Noto Color Emoji on most Linux systems and Android | `Font::bitmap`, the same way |
+
+```rust
+use otf_fonts::{BitmapData, Brush, ColorPainter, CompositeMode, Font, GlyphId, Rect, Transform, Variations};
+
+/// Your renderer: here it only prints what it is asked to draw.
+struct Printer;
+impl ColorPainter for Printer {
+    fn push_transform(&mut self, t: Transform) { println!("transform {t:?}"); }
+    fn pop_transform(&mut self) {}
+    fn push_clip_glyph(&mut self, glyph: GlyphId) { println!("clip to glyph {}", glyph.0); }
+    fn push_clip_box(&mut self, clip: Rect) { println!("clip to {clip:?}"); }
+    fn pop_clip(&mut self) {}
+    fn fill(&mut self, brush: Brush<'_>) { println!("fill {brush:?}"); }
+    fn push_layer(&mut self, mode: CompositeMode) { println!("layer {mode:?}"); }
+    fn pop_layer(&mut self) {}
+}
+
+let emoji = Font::from_bytes(std::fs::read("NotoColorEmoji.ttf")?.into(), 0)?;
+let grin = emoji.glyph_id('😀').ok_or("no 😀")?;
+let instance = emoji.instance(64.0, &Variations::new())?;
+
+// Prefer vector colour (COLR); fall back to an embedded image (sbix, CBDT).
+if instance.paint_color(grin, &mut Printer)?.is_none() {
+    if let Some(bitmap) = emoji.bitmap(grin, 64.0)? {
+        if let BitmapData::Png(png) = bitmap.data {
+            println!("{} PNG bytes, drawn over {:?}", png.len(), bitmap.rect);
+        }
+    }
+}
+// The colours a paint graph's palette indices refer to.
+if let Some(palette) = emoji.palette(0)? {
+    println!("{} colours", palette.colors.len());
+}
+```
+
+Shaping joins emoji sequences (flags, ZWJ families, skin tones, keycaps) into
+the single glyph the font draws for them. Damaged colour tables, paint cycles
+and runaway graphs are errors, and drawing a glyph allocates nothing. CI
+checks each platform's own emoji font: Apple Color Emoji on macOS, placed
+where Core Text draws it; Segoe UI Emoji on Windows; Noto Color Emoji on
+Linux. Not read: `SVG ` colour glyphs, monochrome `EBDT` bitmaps, and `sbix`
+images that are not PNG.
 
 ## Why Fonts
 
@@ -92,6 +150,7 @@ instances are immutable and can be shared across threads.
 | **Memory-safe** | Yes, no `unsafe` | No | Yes |
 | **Scope** | Load, shape, lay out, subset, match | Load, render, hint, shape, subset | Parse, outlines, shape |
 | **Font fallback and bidi** | Yes | No (left to the caller) | No |
+| **Colour glyphs and emoji** | `COLRv0/v1`, `CPAL`, `sbix`, `CBDT` as data | Read and rendered | Read |
 | **Paragraph layout** | Yes: wrapping, bidi per line, justify, ellipsis | No | No |
 | **API stability** | Own types, semver | Stable C ABI | Pre-1.0, changes often |
 | **Maturity** | New (0.x) | Decades | Production in Chrome |
@@ -109,7 +168,7 @@ switches over once Fonts is released.
 | --- | --- |
 | [**ES-Runtime**](https://github.com/Open-Tech-Foundation/ES-Runtime) | Text measurement and PDF creation; later Canvas `measureText` and `FontFace` |
 | [**PDF**](https://github.com/Open-Tech-Foundation/PDF) | Embedded font cmaps for text extraction; shaping, layout and subsetting to create PDFs; outlines to render them |
-| [**2D-Engine**](https://github.com/Open-Tech-Foundation/2D-Engine) | Glyph outlines, shaping and fallback for glyph runs |
+| [**2D-Engine**](https://github.com/Open-Tech-Foundation/2D-Engine) | Glyph outlines, colour glyphs and emoji, shaping and fallback for glyph runs |
 | [**Pixels**](https://github.com/Open-Tech-Foundation/Pixels) | Text in its drawing API, through 2D-Engine |
 
 ## Install
@@ -141,6 +200,9 @@ Requires Rust 1.98.1+.
 | `Variations`, `Instance` | A size and a position on the variation axes, by tag or as one value per axis in `fvar` order (`from_coordinates`) |
 | `Metrics`, `Decoration` | Ascent, descent, line gap, x and cap height, underline and strikeout |
 | `Pen`, `Path`, `PathCommand` | Glyph outlines as path commands; `Path::to_svg` for SVG path data |
+| `Instance::paint_color`, `ColorPainter`, `Brush`, `CompositeMode` | `COLRv1`/`COLRv0` colour glyphs as paint callbacks, with variations; `color_format` and `color_clip_box` |
+| `Font::palette`, `Palette`, `Rgba` | `CPAL` palettes |
+| `Font::bitmap`, `Bitmap`, `BitmapData` | Emoji images from `sbix` and `CBDT`: the PNG and where it goes; `bitmap_sizes` |
 | `GlyphId`, `Tag`, `Error` | Glyph indices, OpenType tags and the error type |
 | `Collection`, `Query`, `Match` | CSS Fonts 4 matching by family, weight, width and style; `match_char` fallback; `stack` for shaping |
 | `add_system_fonts`, `ScanOptions` | Installed fonts, loaded only when matched (feature `system`) |
@@ -157,7 +219,7 @@ Requires Rust 1.98.1+.
 | Crate | Role |
 | --- | --- |
 | [`otf-fonts`](https://crates.io/crates/otf-fonts) | **Start here.** The facade over everything below, by feature |
-| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, variations |
+| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, colour glyphs and emoji, variations |
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, script itemization, bidi, fallback |
 | [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraphs: line breaking, wrapping, alignment, ellipsis |
 | [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding |
@@ -195,7 +257,8 @@ tsr fonttools     # compare everything read with fontTools (needs fonttools)
 tsr harfbuzz      # compare shaping with HarfBuzz (needs uharfbuzz)
 tsr subset        # check subsets with OTS, fontTools and hb-subset
 tsr pdf-cff       # render bare CFF subsets in PDFs with poppler and Ghostscript
-tsr test:system   # scan this machine's fonts and verify every face
+tsr test:system   # scan this machine's fonts, verify every face and its emoji font
+tsr apple-emoji   # Apple Color Emoji placement vs Core Text (macOS; Pillow, pyobjc)
 tsr fuzz          # a short run of every fuzz target (nightly + cargo-fuzz)
 tsr msrv          # build on Rust 1.98.1
 tsr deny          # licences, advisories and the single Fontations pin

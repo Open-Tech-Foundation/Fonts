@@ -57,6 +57,9 @@ versioning: [SemVer](https://semver.org/).
 - `alloc-check`, an unpublished crate whose tests count heap allocations;
   it checks that colour glyph walks and bitmap lookups allocate nothing
   (D32, D33).
+- The README and `otf-fonts-core`'s README describe colour glyph and emoji
+  support: which formats are read, where each is found, an example that
+  prefers `COLR` and falls back to a bitmap, and what is not read.
 - The `load` fuzz target reads palettes, walks colour glyphs and looks up
   bitmap glyphs.
 

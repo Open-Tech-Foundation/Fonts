@@ -16,8 +16,9 @@
 
 > The bottom of the Fonts stack. A `Font` holds a TrueType, OpenType/CFF/CFF2
 > or collection file as shared bytes and answers questions about it; an
-> `Instance` fixes a size and a variation location for metrics, advances and
-> outlines. No I/O, no `unsafe`, no panics on malformed input.
+> `Instance` fixes a size and a variation location for metrics, advances,
+> outlines and colour glyphs. No I/O, no `unsafe`, no panics on malformed
+> input.
 
 ## Use it
 
@@ -43,6 +44,40 @@ println!("{}", bold.path(a)?.to_svg(2));
 Only the table directory is checked at load. Each call reads the tables it
 needs, so a stripped subset, such as a font embedded in a PDF with little
 more than `cmap` and `glyf`, still loads and answers what it can.
+
+## Colour glyphs and emoji
+
+Colour fonts are read as data for your renderer to draw, in font units, y up:
+
+- **`COLRv1` and `COLRv0`:** `Instance::paint_color` walks a glyph's paint
+  graph into your `ColorPainter`, with variations applied. The callbacks cover
+  fills (solid, linear, radial, sweep), transforms, glyph and box clips, and
+  layers with every composite mode. `Font::palette` gives the `CPAL` colours.
+- **`sbix` (Apple Color Emoji) and `CBDT` (Noto Color Emoji on Linux and
+  Android):** `Font::bitmap(glyph, ppem)` gives the PNG of the nearest size
+  and the rectangle it covers.
+
+```rust
+use otf_fonts_core::{BitmapData, Font, Variations};
+
+let emoji = Font::from_bytes(std::fs::read("NotoColorEmoji.ttf")?.into(), 0)?;
+let grin = emoji.glyph_id('😀').ok_or("no 😀")?;
+let instance = emoji.instance(64.0, &Variations::new())?;
+match instance.color_format(grin)? {
+    Some(format) => println!("{format:?}: walk it with instance.paint_color"),
+    None => {
+        if let Some(bitmap) = emoji.bitmap(grin, 64.0)? {
+            if let BitmapData::Png(png) = bitmap.data {
+                println!("{} PNG bytes over {:?}", png.len(), bitmap.rect);
+            }
+        }
+    }
+}
+```
+
+Damaged tables, paint cycles and runaway graphs are errors, and a walk or a
+bitmap lookup allocates nothing. Not read: `SVG ` glyphs, monochrome `EBDT`
+bitmaps and `sbix` images that are not PNG.
 
 ## API
 
