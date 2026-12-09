@@ -1,4 +1,4 @@
-//! A colour glyph's walk does not allocate: 2D-Engine walks one on every
+//! A colour glyph's walk and a bitmap lookup do not allocate: 2D-Engine walks one on every
 //! glyph-cache miss inside a frame, where allocation is forbidden.
 
 #![allow(clippy::unwrap_used, clippy::panic)]
@@ -69,7 +69,7 @@ impl ColorPainter for Sink {
 }
 
 #[test]
-fn walking_colour_glyphs_does_not_allocate() {
+fn colour_glyphs_and_bitmaps_do_not_allocate() {
     let path = format!(
         "{}/../../corpus/fonts/NotoSansVF-Colr.ttf",
         env!("CARGO_MANIFEST_DIR")
@@ -95,6 +95,29 @@ fn walking_colour_glyphs_does_not_allocate() {
     COUNTING.with(|c| c.set(false));
     assert_eq!(ALLOCATIONS.with(Cell::get), 0);
     assert!(sink.0.is_finite());
+
+    // Bitmap glyphs: the lookup borrows the image from the font.
+    let read = |name: &str| {
+        let path = format!("{}/../../corpus/fonts/{name}", env!("CARGO_MANIFEST_DIR"));
+        Font::from_bytes(std::fs::read(path).unwrap().into(), 0).unwrap()
+    };
+    let (emoji, sbix) = (
+        read("NotoColorEmoji-Subset.ttf"),
+        read("NotoSansVF-Sbix.ttf"),
+    );
+    let lookups = || {
+        for glyph in 0..8 {
+            std::hint::black_box(emoji.bitmap(GlyphId(glyph), 64.0).unwrap());
+        }
+        for glyph in [12, 16, 17, 24] {
+            std::hint::black_box(sbix.bitmap(GlyphId(glyph), 40.0).unwrap());
+        }
+    };
+    lookups(); // warm-up
+    COUNTING.with(|c| c.set(true));
+    lookups();
+    COUNTING.with(|c| c.set(false));
+    assert_eq!(ALLOCATIONS.with(Cell::get), 0);
 
     // Control: the counter does see an allocation.
     COUNTING.with(|c| c.set(true));

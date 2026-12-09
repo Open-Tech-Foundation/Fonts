@@ -44,7 +44,8 @@ depend on a PDF library. Fonts are the shared leaf below all of them.
 - **Load and inspect:** TrueType, OpenType/CFF/CFF2, collections (`.ttc`/`.otc`),
   variable fonts; names, metrics, cmap coverage, `OS/2` embedding rights (`fsType`).
 - **Outlines:** glyph outlines through a pen callback, with variation coordinates.
-  Colour glyph data (COLRv0/v1) exposed as data, not painted.
+  Colour glyph data (COLRv0/v1, D32) and colour bitmaps (`sbix`, `CBDT`, D33)
+  exposed as data, not painted.
 - **Shaping:** text + font + size + features + script/language/direction →
   positioned glyphs with clusters.
 - **Itemization and bidi:** split a string into runs by script, direction (UAX #9)

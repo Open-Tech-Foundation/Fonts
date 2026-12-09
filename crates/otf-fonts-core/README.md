@@ -57,6 +57,7 @@ more than `cmap` and `glyf`, still loads and answers what it can.
 | `Pen`, `Path`, `PathCommand` | Glyph outlines as path commands, and SVG path data |
 | `Instance::paint_color`, `ColorPainter`, `Brush`, `CompositeMode` | `COLRv1` and `COLRv0` colour glyphs walked as data, with variations applied: transforms, clips, layers and solid, linear, radial and sweep fills; `color_format` and `color_clip_box` |
 | `Font::palette`, `Palette`, `Rgba` | `CPAL` palettes as straight-alpha sRGB |
+| `Font::bitmap`, `Bitmap`, `BitmapData` | Colour bitmap glyphs (`sbix`, `CBDT`), as most emoji fonts store them: the PNG of the nearest strike and where it goes |
 | `GlyphId`, `Tag`, `Error` | Glyph indices, OpenType tags and the error type |
 | `Collection`, `Query`, `Match`, `Descriptors` | CSS Fonts 4 font matching over fonts you add, with ranges for variable fonts; `match_char` and `stack` for fallback; `add_deferred` and `FontSource` for faces loaded on first use |
 
@@ -65,7 +66,7 @@ more than `cmap` and `glyf`, still loads and answers what it can.
 | Crate | Role |
 | --- | --- |
 | [`otf-fonts`](https://crates.io/crates/otf-fonts) | The facade most users want |
-| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, colour glyphs, variations, matching |
+| [`otf-fonts-core`](https://crates.io/crates/otf-fonts-core) | Load, inspect, metrics, cmap, outlines, colour and bitmap glyphs, variations, matching |
 | [`otf-fonts-shape`](https://crates.io/crates/otf-fonts-shape) | Shaping, itemization, bidi, fallback |
 | [`otf-fonts-layout`](https://crates.io/crates/otf-fonts-layout) | Paragraph layout |
 | [`otf-fonts-subset`](https://crates.io/crates/otf-fonts-subset) | Subsetting for embedding |

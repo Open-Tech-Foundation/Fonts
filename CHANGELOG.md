@@ -22,11 +22,25 @@ versioning: [SemVer](https://semver.org/).
   a cyclic paint graph and one too deep are `Error::Malformed`; a glyph
   without colour data is `None`. A walk allocates nothing unless a gradient
   has more than 32 stops.
+- **otf-fonts-core:** bitmap glyphs from `sbix` (Apple Color Emoji) and
+  `CBDT`/`CBLC` (Noto Color Emoji as Linux distributions and Android ship
+  it) (D33). `Font::bitmap(glyph, ppem)` returns the image of the nearest
+  strike (PNG, or raw BGRA for some `CBDT` formats), its pixel size and
+  strike size, and the rectangle it covers in font units, y up, with each
+  table's placement rules resolved. `Font::bitmap_sizes` lists the strikes.
+  Damaged tables and images that are not the PNG they claim are
+  `Error::Malformed`; a lookup allocates nothing. The `emoji` example
+  writes a character's image to a file.
+- `corpus/fonts/NotoColorEmoji-Subset.ttf` (`CBDT`) and
+  `corpus/fonts/NotoSansVF-Sbix.ttf` (`sbix`), made by
+  `scripts/make-bitmap-test-fonts.py`.
 - `corpus/fonts/NotoSansVF-Colr.ttf`, a variable `COLR`/`CPAL` test font,
   made by `scripts/make-colr-test-font.py`.
 - `alloc-check`, an unpublished crate whose tests count heap allocations;
-  it checks that colour glyph walks allocate nothing (D32).
-- The `load` fuzz target reads palettes and walks colour glyphs.
+  it checks that colour glyph walks and bitmap lookups allocate nothing
+  (D32, D33).
+- The `load` fuzz target reads palettes, walks colour glyphs and looks up
+  bitmap glyphs.
 
 ## [0.3.0] - 2026-12-09
 

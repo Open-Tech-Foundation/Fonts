@@ -719,3 +719,83 @@ browsers do, and `ColorGlyph::paint` walks it, with variations, into a
   successful walk's pushes and pops balance.
   It ran 17k inputs in 3 minutes, seeded with `corpus/fonts`, without a
   crash.
+
+## D33: Bitmap glyphs (`Font::bitmap`)
+Colour emoji fonts store their glyphs as embedded images, not outlines or
+`COLR`:
+- Apple Color Emoji (macOS, iOS) uses `sbix`;
+- Noto Color Emoji as Debian (`fonts-noto-color-emoji` 2.051), most Linux
+  distributions and Android ship it uses `CBDT`/`CBLC`;
+- only Windows' Segoe UI Emoji is `COLR`.
+
+Without these tables, emoji shape and lay out correctly but draw nothing on
+macOS and on a typical Linux machine, this one included. skrifa reads both
+(`BitmapStrikes`), so core wraps them as it wraps `COLR` (D32).
+- **API.**
+  - `Font::bitmap(glyph, ppem) -> Result<Option<Bitmap>>` returns the
+    glyph's image from the strike that best fits `ppem`: exact, else the
+    nearest larger, else the largest smaller (skrifa's rule, so the image
+    is scaled down rather than up).
+  - `Font::bitmap_sizes()` lists the strikes.
+  - It lives on `Font`, not `Instance`: bitmaps do not vary, and the
+    caller's pixel size, not an instance's, picks the strike.
+  - `sbix` wins when a font has both tables, as skrifa and CoreText do. A
+    glyph with `COLR` data should be painted from that instead, since it is
+    vector; the docs say so.
+- **Image data.** The image is borrowed from the font, not decoded:
+  `BitmapData::Png`, or `Bgra` (premultiplied, top row first) for `CBDT`'s
+  raw 32-bit formats. Decoding belongs to the renderer: 2D-Engine, or
+  Pixels' PNG codec.
+- **Not exposed.** These are `None`, documented:
+  - `sbix` JPEG and TIFF images, which skrifa does not read either, and
+    which would need decoders nobody in the organisation has;
+  - `dupe` and `mask` entries;
+  - grayscale and monochrome bitmaps (`EBDT`, and `CBDT` below 32 bits),
+    which are legacy bitmap text fonts, not emoji.
+- **Placement, resolved.** skrifa gives raw numbers: bearings partly in
+  font units and partly in pixels, and an origin at the top-left (`CBDT`)
+  or bottom-left (`sbix`). Core turns them into one `Bitmap::rect` in font
+  units, y up, relative to the glyph origin, the space of outlines and
+  `COLR` paints. The caller stretches the image over it.
+  - **`CBDT`:** the image's top-left corner is at (`BearingX`, `BearingY`)
+    pixels, scaled by `units_per_em / ppem`.
+  - **`sbix`:** the bottom-left corner is at the glyph's left side bearing
+    and `glyf` yMin, plus the image's origin offset in pixels. That is
+    skrifa's rule, taken from Skia and checked by them against CoreText.
+
+  Every factor is bounded (`units_per_em` is a u16, a strike is at least 1
+  ppem), so the rectangle is always finite and ordered.
+- **Errors.** skrifa reads a damaged table as "no bitmaps", so core checks
+  the table headers itself. These are `Error::Malformed`:
+  - a damaged `sbix`, `CBLC` or `CBDT` header;
+  - `CBLC` without `CBDT`, or `CBDT` without `CBLC`;
+  - a PNG whose signature or `IHDR` size does not match the index;
+  - BGRA data of the wrong length.
+
+  A `ppem` that is not a positive number is `Error::InvalidSize`. Damage
+  inside a strike's index still reads as no bitmap for that glyph, as in
+  skrifa.
+- **No allocation**, checked by `alloc-check` for every glyph of both test
+  fonts.
+- **Test fonts**, made by `scripts/make-bitmap-test-fonts.py`:
+  - `NotoColorEmoji-Subset.ttf` (17 KB, OFL) is cut from Debian's Noto
+    Color Emoji and holds 😀, 👍 and the 🇮🇳 flag ligature. It is a real
+    `CBDT` font as users have it.
+  - `NotoSansVF-Sbix.ttf` adds a synthetic `sbix` to `NotoSansVF-Subset.ttf`:
+    32 and 64 ppem strikes, origin offsets, a JPEG and a `dupe`. Apple's
+    font cannot be committed.
+
+  Expected sizes and rectangles are computed from fontTools' reading of the
+  `CBLC` metrics, `hmtx` and `glyf`. The tests also cover:
+  - strike choice;
+  - the unread entries;
+  - damaged headers, a broken PNG signature and `IHDR`;
+  - a byte sweep over `sbix`, `CBLC` and the start of `CBDT`.
+
+  `otf-fonts-shape` checks that the flag shapes to one `GSUB` glyph and
+  that every shaped emoji has a bitmap. The `emoji` example drew 😀 from the
+  full system font on this machine.
+- **Fuzzing.** The `load` target looks up every glyph's bitmap at three
+  sizes and asserts the rectangle is ordered. It ran 14k inputs in 3
+  minutes, seeded with `corpus/fonts` (now with both bitmap fonts), without
+  a crash.

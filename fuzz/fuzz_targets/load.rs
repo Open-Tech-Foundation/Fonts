@@ -1,5 +1,5 @@
 //! Load every font in the input and read everything `otf-fonts-core` exposes:
-//! info, metrics, coverage, palettes, and outlines, advances and colour
+//! info, metrics, coverage, palettes, bitmap glyphs, and outlines, advances and colour
 //! glyphs (format, clip box and paint walk) at the default instance and at
 //! each axis's extremes. No input may panic, and every call must stay
 //! bounded in time and memory.
@@ -35,6 +35,17 @@ fuzz_target!(|data: &[u8]| {
             let _ = font.palette(palette);
         }
         let _ = font.palette(palettes);
+        let _ = font.bitmap_sizes();
+        for glyph in 0..info.glyph_count.min(MAX_GLYPHS) {
+            for ppem in [16.0, 64.0, 300.0] {
+                if let Ok(Some(bitmap)) = font.bitmap(GlyphId(glyph), ppem) {
+                    // Every factor is bounded (u16 units per em, ppem at
+                    // least 1), so the placement is finite and ordered.
+                    let r = bitmap.rect;
+                    assert!(r.x_min <= r.x_max && r.y_min <= r.y_max, "{r:?}");
+                }
+            }
+        }
         // A malformed cmap can make iteration and lookup disagree (overlapping
         // segments, say), so only absence of panics is checked here.
         for (ch, _) in font.chars().take(4096) {

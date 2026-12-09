@@ -391,3 +391,24 @@ fn shapers_refuse_non_finite_variation_values() {
     // A finite value outside the axis still clamps and shapes.
     assert!(Shaper::new(&font, &Variations::new().set(wght, 5000.0)).is_ok());
 }
+
+#[test]
+fn emoji_shape_to_glyphs_with_bitmaps() {
+    // The flag of India is two regional indicators that the emoji font's
+    // GSUB joins into one glyph; that glyph and the plain emoji each have a
+    // CBDT bitmap, so a renderer can draw what shaping returns.
+    let emoji = shaper("NotoColorEmoji-Subset.ttf");
+    let opts = ShapeOptions::new(2048.0);
+    let flag = emoji.shape("\u{1F1EE}\u{1F1F3}", &opts).unwrap();
+    assert_eq!(flag.len(), 1, "{flag:?}");
+    let text = emoji.shape("\u{1F600}\u{1F44D}", &opts).unwrap();
+    assert_eq!(simple(&text), [(4, 0, 2550), (3, 4, 2550)]);
+    for glyph in flag.iter().chain(&text) {
+        let bitmap = emoji.font().bitmap(glyph.id, 64.0).unwrap().unwrap();
+        assert_eq!((bitmap.width, bitmap.height), (136, 128));
+    }
+    assert!(
+        flag[0].id.0 > 4,
+        "the flag is a GSUB ligature, not a cmap glyph"
+    );
+}

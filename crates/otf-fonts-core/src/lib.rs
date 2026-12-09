@@ -19,6 +19,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod bitmap;
 mod collection;
 mod color;
 mod error;
@@ -29,6 +30,7 @@ mod metrics;
 mod outline;
 mod types;
 
+pub use bitmap::{Bitmap, BitmapData, BitmapFormat};
 pub use collection::{Collection, FaceId, Family, FontSource, Generic, Match, Query};
 pub use color::{
     Brush, ColorFormat, ColorPainter, ColorStop, CompositeMode, Extend, FOREGROUND_COLOR, Palette,

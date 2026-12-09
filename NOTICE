@@ -15,6 +15,10 @@ licensed under the SIL Open Font License 1.1 (corpus/fonts/OFL.txt):
   NotoSansVF-Colr.ttf         Copyright 2022 The Noto Project Authors
                               (NotoSansVF-Subset.ttf with test COLR and
                               CPAL tables added)
+  NotoSansVF-Sbix.ttf         Copyright 2022 The Noto Project Authors
+                              (NotoSansVF-Subset.ttf with a test sbix
+                              table added)
+  NotoColorEmoji-Subset.ttf   Copyright 2022 Google Inc. (a subset)
 
 The crate otf-fonts-bundled ships these fonts, unmodified, licensed under the
 SIL Open Font License 1.1 (crates/otf-fonts-bundled/fonts/OFL.txt):
