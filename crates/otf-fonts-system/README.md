@@ -70,13 +70,13 @@ yourself.
 | **Limits** | 50,000 files, depth 16, 512 MiB per file by default; a hit limit is reported, not an error |
 | **Reading** | A face is described from `name`, `OS/2`, `head`, `hhea`, `maxp`, `post`, `cmap` and `fvar` only; the file is read in full on first match and kept |
 | **Errors** | None: an unreadable file is listed in `Report::skipped`; a file removed after the scan is passed over by matching |
-| **Empty machines** | With `bundled-fallback` (default), Noto Sans, Noto Sans Tamil and Noto Sans Arabic are added last and end every generic family's list |
+| **Empty machines** | With `bundled-fallback` (default), Noto Sans and the bundled symbol fonts are added last, and Noto Sans ends every generic family's list |
 
 ## Features
 
 | Feature | Default | Adds |
 | --- | --- | --- |
-| `bundled-fallback` | Yes | Three Noto fonts compiled in (about 1.2 MB, OFL-1.1), through [`otf-fonts-bundled`](https://crates.io/crates/otf-fonts-bundled) |
+| `bundled-fallback` | Yes | Noto Sans (Latin, Greek, Cyrillic, Devanagari) and 235 symbols compiled in (about 0.9 MB, OFL-1.1), through [`otf-fonts-bundled`](https://crates.io/crates/otf-fonts-bundled) |
 
 ## Part of Fonts
 

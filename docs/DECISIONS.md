@@ -373,6 +373,7 @@ bites. PDF creation itself is gated in the PDF repo.
   same exception when it adopts Fonts. In the facade, `system` and
   `bundled-fallback` are off by default: discovery reads the file system,
   and 2D-Engine and others should not carry 1.2 MB of fonts unasked.
+  (D35 replaced Tamil and Arabic with symbol subsets.)
 
 ## D23: F5 acceptance
 - Matching: `crates/otf-fonts-core/tests/golden/matching.txt`, 66
@@ -875,3 +876,51 @@ Windows runners have Segoe UI Emoji (`COLR`), so CI checks that too.
   sequence (flag, ZWJ family, skin tone, keycap) into one glyph. Windows
   passed once the sequence check allowed Segoe UI Emoji's composed
   families.
+
+## D35: The bundled fallback is Noto Sans and symbols
+D22 bundled Noto Sans, Noto Sans Tamil and Noto Sans Arabic. The bundle is
+for servers with no fonts, and the organisation's projects do not need
+regional scripts there, so it is now Noto Sans and symbols only. No cargo
+features choose scripts: grouping by region was considered (Indic, Middle
+East, Southeast Asia, one feature per CJK region) and dropped, since
+adding a feature later breaks nobody but removing one would. A browser,
+when it comes, uses system fonts and web fonts as browsers do, not bundled
+script fonts.
+- **Noto Sans covers more than Latin.** Version 2.015 has Latin, Greek,
+  Cyrillic and the whole Devanagari block with its shaping rules
+  (`deva`, `dev2`), so Hindi, Marathi and Nepali render from the bundle.
+  `tsr harfbuzz` checks Devanagari with the bundled file, and its
+  currency (₹ € ₩ ₽ …), punctuation and measurement signs are listed in
+  `symbols.txt` so the bundle's tests hold them.
+- **Symbols are subsets.** Noto Sans has no arrows, check marks, shapes
+  or keyboard signs; Noto's symbol fonts are 1.2 MB (Symbols 2), 1.0 MB
+  (Math) and 0.26 MB (Symbols). `crates/otf-fonts-bundled/symbols.txt`
+  lists 235 hand-picked symbols, grouped by use, each taken from the
+  first of Symbols 2, Math and Symbols that has it; the three subsets
+  are 60 KB together. They keep their families' names: the OFL allows
+  modified versions under the same name when, as here, no Reserved Font
+  Name is declared, and the subsets' glyphs are Noto's, unmodified. A
+  machine with the full font installed matches that first, since the
+  bundle is added last.
+- **Made by our own subsetter.** `scripts/make-bundled-symbols.py`
+  downloads the three sources at the commit Noto Sans comes from, checks
+  their SHA-256, and runs the `subset` example (hinting kept, layout
+  tables dropped: symbols need no shaping features). It refuses a symbol
+  Noto Sans has, one no source has, and a line naming the wrong source;
+  `--fill` completes a line given as a bare `U+XXXX`. Rebuilding gives
+  the same bytes. The subsets pass OTS, and every listed glyph draws.
+- **Left out:** box drawing (the sources have 18 of 160, and it lines up
+  only in a monospaced font: Noto Sans Mono has the full set), emoji
+  (D33), and every other script.
+- **Tests:** every listed symbol draws from the font `symbols.txt` names;
+  each subset holds exactly its listed symbols and nothing Noto Sans has;
+  mixed text with symbols and Devanagari shapes through `Collection::stack`
+  and `shape_text` with nothing missing; Tamil, Arabic, Hebrew, Thai and
+  CJK are uncovered. `tsr harfbuzz` shapes the same mixed text across the
+  four bundled files.
+- **Consumers.** Breaking for whoever relied on Tamil or Arabic in the
+  bundle (`FONTS` also grows from three to four). PDF's tests, examples
+  and fuzz target do, and pin 0.3.0; when PDF upgrades, it adds the two
+  OFL fonts to its own `corpus/fonts`, as it does for Devanagari and
+  Japanese, and loads them there. Its shipped code does not use the
+  bundle.

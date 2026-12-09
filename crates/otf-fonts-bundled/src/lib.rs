@@ -1,10 +1,20 @@
 //! Fallback fonts compiled into the binary, so text still renders on a
 //! machine with no fonts installed, such as a server container.
 //!
-//! Three fonts from the Noto project, unmodified: Noto Sans (Latin, Greek,
-//! Cyrillic), Noto Sans Tamil and Noto Sans Arabic, about 1.2 MB in all.
-//! They are licensed under the SIL Open Font License 1.1, whose text is in
-//! `fonts/OFL.txt` in this crate; ship that notice with binaries that
+//! Noto Sans, unmodified, for Latin, Greek, Cyrillic and Devanagari text
+//! (Hindi, Marathi, Nepali, …) with currency, punctuation and common signs
+//! (₹ € © ™ ° ± …), and three
+//! subsets of Noto's symbol fonts for 235 more symbols: arrows, math,
+//! check marks and boxes, shapes, numbers in circles, warning and
+//! keyboard signs (→ ≤ ✓ ☐ ● ★ ① ⚠ ⌘). `symbols.txt` in this crate lists
+//! them. About 0.9 MB in all.
+//!
+//! Other scripts (Tamil, Arabic, Hebrew, Thai, CJK, …) are not bundled:
+//! a server that needs them installs the fonts or loads them with
+//! [`Collection::add_data`].
+//!
+//! The fonts are licensed under the SIL Open Font License 1.1, whose text
+//! is in `fonts/OFL.txt` in this crate; ship that notice with binaries that
 //! include them.
 //!
 //! ```
@@ -12,7 +22,10 @@
 //!
 //! let mut fonts = Collection::new();
 //! otf_fonts_bundled::add_to(&mut fonts);
-//! assert!(fonts.match_char(&Query::family("Noto Sans"), 'வ').is_some());
+//! let sans = Query::family("Noto Sans");
+//! for ch in ['₹', '✓', '→', '⚠'] {
+//!     assert!(fonts.match_char(&sans, ch).is_some());
+//! }
 //! ```
 
 use std::sync::Arc;
@@ -29,19 +42,24 @@ pub struct BundledFont {
     pub data: &'static [u8],
 }
 
-/// The bundled fonts, Latin first.
-pub const FONTS: [BundledFont; 3] = [
+/// The bundled fonts: Noto Sans first, then the symbol subsets, in the
+/// order `symbols.txt` takes symbols from them.
+pub const FONTS: [BundledFont; 4] = [
     BundledFont {
         family: "Noto Sans",
         data: include_bytes!("../fonts/NotoSans-Regular.ttf"),
     },
     BundledFont {
-        family: "Noto Sans Tamil",
-        data: include_bytes!("../fonts/NotoSansTamil-Regular.ttf"),
+        family: "Noto Sans Symbols 2",
+        data: include_bytes!("../fonts/NotoSansSymbols2-Subset.ttf"),
     },
     BundledFont {
-        family: "Noto Sans Arabic",
-        data: include_bytes!("../fonts/NotoSansArabic-Regular.ttf"),
+        family: "Noto Sans Math",
+        data: include_bytes!("../fonts/NotoSansMath-Subset.ttf"),
+    },
+    BundledFont {
+        family: "Noto Sans Symbols",
+        data: include_bytes!("../fonts/NotoSansSymbols-Subset.ttf"),
     },
 ];
 

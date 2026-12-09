@@ -250,6 +250,7 @@ name = "otf-fonts-bundled"
 version = "0.4.0"
 dependencies = [
  "otf-fonts-core",
+ "otf-fonts-shape",
 ]
 
 [[package]]

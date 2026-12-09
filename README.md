@@ -185,7 +185,7 @@ cargo add otf-fonts
 | `subset` (default) | Subsetting for embedding (`otf-fonts-subset`) |
 | `woff` (default) | WOFF and WOFF2 decoding (`otf-fonts-woff`) |
 | `system` | Find installed fonts on Linux, macOS and Windows (`otf-fonts-system`) |
-| `bundled-fallback` | Noto Sans, Noto Sans Tamil and Noto Sans Arabic compiled in, for machines with no fonts (`otf-fonts-bundled`, OFL-1.1) |
+| `bundled-fallback` | Noto Sans (Latin, Greek, Cyrillic, Devanagari) and 235 symbols (arrows, math, ✓, shapes, signs) compiled in, about 0.9 MB, for machines with no fonts (`otf-fonts-bundled`, OFL-1.1) |
 
 Requires Rust 1.98.1+.
 

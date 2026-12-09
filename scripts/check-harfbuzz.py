@@ -41,6 +41,9 @@ THAI = f"{NOTO}/NotoSansThai/full/ttf/NotoSansThai-Regular.ttf"
 CJK = f"{EXT}/noto-cjk/Sans/SubsetOTF/JP/NotoSansJP-Regular.otf"
 CFF = f"{EXT}/source-sans/OTF/SourceSans3-Regular.otf"
 CANTARELL = "corpus/fonts/Cantarell-VF.otf"
+BUNDLED = "crates/otf-fonts-bundled/fonts"
+BUNDLED_SANS = f"{BUNDLED}/NotoSans-Regular.ttf"
+BUNDLED_SYMBOLS = [f"{BUNDLED}/NotoSans{n}-Subset.ttf" for n in ("Symbols2", "Math", "Symbols")]
 
 # (name, mode, fonts, text, options)
 CASES = [
@@ -58,6 +61,20 @@ CASES = [
     ("thai", "single", [THAI], "สวัสดีชาวโลก ที่นี่ น้ำ", {}),
     ("japanese", "single", [CJK], "日本語のテキスト、かな漢字。ｶﾀｶﾅ", {}),
     ("serbian locl", "single", [LATIN], "бгдпт", {"lang": "sr"}),
+    (
+        "devanagari in the bundled Noto Sans",
+        "single",
+        [BUNDLED_SANS],
+        "हिन्दी भाषा में क्षत्रिय श्री द्वार, मराठी: महाराष्ट्र, नेपाली: काठमाडौं ॐ ₹१२३",
+        {},
+    ),
+    (
+        "mixed: the bundled fallback, with symbols",
+        "mixed",
+        [BUNDLED_SANS, *BUNDLED_SYMBOLS],
+        "Paid ₹1,250 ✓ — due ≤ 30 days → ⚠ ① ★ ⌘K ☐ ● नमस्ते",
+        {},
+    ),
     (
         "mixed: latin, tamil, arabic",
         "mixed",

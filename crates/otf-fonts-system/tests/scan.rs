@@ -182,9 +182,19 @@ fn an_empty_container_still_has_text_fonts() {
         let m = c.match_font(&Query::generic(generic)).unwrap();
         assert!(m.font.glyph_id('A').is_some(), "{generic:?}");
     }
+    // Noto Sans for the text (Devanagari included), a symbol font for ✓
+    // and one for →; Tamil is not bundled, so no face covers it.
     let q = Query::generic(Generic::SansSerif);
-    let stack = c.stack(&q, "Invoice 1042 — வணக்கம் — مرحبا");
-    assert_eq!(stack.len(), 3);
+    let stack = c.stack(&q, "Invoice 1042 ₹1,250 ✓ → नमस्ते வணக்கம்");
+    let families: Vec<_> = stack
+        .iter()
+        .map(|m| c.info(m.face).unwrap().family.clone().unwrap())
+        .collect();
+    assert_eq!(
+        families,
+        ["Noto Sans", "Noto Sans Symbols 2", "Noto Sans Math"]
+    );
+    assert!(c.match_char(&q, 'வ').is_none());
 }
 
 #[test]

@@ -7,10 +7,10 @@
 //! generic families (`sans-serif`, `serif`, `monospace`, …) are set to the
 //! platform's usual fonts.
 //!
-//! With the default `bundled-fallback` feature, three Noto fonts compiled
-//! into the binary (`otf-fonts-bundled`) are added after the system's, so
-//! text still renders where nothing is installed, such as a server
-//! container.
+//! With the default `bundled-fallback` feature, Noto Sans and symbol fonts
+//! compiled into the binary (`otf-fonts-bundled`) are added after the
+//! system's, so text still renders where nothing is installed, such as a
+//! server container.
 //!
 //! ```no_run
 //! use otf_fonts_core::{Collection, Generic, Query};
