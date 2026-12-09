@@ -21,6 +21,12 @@ versioning: [SemVer](https://semver.org/).
 - `tsr pdf-cff` (`scripts/check-pdf-cff.py`) embeds CFF subsets in PDFs
   and checks that poppler and Ghostscript draw the right glyphs (D30).
 
+### Changed
+- **otf-fonts-core, otf-fonts-shape:** `Font::instance` and `Shaper::new`
+  refuse NaN and infinite variation values with
+  `Error::InvalidCoordinate`, even for a tag the font lacks. Before, NaN
+  silently gave the axis's minimum and ±infinity its ends (D31).
+
 ### Fixed
 - **otf-fonts-subset:** the `Subset::data` docs no longer call the whole
   OpenType file ready to embed for CFF outlines: readers disagree on a

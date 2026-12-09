@@ -37,7 +37,17 @@ pub struct Shaper {
 
 impl Shaper {
     /// Prepares `font` for shaping at `variations` (ignored by a static font).
+    ///
+    /// A NaN or infinite variation value is
+    /// [`InvalidCoordinate`](otf_fonts_core::Error::InvalidCoordinate), as in
+    /// [`Font::instance`].
     pub fn new(font: &Font, variations: &Variations) -> Result<Self, Error> {
+        if let Some(&(axis, value)) = variations.settings().iter().find(|(_, v)| !v.is_finite()) {
+            return Err(Error::Font(otf_fonts_core::Error::InvalidCoordinate {
+                axis,
+                value,
+            }));
+        }
         let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(SharedBytes(font.data().clone()));
         let default = model::Font::new(model::Blob::from(data), font.index())
             .ok_or(Error::Font(otf_fonts_core::Error::NotAFont))?;

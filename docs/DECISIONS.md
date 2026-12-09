@@ -616,13 +616,24 @@ silently be the default.
   defaults. More values than axes is `Error::TooManyCoordinates { given,
   axes }`, so a static font takes only `[]`. Out-of-range values are
   clamped, like every setting.
-- **NaN and infinite values are refused** (`Error::InvalidCoordinate`).
-  Through `Variations::set`, NaN currently acts as the axis minimum and
-  ±infinity as its ends: a silently wrong instance. `from_coordinates` does
-  not inherit that; `set` is unchanged for now.
+- **NaN and infinite values are refused** (`Error::InvalidCoordinate`)
+  wherever settings are used: by `from_coordinates`, `Font::instance` and
+  `Shaper::new`, the last two covering drawing, metrics, shaping and layout.
+  `SubsetOptions::instance` already refused them (`Error::Instance`).
+  - **Why:** before, NaN gave the axis minimum and ±infinity its ends,
+    which is a silently wrong instance. A NaN almost always means a bug
+    upstream (a 0/0 in an animation curve, a bad parse), and a silent
+    fallback to the default would hide it too.
+  - **Where:** `set` still accepts any value. It is a builder returning
+    `Self`, and making it fallible would break every chained call; the
+    constructors that use the settings already return `Result`.
+  - **What counts:** infinity is refused, not clamped, so the rule is
+    simply "finite values only". A value for a tag the font lacks is
+    refused too, since it is the caller's bug whatever font it reaches.
 - **Docs:** the `Variations` type documents the tag rule and points to
   `from_coordinates` for the positional one.
 - **Tests** check, on `NotoSansVF-Subset.ttf` (`wght`, `wdth`), that
   positional and tag settings give the same advances, matching fontTools'
   instancer. They also cover too few values, too many, clamping, NaN and
-  infinity, a static font, ignored tags and replaced settings.
+  infinity (in `from_coordinates`, `Font::instance` and `Shaper::new`), a
+  static font, ignored tags and replaced settings.

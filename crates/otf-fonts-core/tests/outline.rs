@@ -337,3 +337,39 @@ fn tags_the_font_lacks_are_ignored_when_drawing() {
     assert_eq!(twice.settings(), &[(Tag::new(b"wght"), 700.0)]);
     assert_eq!(h_advance(&font, &twice), 765.0);
 }
+
+#[test]
+fn instances_refuse_non_finite_variation_values() {
+    let font = Font::from_bytes(corpus("NotoSansVF-Subset.ttf"), 0).unwrap();
+    let wght = Tag::new(b"wght");
+    let nan = Variations::new().set(wght, f32::NAN);
+    assert!(matches!(
+        font.instance(1000.0, &nan).unwrap_err(),
+        Error::InvalidCoordinate { axis, value } if axis == wght && value.is_nan()
+    ));
+    // Infinity is refused rather than clamped to the axis's end.
+    let inf = Variations::new().set(Tag::new(b"wdth"), f32::NEG_INFINITY);
+    assert_eq!(
+        font.instance(1000.0, &inf).unwrap_err(),
+        Error::InvalidCoordinate {
+            axis: Tag::new(b"wdth"),
+            value: f32::NEG_INFINITY
+        }
+    );
+    // Even for a tag the font lacks, and on a static font: the value is a bug
+    // in the caller wherever it lands.
+    let stray = Variations::new()
+        .set(wght, 700.0)
+        .set(Tag::new(b"opsz"), f32::INFINITY);
+    assert!(font.instance(1000.0, &stray).is_err());
+    let hebrew = Font::from_bytes(corpus("NotoSansHebrew-Regular.ttf"), 0).unwrap();
+    assert!(hebrew.instance(16.0, &nan).is_err());
+    // A bad size is reported before the variations.
+    assert_eq!(
+        font.instance(0.0, &nan).unwrap_err(),
+        Error::InvalidSize(0.0)
+    );
+    // Finite values, even far outside the axis, still clamp.
+    let far = Variations::new().set(wght, 1.0e9);
+    assert_eq!(h_advance(&font, &far), 766.0);
+}

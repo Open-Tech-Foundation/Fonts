@@ -42,7 +42,10 @@ pub enum Error {
         /// How many axes the font has (0 for a static font).
         axes: usize,
     },
-    /// A variation value was NaN or infinite.
+    /// A variation value was NaN or infinite: refused by
+    /// [`Font::instance`](crate::Font::instance),
+    /// [`Variations::from_coordinates`](crate::Variations::from_coordinates)
+    /// and shaping.
     InvalidCoordinate {
         /// The axis it was given for.
         axis: Tag,

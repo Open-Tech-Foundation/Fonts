@@ -41,6 +41,10 @@ pub trait Pen {
 ///   shaping (a static font ignores every setting). `otf-fonts-subset`'s
 ///   `SubsetOptions::instance` refuses them instead, since an instance
 ///   pinned at a misspelt axis would silently be the default.
+/// - **NaN and infinite values** are refused where the settings are used:
+///   [`Font::instance`] and `otf-fonts-shape`'s `Shaper::new` fail with
+///   [`Error::InvalidCoordinate`], even for a tag the font lacks. `set`
+///   accepts any value, so building settings never fails.
 ///
 /// For one value per axis in the font's `fvar` order, as a list of
 /// coordinates, use [`from_coordinates`](Self::from_coordinates): it applies
@@ -67,6 +71,14 @@ impl Variations {
     /// The settings, in the order they were made.
     pub fn settings(&self) -> &[(Tag, f32)] {
         &self.settings
+    }
+
+    /// [`Error::InvalidCoordinate`] for the first NaN or infinite value.
+    pub(crate) fn check_finite(&self) -> Result<(), Error> {
+        match self.settings.iter().find(|(_, value)| !value.is_finite()) {
+            Some(&(axis, value)) => Err(Error::InvalidCoordinate { axis, value }),
+            None => Ok(()),
+        }
     }
 
     /// Settings from one value per axis, in `font`'s `fvar` order (the order
@@ -141,6 +153,7 @@ impl Instance {
         if !(size.is_finite() && size > 0.0) {
             return Err(Error::InvalidSize(size));
         }
+        variations.check_finite()?;
         let location = match font.font_ref() {
             Some(font_ref) => font_ref.axes().location(
                 variations

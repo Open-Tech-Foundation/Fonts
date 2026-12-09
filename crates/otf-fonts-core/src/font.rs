@@ -79,6 +79,10 @@ impl Font {
     /// This font at `size` (units per em) and the given position on its
     /// variation axes, for metrics, advances and outlines. Pass
     /// [`FontInfo::units_per_em`] as the size to work in design units.
+    ///
+    /// Fails with [`Error::InvalidSize`] for a size that is not a positive
+    /// number, and [`Error::InvalidCoordinate`] for a NaN or infinite
+    /// variation value.
     pub fn instance(&self, size: f32, variations: &Variations) -> Result<Instance, Error> {
         Instance::new(self, size, variations)
     }
