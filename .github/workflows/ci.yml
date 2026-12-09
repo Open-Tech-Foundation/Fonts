@@ -168,6 +168,26 @@ jobs:
       - run: tsr corpus:fetch
       - run: tsr subset
 
+  pdf-cff:
+    name: Bare CFF in PDFs, rendered by poppler and Ghostscript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: pip install fonttools
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils ghostscript
+      - uses: actions/cache@v4
+        with:
+          path: corpus/external
+          key: corpus-${{ hashFiles('corpus/sources.tsv', 'scripts/fetch-corpus.sh') }}
+      - uses: ./.github/actions/setup-tsr
+      - run: tsr corpus:fetch
+      - run: tsr pdf-cff
+
   woff:
     name: WOFF and WOFF2 vs fontTools (external corpus)
     runs-on: ubuntu-latest

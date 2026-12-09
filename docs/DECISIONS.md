@@ -562,3 +562,78 @@ users need, so it goes in the next minor release.
   - each refusal, and damaged fonts.
 - **Fuzzing:** the `subset` target, with instancing, ran 35k inputs in
   3 minutes without a crash.
+
+## D30: CFF subsets are embedded as bare CFF (`Subset::cff`)
+Requested by PDF (its D42). D26 said a CID-keyed CFF font is shown by CID,
+but `Subset::data` is the whole OpenType file, and its docs called that
+"ready to embed" as `FontFile3 /OpenType`. For a CID-keyed font whose CIDs
+differ from its glyph IDs, readers disagree on that form. With
+`NotoSansJP-Subset.otf` we see what PDF saw:
+
+| `FontFile3` | Codes | poppler 25.03 | Ghostscript 10.05.1 |
+|---|---|---|---|
+| `/OpenType` (whole file) | CIDs | draws nothing | correct |
+| `/OpenType` (whole file) | glyph IDs | correct | draws nothing |
+| `/CIDFontType0C` (bare CFF) | CIDs | correct | correct |
+
+- **`Subset::cff()`** returns the subset's `CFF ` table, a slice of `data`
+  read when it is called, so it cannot go stale if a caller changes `data`.
+  It is `None` for TrueType and for CFF2 left variable. PDF cannot embed
+  CFF2; an instanced CFF2 font is CFF (D27). This is what Adobe's own CJK
+  PDFs embed, and every reader finds a CID-keyed font's glyphs in it through
+  the font's `charset`.
+- **The `data` docs** now say to embed `data` for TrueType (`FontFile2`)
+  and `cff()` for CFF.
+- **Check: `tsr pdf-cff`** (`scripts/check-pdf-cff.py`, its own CI job).
+  It builds PDFs in each form for five subsets:
+  - Noto Sans JP, plain, with retained IDs, and desubroutinized;
+  - Cantarell pinned at `wght` 700;
+  - name-keyed Source Sans 3.
+
+  Each is rendered with poppler and Ghostscript and compared cell by cell
+  with a page that draws fontTools' outlines of the original font as paths.
+  The bare form must match in both renderers. A control with every code
+  moved to the next glyph must match nowhere, which shows the comparison can
+  tell glyphs apart: right glyphs differ by at most about 0.3 of their ink,
+  wrong ones by at least about 0.5, and the threshold is 0.4. The
+  OpenType-wrapped forms are reported, not required. They reproduce the
+  table above, and agree only when CID = glyph ID (pinned CFF2) or the font
+  is name-keyed. Result: 5 subsets, 0 failures.
+
+## D31: Variation coordinates by position (`Variations::from_coordinates`)
+Requested by 2D-Engine, whose D-90 gives a glyph run's variations as one
+value per axis, in the font's `fvar` order and own units (`wght` 700).
+Missing axes take their defaults, and too many values are refused. PDF
+assumed the same. `Variations` is keyed by tag instead: order does not
+matter, setting a tag again replaces it, missing axes stay at their
+defaults, values are clamped to the axis, and tags the font lacks are
+ignored by core and shaping. `SubsetOptions::instance` refuses them
+(`Error::UnknownAxis`, D27): a pinned instance at a misspelt axis would
+silently be the default.
+- **`Variations::from_coordinates(&font, &[f32])`** implements D-90's rule
+  on top of that. The values go to `FontInfo::axes` in order (`fvar`
+  order, hidden axes included). Axes past the last value keep their
+  defaults. More values than axes is `Error::TooManyCoordinates { given,
+  axes }`, so a static font takes only `[]`. Out-of-range values are
+  clamped, like every setting.
+- **NaN and infinite values are refused** (`Error::InvalidCoordinate`)
+  wherever settings are used: by `from_coordinates`, `Font::instance` and
+  `Shaper::new`, the last two covering drawing, metrics, shaping and layout.
+  `SubsetOptions::instance` already refused them (`Error::Instance`).
+  - **Why:** before, NaN gave the axis minimum and ±infinity its ends,
+    which is a silently wrong instance. A NaN almost always means a bug
+    upstream (a 0/0 in an animation curve, a bad parse), and a silent
+    fallback to the default would hide it too.
+  - **Where:** `set` still accepts any value. It is a builder returning
+    `Self`, and making it fallible would break every chained call; the
+    constructors that use the settings already return `Result`.
+  - **What counts:** infinity is refused, not clamped, so the rule is
+    simply "finite values only". A value for a tag the font lacks is
+    refused too, since it is the caller's bug whatever font it reaches.
+- **Docs:** the `Variations` type documents the tag rule and points to
+  `from_coordinates` for the positional one.
+- **Tests** check, on `NotoSansVF-Subset.ttf` (`wght`, `wdth`), that
+  positional and tag settings give the same advances, matching fontTools'
+  instancer. They also cover too few values, too many, clamping, NaN and
+  infinity (in `from_coordinates`, `Font::instance` and `Shaper::new`), a
+  static font, ignored tags and replaced settings.

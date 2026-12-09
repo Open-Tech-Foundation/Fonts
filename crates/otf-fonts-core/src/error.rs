@@ -34,6 +34,24 @@ pub enum Error {
     /// A font's data could not be had: a [`FontSource`](crate::FontSource)
     /// failed, such as a font file that was removed or cannot be read.
     Unavailable(String),
+    /// [`Variations::from_coordinates`](crate::Variations::from_coordinates)
+    /// was given more values than the font has axes.
+    TooManyCoordinates {
+        /// How many values were given.
+        given: usize,
+        /// How many axes the font has (0 for a static font).
+        axes: usize,
+    },
+    /// A variation value was NaN or infinite: refused by
+    /// [`Font::instance`](crate::Font::instance),
+    /// [`Variations::from_coordinates`](crate::Variations::from_coordinates)
+    /// and shaping.
+    InvalidCoordinate {
+        /// The axis it was given for.
+        axis: Tag,
+        /// The value.
+        value: f32,
+    },
 }
 
 impl fmt::Display for Error {
@@ -51,6 +69,12 @@ impl fmt::Display for Error {
             Self::InvalidSize(size) => write!(f, "invalid font size {size}"),
             Self::NoOutline(glyph) => write!(f, "no outline for glyph {}", glyph.0),
             Self::Unavailable(reason) => write!(f, "font data unavailable: {reason}"),
+            Self::TooManyCoordinates { given, axes } => {
+                write!(f, "{given} variation values for a font with {axes} axes")
+            }
+            Self::InvalidCoordinate { axis, value } => {
+                write!(f, "invalid value {value} for the '{axis}' axis")
+            }
         }
     }
 }

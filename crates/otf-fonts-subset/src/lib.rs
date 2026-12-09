@@ -18,6 +18,11 @@
 //! CFF subset, [`Subset::cid`] gives each glyph's CID, the code a PDF uses
 //! for it.
 //!
+//! In a PDF, embed [`Subset::data`] for TrueType outlines (`FontFile2`), and
+//! [`Subset::cff`], the bare CFF, for CFF outlines (`FontFile3`, subtype
+//! `CIDFontType0C` or `Type1C`). PDF readers disagree on how to find a
+//! CID-keyed font's glyphs in the whole OpenType file.
+//!
 //! ```no_run
 //! use otf_fonts_core::Font;
 //! use otf_fonts_subset::{GlyphSet, SubsetOptions, subset};

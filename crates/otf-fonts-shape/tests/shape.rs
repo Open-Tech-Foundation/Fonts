@@ -369,3 +369,25 @@ fn shape_line_applies_l1_at_the_line_end() {
     assert_eq!(last.level, 1);
     assert_eq!(line.paragraphs, vec![0..end]);
 }
+
+#[test]
+fn shapers_refuse_non_finite_variation_values() {
+    let path = format!(
+        "{}/../../corpus/fonts/Cantarell-VF.otf",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let font = Font::from_bytes(std::fs::read(&path).unwrap().into(), 0).unwrap();
+    let wght = Tag::new(b"wght");
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let err = Shaper::new(&font, &Variations::new().set(wght, value))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, Error::Font(otf_fonts_core::Error::InvalidCoordinate { axis, .. })
+                if *axis == wght),
+            "{value}: {err}"
+        );
+    }
+    // A finite value outside the axis still clamps and shapes.
+    assert!(Shaper::new(&font, &Variations::new().set(wght, 5000.0)).is_ok());
+}

@@ -23,7 +23,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 # The organisation's one Rust version (DECISIONS.md D28), at or above every
 # `rust-version` in the allowlist below (ICU4X 2.3+ needs 1.88).
@@ -38,16 +38,16 @@ authors = ["Open Tech Foundation <https://opentechf.org> and its contributors"]
 # 2D-Engine is a release rule, so these move together (DECISIONS.md D5).
 [workspace.dependencies]
 # Internal crates.
-otf-fonts-core = { version = "0.2.0", path = "crates/otf-fonts-core" }
-otf-fonts-shape = { version = "0.2.0", path = "crates/otf-fonts-shape" }
+otf-fonts-core = { version = "0.3.0", path = "crates/otf-fonts-core" }
+otf-fonts-shape = { version = "0.3.0", path = "crates/otf-fonts-shape" }
 # Without defaults: the facade chooses `complex-scripts` itself (Cargo 1.88
 # cannot turn off a workspace dependency's defaults in a member).
-otf-fonts-layout = { version = "0.2.0", path = "crates/otf-fonts-layout", default-features = false }
-otf-fonts-subset = { version = "0.2.0", path = "crates/otf-fonts-subset" }
-otf-fonts-bundled = { version = "0.2.0", path = "crates/otf-fonts-bundled" }
-otf-fonts-system = { version = "0.2.0", path = "crates/otf-fonts-system", default-features = false }
-otf-fonts-woff = { version = "0.2.0", path = "crates/otf-fonts-woff" }
-otf-fonts = { version = "0.2.0", path = "crates/otf-fonts" }
+otf-fonts-layout = { version = "0.3.0", path = "crates/otf-fonts-layout", default-features = false }
+otf-fonts-subset = { version = "0.3.0", path = "crates/otf-fonts-subset" }
+otf-fonts-bundled = { version = "0.3.0", path = "crates/otf-fonts-bundled" }
+otf-fonts-system = { version = "0.3.0", path = "crates/otf-fonts-system", default-features = false }
+otf-fonts-woff = { version = "0.3.0", path = "crates/otf-fonts-woff" }
+otf-fonts = { version = "0.3.0", path = "crates/otf-fonts" }
 
 # Fontations. `skrifa` re-exports nothing we expose (P3); `read-fonts` is named
 # directly for the table directory and collections.
