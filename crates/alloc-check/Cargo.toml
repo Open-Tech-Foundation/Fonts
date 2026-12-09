@@ -1,0 +1,26 @@
+[package]
+name = "alloc-check"
+description = "Tests that count heap allocations; never published."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dev-dependencies]
+otf-fonts-core.workspace = true
+
+# The workspace lints, except that `unsafe_code` is `deny` rather than
+# `forbid`: a counting global allocator is an `unsafe impl`, allowed on that
+# one item. Nothing here ships.
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"

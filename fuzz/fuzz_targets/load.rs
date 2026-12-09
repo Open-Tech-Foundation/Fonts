@@ -1,13 +1,16 @@
 //! Load every font in the input and read everything `otf-fonts-core` exposes:
-//! info, metrics, coverage, and outlines and advances at the default instance
-//! and at each axis's extremes. No input may panic, and every call must stay
+//! info, metrics, coverage, palettes, and outlines, advances and colour
+//! glyphs (format, clip box and paint walk) at the default instance and at
+//! each axis's extremes. No input may panic, and every call must stay
 //! bounded in time and memory.
 #![no_main]
 
 use std::sync::Arc;
 
 use libfuzzer_sys::fuzz_target;
-use otf_fonts_core::{Font, GlyphId, Path, Variations};
+use otf_fonts_core::{
+    Brush, ColorPainter, CompositeMode, Font, GlyphId, Path, Rect, Transform, Variations,
+};
 
 /// Collections can claim millions of fonts; each one is still bounded, but
 /// the run would time out without finding anything new.
@@ -27,6 +30,11 @@ fuzz_target!(|data: &[u8]| {
         };
         let info = font.info();
         let _ = font.metrics(12.0);
+        let palettes = font.palette_count().unwrap_or(0);
+        for palette in 0..palettes.min(4) {
+            let _ = font.palette(palette);
+        }
+        let _ = font.palette(palettes);
         // A malformed cmap can make iteration and lookup disagree (overlapping
         // segments, say), so only absence of panics is checked here.
         for (ch, _) in font.chars().take(4096) {
@@ -54,7 +62,52 @@ fuzz_target!(|data: &[u8]| {
                 let _ = instance.advance(GlyphId(glyph));
                 let mut path = Path::default();
                 let _ = instance.outline(GlyphId(glyph), &mut path);
+                let _ = instance.color_format(GlyphId(glyph));
+                let _ = instance.color_clip_box(GlyphId(glyph));
+                let mut painter = Balance::default();
+                if let Ok(Some(_)) = instance.paint_color(GlyphId(glyph), &mut painter) {
+                    // A walk that succeeds pops everything it pushes.
+                    assert_eq!(painter.depth, 0, "unbalanced walk of glyph {glyph}");
+                }
             }
         }
     }
 });
+
+/// Checks that pushes and pops nest, and reads every brush.
+#[derive(Default)]
+struct Balance {
+    depth: i64,
+}
+
+impl ColorPainter for Balance {
+    fn push_transform(&mut self, _: Transform) {
+        self.depth += 1;
+    }
+    fn pop_transform(&mut self) {
+        self.depth -= 1;
+    }
+    fn push_clip_glyph(&mut self, _: GlyphId) {
+        self.depth += 1;
+    }
+    fn push_clip_box(&mut self, _: Rect) {
+        self.depth += 1;
+    }
+    fn pop_clip(&mut self) {
+        self.depth -= 1;
+    }
+    fn fill(&mut self, brush: Brush<'_>) {
+        if let Brush::LinearGradient { stops, .. }
+        | Brush::RadialGradient { stops, .. }
+        | Brush::SweepGradient { stops, .. } = brush
+        {
+            std::hint::black_box(stops.iter().map(|s| s.offset).sum::<f32>());
+        }
+    }
+    fn push_layer(&mut self, _: CompositeMode) {
+        self.depth += 1;
+    }
+    fn pop_layer(&mut self) {
+        self.depth -= 1;
+    }
+}

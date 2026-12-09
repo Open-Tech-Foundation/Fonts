@@ -18,6 +18,8 @@ members = [
     "crates/otf-fonts-system",
     "crates/otf-fonts-woff",
     "crates/otf-fonts",
+    # Unpublished: allocation-counting tests (DECISIONS.md D32).
+    "crates/alloc-check",
 ]
 # cargo-fuzz needs its own workspace: it builds with sanitizer flags on nightly.
 exclude = ["fuzz"]

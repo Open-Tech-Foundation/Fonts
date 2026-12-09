@@ -8,6 +8,26 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **otf-fonts-core:** colour glyphs as data, for 2D-Engine to paint (D32).
+  `Instance::paint_color` walks a glyph's `COLRv1` paint graph, or its
+  `COLRv0` layers, into a `ColorPainter`, with the instance's variations
+  applied. The callbacks cover transforms, glyph and box clips, layers with
+  every composite mode, and solid, linear, radial and sweep `Brush`es.
+  `Instance::color_format` says which format a glyph has (v1 wins over v0),
+  and `Instance::color_clip_box` gives its `ClipList` box at the location.
+  `Font::palette_count` and `Font::palette` give `CPAL` palettes as
+  straight-alpha sRGB, with their light and dark background flags.
+  `FOREGROUND_COLOR` (0xFFFF) is passed through. A damaged `COLR` or `CPAL`,
+  a cyclic paint graph and one too deep are `Error::Malformed`; a glyph
+  without colour data is `None`. A walk allocates nothing unless a gradient
+  has more than 32 stops.
+- `corpus/fonts/NotoSansVF-Colr.ttf`, a variable `COLR`/`CPAL` test font,
+  made by `scripts/make-colr-test-font.py`.
+- `alloc-check`, an unpublished crate whose tests count heap allocations;
+  it checks that colour glyph walks allocate nothing (D32).
+- The `load` fuzz target reads palettes and walks colour glyphs.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

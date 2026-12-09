@@ -229,8 +229,13 @@ impl Instance {
         Ok(path)
     }
 
-    fn font_ref(&self) -> Result<FontRef<'_>, Error> {
+    pub(crate) fn font_ref(&self) -> Result<FontRef<'_>, Error> {
         self.font.font_ref().ok_or(Error::NotAFont)
+    }
+
+    /// The resolved variation location.
+    pub(crate) fn location(&self) -> &Location {
+        &self.location
     }
 }
 

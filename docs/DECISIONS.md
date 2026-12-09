@@ -637,3 +637,85 @@ silently be the default.
   instancer. They also cover too few values, too many, clamping, NaN and
   infinity (in `from_coordinates`, `Font::instance` and `Shaper::new`), a
   static font, ignored tags and replaced settings.
+
+## D32: Colour glyphs as data (`Instance::paint_color`)
+Requested by 2D-Engine, for its T4.4. The proposal (§2) already puts colour
+glyph data in core and painting in 2D-Engine. skrifa does the work:
+`ColorGlyphCollection` finds a glyph's paint, preferring v1 over v0 as
+browsers do, and `ColorGlyph::paint` walks it, with variations, into a
+`ColorPainter`. Core passes that walk on in its own types (P3).
+- **API.** These live on `Instance`, which already holds the resolved
+  location, `avar` included, so outlines and paints agree:
+  - `color_format(glyph) -> Result<Option<ColorFormat>>`;
+  - `paint_color(glyph, &mut impl ColorPainter) -> Result<Option<ColorFormat>>`;
+  - `color_clip_box(glyph) -> Result<Option<Rect>>`.
+
+  Palettes do not depend on the location, so they are on `Font`:
+  `palette_count()` and `palette(i) -> Result<Option<Palette>>` (colours as
+  straight-alpha sRGB `Rgba`, in the file's order, and the light and dark
+  background flags). Choosing a palette is the caller's job.
+  `FOREGROUND_COLOR` (0xFFFF) is passed through for the caller to replace.
+- **Units.** Every paint coordinate is in font units with y up, whatever
+  the instance's size, as skrifa gives them and 2D-Engine asked. A clip or
+  fill glyph is an outline from `Instance::outline`, which is in the same
+  units at a size of `units_per_em`.
+- **Callbacks.** These are skrifa's, minus `paint_cached_color_glyph`:
+  - `PaintColrGlyph` is always walked;
+  - `fill_glyph` has the same default (clip, fill, pop);
+  - `pop_layer` takes no mode;
+  - a composite arrives as `push_layer(SrcOver)`, backdrop,
+    `push_layer(mode)`, source, then two pops.
+- **Normalization.** Brushes are as skrifa normalizes them: stops from 0 to
+  1, the geometry adjusted to match, and a linear gradient's third point
+  folded into `p0`–`p1`. There is one exception: skrifa gives sweep angles
+  clockwise (`360 − angle`, for Skia), with the stops reversed when that
+  swaps the ends. Core turns them back into the font's own convention, so a
+  `SweepGradient` means what the `COLR` spec says: degrees counter-clockwise
+  from +x with y up, the 1.9.1 bias removed, `start ≤ end`. A 0°→90° sweep
+  in the font is 0..90 here. Unknown values follow the spec: an unknown
+  extend is `Pad`, an unknown composite mode is `Clear`.
+- **Errors, never panics.** skrifa reads a damaged `COLR` header, base glyph
+  list or clip list, and a damaged `CPAL`, as "no data". Core checks those
+  parts itself and returns `Error::Malformed`. A walk's own errors are
+  `Malformed` too, with the reason:
+  - a damaged paint;
+  - a cycle;
+  - nesting deeper than 64, or more than 16 384 paints (skrifa's limits);
+  - `PaintColrGlyph` of a glyph without a v1 paint.
+
+  A glyph without colour data is `Ok(None)`. A failed walk can stop between
+  a push and its pop, so the caller discards it. Damage to the variation
+  store is still read as "no deltas", as FreeType does.
+- **No allocation.** skrifa resolves up to 32 gradient stops inline. Core
+  copies them to a stack array of the same size, which also handles the
+  sweep reversal, and allocates only for longer gradients, as skrifa then
+  does too. The `alloc-check` crate's test proves zero allocations, under a
+  counting global allocator, for every brush, transform, clip, composite,
+  reuse, v0 and variable glyph of the test font, with a control showing
+  the counter sees one. It is an unpublished workspace member because the
+  allocator needs `unsafe`, which the published crates forbid.
+- **Test font.** `corpus/fonts/NotoSansVF-Colr.ttf` is
+  `NotoSansVF-Subset.ttf` (`wght`, `wdth`) with `COLR` and `CPAL` added by
+  `scripts/make-colr-test-font.py`. We built our own rather than take
+  Google's `color-fonts` test fonts: it stays OFL like the rest of
+  `corpus/fonts`, needs no new source, and every expected value can be read
+  off the script. It has:
+  - each brush kind, transforms, a glyph clip and clip boxes;
+  - nested composites (Multiply, Xor, HslHue) and `PaintColrGlyph` reuse;
+  - the foreground colour;
+  - a `wght`-variable translate, alpha and clip box;
+  - a v0 glyph, a glyph with both formats, and a glyph without colour data;
+  - two palettes (light, dark), plus a deliberate cycle and too-deep graph.
+
+  `tests/color.rs` expects walks written from the script's definitions,
+  not recorded from our own output. It also covers:
+  - `wght` 900 (and by position, D31);
+  - every size, which gives the same font-unit walk;
+  - damaged `COLR` and `CPAL` headers and offsets;
+  - a sweep that sets bytes of both tables to 0x00, 0x7F and 0xFF, at
+    every third offset.
+- **Fuzzing.** The `load` target now reads palettes and, for every glyph
+  and location, the format, the clip box and the walk. It asserts that a
+  successful walk's pushes and pops balance.
+  It ran 17k inputs in 3 minutes, seeded with `corpus/fonts`, without a
+  crash.

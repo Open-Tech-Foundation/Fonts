@@ -20,6 +20,7 @@
 //! ```
 
 mod collection;
+mod color;
 mod error;
 mod font;
 mod info;
@@ -29,6 +30,10 @@ mod outline;
 mod types;
 
 pub use collection::{Collection, FaceId, Family, FontSource, Generic, Match, Query};
+pub use color::{
+    Brush, ColorFormat, ColorPainter, ColorStop, CompositeMode, Extend, FOREGROUND_COLOR, Palette,
+    Point, Rect, Rgba, Transform,
+};
 pub use error::Error;
 pub use font::Font;
 pub use info::{Axis, Embedding, EmbeddingPermission, FontInfo, OutlineFormat, Style};
