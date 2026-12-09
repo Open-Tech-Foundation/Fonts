@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "alloc-check"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "otf-fonts-core",
 ]
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "otf-fonts-bundled",
  "otf-fonts-core",
@@ -247,14 +247,14 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-bundled"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "otf-fonts-core",
 ]
 
 [[package]]
 name = "otf-fonts-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "read-fonts",
  "skrifa",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-layout"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "icu_properties",
  "icu_segmenter",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-shape"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "harfrust",
  "icu_properties",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-subset"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "otf-fonts-core",
  "read-fonts",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-system"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "otf-fonts-bundled",
  "otf-fonts-core",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-woff"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "otf-compress",
  "otf-fonts-core",

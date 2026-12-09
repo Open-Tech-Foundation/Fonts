@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### Added
 - **otf-fonts-core:** colour glyphs as data, for 2D-Engine to paint (D32).
   `Instance::paint_color` walks a glyph's `COLRv1` paint graph, or its
