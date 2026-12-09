@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### Added
 - **otf-fonts-bundled:** 235 symbols beyond Noto Sans, from small subsets
   of Noto Sans Symbols 2, Noto Sans Math and Noto Sans Symbols (60 KB
