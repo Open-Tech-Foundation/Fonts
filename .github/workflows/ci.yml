@@ -29,6 +29,9 @@ jobs:
 
   # F5: system font discovery on each platform's runner, which has fonts
   # installed; the scan test asserts it finds them and the generic families.
+  # It also reads each platform's emoji font (D34): Apple Color Emoji
+  # (sbix) and Segoe UI Emoji (COLR) are required, Noto Color Emoji is
+  # checked where the Linux image has it.
   system-fonts:
     name: system fonts (${{ matrix.os }})
     strategy:
@@ -44,6 +47,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/setup-tsr
       - run: tsr test:system
+
+  # D34: Apple Color Emoji (sbix), read by otf-fonts-core, placed where
+  # macOS's own renderer, Core Text, draws it. The font is the runner's own.
+  apple-emoji:
+    name: Apple Color Emoji vs Core Text (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: pip install pillow pyobjc-framework-Quartz pyobjc-framework-CoreText
+      - uses: ./.github/actions/setup-tsr
+      - run: tsr apple-emoji
 
   # F5 / Q-02: a container with no fonts installed still matches every
   # generic family, from the bundled fallback.

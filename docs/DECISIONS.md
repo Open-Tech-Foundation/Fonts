@@ -799,3 +799,48 @@ macOS and on a typical Linux machine, this one included. skrifa reads both
   sizes and asserts the rectangle is ordered. It ran 14k inputs in 3
   minutes, seeded with `corpus/fonts` (now with both bitmap fonts), without
   a crash.
+
+## D34: Platform emoji fonts in CI
+D33's `sbix` test font is synthetic, because Apple Color Emoji cannot be
+committed. Its placement rule is skrifa's, which Skia checked against
+CoreText, but our code had never met Apple's font. GitHub's macOS runners
+have that font, so CI reads it there, at test time, and never copies it.
+Windows runners have Segoe UI Emoji (`COLR`), so CI checks that too.
+- **Smoke test.** `otf-fonts-shape/tests/system_emoji.rs`, run by `tsr
+  test:system` in the existing per-platform job.
+  - **Fonts:**
+    - macOS: Apple Color Emoji (`sbix`), required;
+    - Windows: Segoe UI Emoji (`COLR`), required;
+    - Linux: Noto Color Emoji (`CBDT`), checked where installed, since
+      runner images do not promise it.
+
+    Elsewhere, and outside CI (`OTF_FONTS_EXPECT` unset), a missing font
+    skips the test.
+  - **Each of 28 emoji** from across the emoji blocks:
+    - with a bitmap: a placed image of about an em around the advance;
+    - with `COLR`: a walk that fills something and balances its pushes and
+      pops.
+  - **Sequences** must shape to one glyph that draws: a flag, a ZWJ family,
+    a skin tone and a keycap. Apple's font joins them with `morx` (AAT),
+    the others with `GSUB`. Segoe UI Emoji has no flags, so Windows skips
+    that one.
+  - **Locally** it passed against this machine's Noto Color Emoji
+    (Debian 2.051, `CBDT`).
+- **Placement against Core Text.** `tsr apple-emoji`
+  (`scripts/check-apple-emoji.py`) is its own macOS job. For each emoji:
+  - Core Text draws it at 96 ppem (one of Apple's strikes) into a
+    transparent bitmap at a known origin, through pyobjc;
+  - the check finds the box of the visible pixels (alpha over 64);
+  - it finds the same box in our PNG, mapped through `Bitmap::rect` at the
+    same size and origin;
+  - the boxes must agree within 2 px.
+
+  A control moves our rectangle a tenth of an em: it must match nowhere,
+  so the comparison can tell placements apart. The face is chosen by
+  PostScript name, as Core Text's order of a collection's faces need not
+  be the file's.
+- **Verification.** The script's coordinate conventions and control were
+  checked locally: a stand-in for Core Text (Pillow drawing our PNG into
+  its rectangle on a canvas laid out like a CG bitmap context) matched
+  within a pixel, and the control failed everywhere. The Core Text calls
+  themselves only run on macOS, so CI is their first run.

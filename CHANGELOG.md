@@ -31,6 +31,16 @@ versioning: [SemVer](https://semver.org/).
   Damaged tables and images that are not the PNG they claim are
   `Error::Malformed`; a lookup allocates nothing. The `emoji` example
   writes a character's image to a file.
+- Platform emoji fonts are checked in CI (D34). `tsr test:system` reads
+  the system's own emoji font through core and shaping: Apple Color Emoji
+  (`sbix`) on macOS and Segoe UI Emoji (`COLR`) on Windows are required,
+  and Noto Color Emoji (`CBDT`) is read where Linux has it. Every emoji
+  tested has a placed bitmap or a balanced `COLR` walk. Flags, ZWJ
+  families, skin tones and keycaps shape to one glyph that draws.
+  `tsr apple-emoji` (`scripts/check-apple-emoji.py`, a macOS CI job) checks
+  `Font::bitmap`'s placement against where Core Text draws the same glyphs.
+  The `emoji` example now takes a face index and several characters, and
+  prints tab-separated results.
 - `corpus/fonts/NotoColorEmoji-Subset.ttf` (`CBDT`) and
   `corpus/fonts/NotoSansVF-Sbix.ttf` (`sbix`), made by
   `scripts/make-bitmap-test-fonts.py`.

@@ -69,7 +69,7 @@ run = "python3 scripts/check-harfbuzz.py"
 # with OTF_FONTS_EXPECT=system (CI runners) or =none (an empty container),
 # what the machine must have. Prints what it found.
 [tasks."test:system"]
-run = "cargo test -p otf-fonts-system -- --nocapture && cargo run -p otf-fonts-system --example fonts -- --verify"
+run = "cargo test -p otf-fonts-system -- --nocapture && cargo run -p otf-fonts-system --example fonts -- --verify && cargo test -p otf-fonts-shape --test system_emoji -- --nocapture"
 
 # The F4 acceptance check: every subset passes the OpenType Sanitizer, reads
 # in fontTools with the same outlines, advances and cmap, and keeps the same
@@ -79,6 +79,11 @@ run = "python3 scripts/check-subset.py"
 
 # CFF subsets embedded in a PDF as bare CFF (`Subset::cff`) draw the right
 # glyphs in poppler and Ghostscript (D30). Needs fonttools, pdftoppm and gs.
+# The D34 check: Apple Color Emoji's bitmaps placed by `Font::bitmap`
+# where Core Text draws them. macOS only; needs Pillow and pyobjc.
+[tasks.apple-emoji]
+run = "python3 scripts/check-apple-emoji.py"
+
 [tasks.pdf-cff]
 run = "python3 scripts/check-pdf-cff.py"
 
@@ -99,7 +104,7 @@ run = "./scripts/check-clean-tree.sh"
 run = "./scripts/fuzz.sh"
 
 # What a pull request must pass, needing nothing beyond a Rust toolchain.
-# `msrv`, `deny`, `fonttools`, `harfbuzz`, `subset`, `pdf-cff`, `woff` and `fuzz` need extra tools or
+# `msrv`, `deny`, `fonttools`, `harfbuzz`, `subset`, `pdf-cff`, `apple-emoji`, `woff` and `fuzz` need extra tools or
 # downloads and run as their own CI jobs.
 [tasks.ci]
 deps = ["fmt", "clippy", "readmes", "test", "test:features", "test:doc", "doc"]
