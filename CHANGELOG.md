@@ -44,8 +44,16 @@ versioning: [SemVer](https://semver.org/).
 - `corpus/fonts/NotoColorEmoji-Subset.ttf` (`CBDT`) and
   `corpus/fonts/NotoSansVF-Sbix.ttf` (`sbix`), made by
   `scripts/make-bitmap-test-fonts.py`.
-- `corpus/fonts/NotoSansVF-Colr.ttf`, a variable `COLR`/`CPAL` test font,
-  made by `scripts/make-colr-test-font.py`.
+- `corpus/fonts/NotoSansVF-Colr.ttf`, a valid variable `COLR`/`CPAL` test
+  font, and `NotoSansVF-ColrDamaged.ttf`, its twin with a paint cycle and a
+  too-deep graph for the error tests (in `otf-fonts-core`'s test fixtures,
+  since OTS and HarfBuzz reject its `COLR`). Both are made by
+  `scripts/make-colr-test-font.py`.
+- `tsr subset` now requires the documented refusals for the colour test
+  fonts, where before it would have failed on them: `Error::NoOutlines`
+  for a bitmap-only font, and the instancer's refusal of variable `COLR`.
+  `tsr fonttools` checks a bitmap-only font's advances and that it has no
+  outlines.
 - `alloc-check`, an unpublished crate whose tests count heap allocations;
   it checks that colour glyph walks and bitmap lookups allocate nothing
   (D32, D33).

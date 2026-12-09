@@ -15,6 +15,10 @@ licensed under the SIL Open Font License 1.1 (corpus/fonts/OFL.txt):
   NotoSansVF-Colr.ttf         Copyright 2022 The Noto Project Authors
                               (NotoSansVF-Subset.ttf with test COLR and
                               CPAL tables added)
+
+The test font crates/otf-fonts-core/tests/fixtures/NotoSansVF-ColrDamaged.ttf
+is NotoSansVF-Colr.ttf with two deliberately broken paint graphs added,
+under the same licence (corpus/fonts/OFL.txt).
   NotoSansVF-Sbix.ttf         Copyright 2022 The Noto Project Authors
                               (NotoSansVF-Subset.ttf with a test sbix
                               table added)

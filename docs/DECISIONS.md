@@ -705,7 +705,26 @@ browsers do, and `ColorGlyph::paint` walks it, with variations, into a
   - the foreground colour;
   - a `wght`-variable translate, alpha and clip box;
   - a v0 glyph, a glyph with both formats, and a glyph without colour data;
-  - two palettes (light, dark), plus a deliberate cycle and too-deep graph.
+  - two palettes (light, dark).
+
+  It is valid: OTS and HarfBuzz accept it, so the corpus checks and other
+  projects can use it. The error tests need a paint cycle and a graph too
+  deep to walk, and those make OTS (the cycle) and HarfBuzz (the depth)
+  reject the whole `COLR` table. That made `hb-subset` drop the table and
+  disagree with our subsetter's glyph closure. So the cycle (`r`) and the
+  too-deep graph (`u`) live in a twin,
+  `crates/otf-fonts-core/tests/fixtures/NotoSansVF-ColrDamaged.ttf`, made by
+  the same script and kept out of `corpus/fonts`. It is also a `load` fuzz
+  seed. With the clean font, our subset keeps the same glyphs as
+  `hb-subset`, including `H` for `n`'s `PaintColrGlyph`.
+- **Corpus checks.** Two refusals are by design, and `tsr subset` now
+  requires them where before it reported failures:
+  - the instancer refuses variable `COLR` (D27);
+  - the subsetter refuses a font with no outlines, such as the `CBDT`
+    emoji font (D33), with `Error::NoOutlines`.
+
+  `tsr fonttools` checks such a font's advances against `hmtx` and that
+  every glyph reports no outline; fontTools has no glyph set to draw.
 
   `tests/color.rs` expects walks written from the script's definitions,
   not recorded from our own output. It also covers:

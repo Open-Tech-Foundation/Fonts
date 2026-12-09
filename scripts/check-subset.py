@@ -18,7 +18,10 @@ collection), several glyph selections are subset with several options by
 - report the subset's `head` bounding box, and, for a CID-keyed CFF font,
   each glyph's CID as its `charset` has it.
 
-Each variable font is also pinned (`--instance`) at each axis's extremes
+A font with no outlines (bitmap-only colour emoji) must be refused with
+`Error::NoOutlines`'s message. A variable font the instancer refuses by design (variable `COLR`, D27)
+must be refused with that reason, at every location. Every other variable
+font is pinned (`--instance`) at each axis's extremes
 and at one position inside the design space, and the static font must pass
 OTS and match fontTools' instancer run on the same subset: every outline
 (collinear points merged: fontTools' charstring specializer joins
@@ -102,6 +105,23 @@ def instance_locations(font):
     yield inside
 
 
+NO_OUTLINES = "the font has no glyph outlines to subset"
+
+
+def has_outlines(font):
+    return any(tag in font for tag in ("glyf", "CFF ", "CFF2"))
+
+
+def documented_refusal(font):
+    """The error the instancer gives this font by design (D27), if any: it
+    does not instance variable `COLR` data."""
+    if "COLR" in font and getattr(font["COLR"], "version", 0) >= 1:
+        table = font["COLR"].table
+        if getattr(table, "VarStore", None) is not None:
+            return "variable color glyphs (COLR) are not supported"
+    return None
+
+
 def merge_collinear(contours):
     """Contours with each line point that lies on the straight run from the
     point before it to the line point after it removed."""
@@ -171,6 +191,15 @@ class Checker:
              "--gids", ",".join(map(str, gids)), *options],
             capture_output=True, text=True,
         )
+        if not has_outlines(font):
+            # A bitmap-only font (colour emoji) is refused: Error::NoOutlines.
+            self.checked += 1
+            if run.returncode == 0 or NO_OUTLINES not in run.stderr:
+                self.fail(label, f"expected the refusal {NO_OUTLINES!r}, got: "
+                                 f"{run.stderr.strip() or 'a subset'}")
+            else:
+                print(f"  ✓ {label}: refused as documented ({NO_OUTLINES})")
+            return
         if run.returncode != 0:
             self.fail(label, f"subset failed: {run.stderr.strip()}")
             return
@@ -283,6 +312,16 @@ class Checker:
         plain_path, inst_path = self.work / "plain.font", self.work / "instance.font"
         _, plain = self.run(path, index, gids, options, plain_path)
         run, info = self.run(path, index, gids, [*options, "--instance", spec], inst_path)
+        refusal = documented_refusal(font)
+        if refusal is not None:
+            # The instancer must refuse, with that reason, not produce a font.
+            self.checked += 1
+            if info is not None or refusal not in run.stderr:
+                self.fail(label, f"expected the refusal {refusal!r}, got: "
+                                 f"{run.stderr.strip() or 'an instance'}")
+            else:
+                print(f"  ✓ {label}: refused as documented ({refusal})")
+            return
         if plain is None or info is None:
             self.fail(label, f"subset failed: {run.stderr.strip()}")
             return

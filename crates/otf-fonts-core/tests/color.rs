@@ -1,4 +1,5 @@
-//! Colour glyphs on `corpus/fonts/NotoSansVF-Colr.ttf`.
+//! Colour glyphs on `corpus/fonts/NotoSansVF-Colr.ttf`, and the broken paint
+//! graphs of `tests/fixtures/NotoSansVF-ColrDamaged.ttf`.
 //!
 //! Every expected walk is written from the paints `scripts/make-colr-test-font.py`
 //! puts in the font, not recorded from this crate, so a change in how skrifa
@@ -22,6 +23,16 @@ fn corpus(name: &str) -> Arc<[u8]> {
 
 fn colr_font() -> Font {
     Font::from_bytes(corpus("NotoSansVF-Colr.ttf"), 0).unwrap()
+}
+
+/// The same font plus a cycle (`r`) and a too-deep graph (`u`). Kept out of
+/// `corpus/fonts`: OTS and HarfBuzz reject its whole `COLR` table.
+fn damaged_font() -> Font {
+    let path = format!(
+        "{}/tests/fixtures/NotoSansVF-ColrDamaged.ttf",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    Font::from_bytes(std::fs::read(&path).unwrap().into(), 0).unwrap()
 }
 
 /// Glyph IDs in the test font.
@@ -200,7 +211,7 @@ fn default_walk(glyph: u32) -> Vec<String> {
 #[test]
 fn formats_prefer_v1_and_report_none() {
     let instance = colr_font().instance(1000.0, &Variations::new()).unwrap();
-    for glyph in [H, A, B, E, F, G, I, M, N, O, R, U, V] {
+    for glyph in [H, A, B, E, F, G, I, M, N, O, V] {
         assert_eq!(
             instance.color_format(GlyphId(glyph)).unwrap(),
             Some(ColorFormat::ColrV1),
@@ -213,7 +224,8 @@ fn formats_prefer_v1_and_report_none() {
     );
     // `v` has both: v1 is walked.
     assert_eq!(default_walk(V), ["fill_glyph 29 [-] solid 2@1"]);
-    for glyph in [0, T, 70_000] {
+    // r and u have paints only in the damaged font.
+    for glyph in [0, T, R, U, 70_000] {
         assert_eq!(instance.color_format(GlyphId(glyph)).unwrap(), None);
         let mut painter = Recorder::default();
         assert_eq!(
@@ -443,7 +455,7 @@ fn invalid_variations_are_refused_before_painting() {
 
 #[test]
 fn cycles_and_deep_graphs_are_errors() {
-    let instance = colr_font().instance(1000.0, &Variations::new()).unwrap();
+    let instance = damaged_font().instance(1000.0, &Variations::new()).unwrap();
     let err = |glyph| {
         instance
             .paint_color(GlyphId(glyph), &mut Recorder::default())
@@ -459,6 +471,10 @@ fn cycles_and_deep_graphs_are_errors() {
         "{:?}",
         err(U)
     );
+    // The rest of the damaged font walks as the clean one does.
+    let mut painter = Combined::default();
+    instance.paint_color(GlyphId(A), &mut painter).unwrap();
+    assert_eq!(painter.0.0, default_walk(A));
 }
 
 #[test]

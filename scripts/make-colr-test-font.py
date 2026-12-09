@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Make corpus/fonts/NotoSansVF-Colr.ttf, the colour-glyph test font: the
-committed NotoSansVF-Subset.ttf (`wght`, `wdth`) with a `COLR` and a `CPAL`
-table added.
+"""Make the colour-glyph test fonts: the committed NotoSansVF-Subset.ttf
+(`wght`, `wdth`) with a `COLR` and a `CPAL` table added.
+
+- corpus/fonts/NotoSansVF-Colr.ttf is valid: OTS and HarfBuzz accept it,
+  so the corpus-wide checks and other projects can use it.
+- crates/otf-fonts-core/tests/fixtures/NotoSansVF-ColrDamaged.ttf adds two
+  paint graphs that are broken on purpose (`r` and `u` below), for the
+  error tests. OTS and HarfBuzz reject its whole `COLR` table, so it is
+  kept out of corpus/fonts.
 
     uv run --with fonttools==4.69.1 scripts/make-colr-test-font.py
 
 Every glyph's paint is listed below, and `crates/otf-fonts-core/tests/color.rs`
-expects exactly these values, so change both together. The font is committed;
-rerun this only to change it, and update its SHA-256 in corpus/fonts/README.md.
+expects exactly these values, so change both together. The fonts are committed;
+rerun this only to change them, and update the SHA-256 in corpus/fonts/README.md.
 
 | Glyph | Paint |
 |---|---|
@@ -21,8 +27,8 @@ rerun this only to change it, and update its SHA-256 in corpus/fonts/README.md.
 | m | COLRv1, variable: translate dx 0 → 100 and alpha 1 → 0.5 at `wght` 900; a variable clip box |
 | n | COLRv1: PaintColrGlyph reusing `H` |
 | o | COLRv1: nested composites, multiply over (xor over hue) |
-| r | COLRv1, damaged on purpose: PaintColrGlyph of itself, a cycle |
-| u | COLRv1, damaged on purpose: 70 nested translates, past every depth limit |
+| r | damaged font only: PaintColrGlyph of itself, a cycle |
+| u | damaged font only: 70 nested translates, past every depth limit |
 | s | COLRv0: two layers (`s` entry 1, `t` entry 2) |
 | v | both: COLRv0 (`v` entry 0) and COLRv1 (solid entry 2), so v1 wins |
 | t | no colour data |
@@ -43,6 +49,7 @@ from fontTools.varLib.varStore import OnlineVarStoreBuilder
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "corpus" / "fonts" / "NotoSansVF-Subset.ttf"
 OUT = ROOT / "corpus" / "fonts" / "NotoSansVF-Colr.ttf"
+DAMAGED = ROOT / "crates" / "otf-fonts-core" / "tests" / "fixtures" / "NotoSansVF-ColrDamaged.ttf"
 
 P = ot.PaintFormat
 FOREGROUND = 0xFFFF
@@ -90,7 +97,7 @@ def variations(font):
     return bases, store, index_map
 
 
-def make():
+def make(damaged):
     font = TTFont(SOURCE)
     bases, store, index_map = variations(font)
 
@@ -171,10 +178,11 @@ def make():
                 },
             },
         },
-        "r": {"Format": P.PaintColrGlyph, "Glyph": "r"},
-        "u": deep,
         "v": glyph("v", solid(2)),
     }
+    if damaged:
+        color_glyphs["r"] = {"Format": P.PaintColrGlyph, "Glyph": "r"}
+        color_glyphs["u"] = deep
     colr = buildCOLR(
         color_glyphs,
         version=1,
@@ -208,9 +216,11 @@ def make():
 
 
 def main():
-    data = make()
-    OUT.write_bytes(data)
-    print(f"{OUT.name}: {len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}")
+    for path, damaged in [(OUT, False), (DAMAGED, True)]:
+        data = make(damaged)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        print(f"{path.name}: {len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}")
 
 
 if __name__ == "__main__":

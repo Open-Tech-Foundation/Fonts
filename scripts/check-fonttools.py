@@ -261,6 +261,23 @@ class Checker:
             if abs(xh - os2.sxHeight) > METRIC_TOLERANCE or abs(cap - os2.sCapHeight) > METRIC_TOLERANCE:
                 self.fail(label, f"x/cap height: ours {xh}/{cap}, fontTools {os2.sxHeight}/{os2.sCapHeight}")
 
+        if not any(t in font for t in ("glyf", "CFF ", "CFF2")):
+            # A bitmap-only font (colour emoji): no outlines to compare, so
+            # every glyph must be NoOutline, with hmtx's advance.
+            for gid, gname in enumerate(order):
+                ours = glyphs.get(gid)
+                if ours is None or not ours["error"] or ours["contours"]:
+                    self.fail(label, f"glyph {gid} ({gname}): expected no outline")
+                    break
+                if abs(ours["advance"] - font["hmtx"][gname][0]) > TOLERANCE:
+                    self.fail(label, f"glyph {gid} ({gname}) advance: ours {ours['advance']}, "
+                                     f"hmtx {font['hmtx'][gname][0]}")
+                    break
+            self.checked += 1
+            status = "✓" if self.failures == before else "✗"
+            print(f"{status} {label}: {len(order)} glyphs, {len(cmap)} mappings, no outlines")
+            return
+
         glyphset = font.getGlyphSet(location=location or None)
         outline_tol = CFF_TOLERANCE if ("CFF " in font or "CFF2" in font) else TOLERANCE
         bad_outlines = bad_advances = 0
