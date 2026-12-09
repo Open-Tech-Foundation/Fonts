@@ -1,6 +1,6 @@
 [package]
 name = "otf-fonts-bundled"
-description = "Fallback fonts compiled into the binary (Noto Sans, Noto Sans Tamil, Noto Sans Arabic), so text renders where no fonts are installed. Part of otf-fonts."
+description = "Fallback fonts compiled into the binary (Noto Sans and 235 symbols: arrows, math, check marks, shapes, signs), so text renders where no fonts are installed. Part of otf-fonts."
 readme = "README.md"
 keywords = ["font", "fallback", "noto", "embedded"]
 categories = ["text-processing"]
@@ -11,10 +11,13 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 authors.workspace = true
-include = ["src/**", "fonts/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
+include = ["src/**", "fonts/**", "symbols.txt", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
 
 [dependencies]
 otf-fonts-core.workspace = true
+
+[dev-dependencies]
+otf-fonts-shape.workspace = true
 
 [lints]
 workspace = true

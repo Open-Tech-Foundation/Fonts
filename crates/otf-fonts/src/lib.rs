@@ -18,8 +18,8 @@
 //!
 //! Font matching ([`Collection`], [`Query`]) is always there. Two features
 //! are off by default: `system` adds `add_system_fonts`, which finds the
-//! fonts installed on the machine, and `bundled-fallback` compiles in three
-//! Noto fonts (`add_bundled_fonts`) for machines with none.
+//! fonts installed on the machine, and `bundled-fallback` compiles in Noto
+//! Sans and symbol fonts (`add_bundled_fonts`) for machines with none.
 //!
 //! ```no_run
 //! use otf_fonts::{Font, ShapeOptions, Shaper, Variations, shape_text};

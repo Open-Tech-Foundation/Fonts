@@ -8,6 +8,27 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- **otf-fonts-bundled:** 235 symbols beyond Noto Sans, from small subsets
+  of Noto Sans Symbols 2, Noto Sans Math and Noto Sans Symbols (60 KB
+  together): arrows, math operators, check marks and boxes, shapes,
+  numbers in circles, warning and everyday signs, keyboard and media keys.
+  `symbols.txt` lists them; `scripts/make-bundled-symbols.py` rebuilds the
+  subsets from pinned sources with our own subsetter (D35).
+- `tsr harfbuzz` checks Devanagari with the bundled Noto Sans, and mixed
+  text with symbols across the four bundled fonts.
+
+### Changed
+- **otf-fonts-bundled:** the bundle is Noto Sans (Latin, Greek, Cyrillic
+  and Devanagari, which it already had) and the symbol subsets, about
+  0.9 MB. Noto Sans Tamil and Noto Sans Arabic are no longer bundled, and
+  `FONTS` holds four fonts instead of three. Breaking: load Tamil, Arabic
+  or other scripts from system fonts or with `Collection::add_data`
+  (D35). `otf-fonts-system` and the `otf-fonts` facade describe the new
+  bundle.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
