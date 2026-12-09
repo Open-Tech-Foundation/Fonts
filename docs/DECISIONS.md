@@ -839,10 +839,16 @@ Windows runners have Segoe UI Emoji (`COLR`), so CI checks that too.
     - with a bitmap: a placed image of about an em around the advance;
     - with `COLR`: a walk that fills something and balances its pushes and
       pops.
-  - **Sequences** must shape to one glyph that draws: a flag, a ZWJ family,
-    a skin tone and a keycap. Apple's font joins them with `morx` (AAT),
-    the others with `GSUB`. Segoe UI Emoji has no flags, so Windows skips
-    that one.
+  - **Sequences** (a flag, a ZWJ family, a skin tone and a keycap) must
+    shape to one cluster in which something draws and every glyph that does
+    not draw has no advance, so no leftover joiner shows as a gap or a box.
+    - Bitmap fonts must also precompose each sequence into one glyph:
+      Apple with `morx` (AAT), Noto with `GSUB`.
+    - Segoe UI Emoji does not: the first Windows run showed its ZWJ family
+      as three `COLR` glyphs (man, woman, girl) in one cluster, overlapped
+      by `GPOS` offsets. That is the font's design, so the first version of
+      the test, which required one glyph, was too strict.
+    - Segoe UI Emoji has no flags, so Windows skips that one.
   - **Locally** it passed against this machine's Noto Color Emoji
     (Debian 2.051, `CBDT`).
 - **Placement against Core Text.** `tsr apple-emoji`
@@ -863,3 +869,9 @@ Windows runners have Segoe UI Emoji (`COLR`), so CI checks that too.
   its rectangle on a canvas laid out like a CG bitmap context) matched
   within a pixel, and the control failed everywhere. The Core Text calls
   themselves only run on macOS, so CI is their first run.
+- **Result.** The first macOS run passed both checks. Apple Color Emoji's
+  placement matched Core Text within the tolerance, the shifted control
+  matched nowhere, and HarfRust's `morx` (AAT) shaping joined every
+  sequence (flag, ZWJ family, skin tone, keycap) into one glyph. Windows
+  passed once the sequence check allowed Segoe UI Emoji's composed
+  families.

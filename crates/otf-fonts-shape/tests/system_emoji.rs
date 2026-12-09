@@ -62,10 +62,11 @@ fn required() -> bool {
 
 /// Emoji from across Unicode's emoji blocks, all in every platform font.
 const EMOJI: &str = "😀😂😍🤔😎👍👋🙏💪👀🐶🐱🦊🐼🌍🌈🔥💧🍎🍕🎉🎈⚽🚗🏠💡📚✅";
-/// Sequences that shaping must join into one glyph: a flag (regional
+/// Sequences that must shape to one cluster that draws: a flag (regional
 /// indicators; first, as Windows has none), a ZWJ family, a skin tone and
-/// a keycap. Apple's font joins them with `morx` (AAT), the others with
-/// `GSUB`.
+/// a keycap. Apple's and Noto's fonts precompose each into one glyph (Apple
+/// with `morx`, Noto with `GSUB`). Segoe UI Emoji builds a ZWJ family from
+/// its members' glyphs, overlapped by `GPOS` in one cluster.
 const SEQUENCES: [&str; 4] = ["🇮🇳", "👨\u{200D}👩\u{200D}👧", "👍🏽", "1\u{FE0F}\u{20E3}"];
 
 #[test]
@@ -114,6 +115,12 @@ fn the_system_emoji_font_draws() {
         }
     };
 
+    // Whether the glyph has colour data of the expected kind.
+    let draws = |glyph: GlyphId| match kind {
+        Kind::Bitmap => font.bitmap(glyph, 64.0).unwrap().is_some(),
+        Kind::Colr => instance.color_format(glyph).unwrap().is_some(),
+    };
+
     if kind == Kind::Bitmap {
         assert!(!font.bitmap_sizes().unwrap().is_empty());
     } else {
@@ -133,8 +140,27 @@ fn the_system_emoji_font_draws() {
             continue;
         }
         let glyphs = shaper.shape(sequence, &ShapeOptions::new(upem)).unwrap();
-        assert_eq!(glyphs.len(), 1, "{sequence:?} shaped to {glyphs:?}");
-        check(glyphs[0].id, sequence);
+        // One cluster: the sequence is drawn as a unit, not as its parts.
+        assert!(
+            glyphs.iter().all(|g| g.cluster == 0),
+            "{sequence:?} shaped to more than one cluster: {glyphs:?}"
+        );
+        // Something draws, and nothing that does not draw takes space (a
+        // joiner left over would show as a gap or a box).
+        assert!(
+            glyphs.iter().any(|g| draws(g.id)),
+            "{sequence:?}: no glyph draws: {glyphs:?}"
+        );
+        for glyph in &glyphs {
+            if draws(glyph.id) {
+                check(glyph.id, sequence);
+            } else {
+                assert_eq!(glyph.x_advance, 0.0, "{sequence:?}: {glyphs:?}");
+            }
+        }
+        if kind == Kind::Bitmap {
+            assert_eq!(glyphs.len(), 1, "{sequence:?} not precomposed: {glyphs:?}");
+        }
     }
 }
 

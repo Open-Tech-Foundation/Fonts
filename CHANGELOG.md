@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### Added
 - **otf-fonts-core:** colour glyphs as data, for 2D-Engine to paint (D32).
   `Instance::paint_color` walks a glyph's `COLRv1` paint graph, or its
@@ -36,7 +38,9 @@ versioning: [SemVer](https://semver.org/).
   (`sbix`) on macOS and Segoe UI Emoji (`COLR`) on Windows are required,
   and Noto Color Emoji (`CBDT`) is read where Linux has it. Every emoji
   tested has a placed bitmap or a balanced `COLR` walk. Flags, ZWJ
-  families, skin tones and keycaps shape to one glyph that draws.
+  families, skin tones and keycaps shape to one cluster that draws: one
+  glyph in the bitmap fonts, and overlapped member glyphs for Segoe UI
+  Emoji's families.
   `tsr apple-emoji` (`scripts/check-apple-emoji.py`, a macOS CI job) checks
   `Font::bitmap`'s placement against where Core Text draws the same glyphs.
   The `emoji` example now takes a face index and several characters, and
