@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Added
 - **otf-fonts-subset:** `Subset::cff` gives the subset's bare CFF, the
   `FontFile3 /CIDFontType0C` program PDF readers agree on; the `subset`
