@@ -9,14 +9,16 @@ use otf_fonts_core::Tag;
 use crate::Shaper;
 use crate::unicode::{is_ignorable_for_coverage, is_neutral_script, script, script_tag};
 
-/// A maximal stretch of text with one bidi level, script and font.
+/// A maximal stretch of text with one bidi level, script, font and segment.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Item {
     pub range: Range<usize>,
     pub level: u8,
     pub script: Tag,
-    /// Index into the font stack.
+    /// Index into the segment's font stack.
     pub font: usize,
+    /// Index of the segment the item belongs to.
+    pub segment: usize,
 }
 
 /// The result of itemizing a text.
@@ -77,15 +79,18 @@ fn resolved_scripts(text: &str, levels: &[u8]) -> Vec<(usize, Script)> {
     out
 }
 
-/// Splits `line` (a byte range of `text`) into items, choosing for each
-/// grapheme cluster the first font in `stack` that covers all of it.
-/// `line_levels` has one bidi level per byte of the line. Item ranges are
-/// byte ranges of the whole `text`.
+/// Splits the `segments` of `line` (byte ranges of `text`, in order, inside
+/// the line, each with its own font stack) into items, choosing for each
+/// grapheme cluster the first font in its segment's stack that covers all of
+/// it. Scripts are resolved over the whole line, so neutral characters at a
+/// segment's edge see the text beyond it. `line_levels` has one bidi level
+/// per byte of the line. Text outside every segment yields no items. Item
+/// ranges are byte ranges of the whole `text`.
 pub(crate) fn itemize(
     text: &str,
     line: Range<usize>,
     line_levels: &[u8],
-    stack: &[Shaper],
+    segments: &[(Range<usize>, &[Shaper])],
 ) -> Itemized {
     let offset = line.start;
     let text = text.get(line).unwrap_or_default();
@@ -102,64 +107,73 @@ pub(crate) fn itemize(
 
     let mut items: Vec<Item> = Vec::new();
     let mut missing: Vec<Range<usize>> = Vec::new();
-    let mut prev_font: Option<usize> = None;
-    let mut prev_level: Option<u8> = None;
-
-    let boundaries: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
-    for pair in boundaries.windows(2) {
-        let (Some(&start), Some(&end)) = (pair.first(), pair.get(1)) else {
+    let segmenter = GraphemeClusterSegmenter::new();
+    for (segment, (range, stack)) in segments.iter().enumerate() {
+        let base = range.start.saturating_sub(offset);
+        let Some(segment_text) = text.get(base..range.end.saturating_sub(offset)) else {
             continue;
         };
-        let Some(cluster) = text.get(start..end) else {
-            continue;
-        };
-        let cluster_script = script_at(start);
-        let level_here = levels.get(start).copied().unwrap_or(0);
-        // Spaces and punctuation stay in the font of the run before them, so
-        // they do not split it, but only within the same bidi level: a space
-        // between an embedded English phrase and the Hebrew around it belongs
-        // to the Hebrew.
-        let raw_neutral = cluster.chars().all(|c| is_neutral_script(script(c)));
-        let prefer = if raw_neutral && prev_level == Some(level_here) {
-            prev_font
-        } else {
-            None
-        };
-        let font = choose_font(cluster, stack, prefer);
-        let font = match font {
-            Some(f) => f,
-            None => {
-                if !cluster.chars().all(is_ignorable_for_coverage) {
-                    match missing.last_mut() {
-                        Some(last) if last.end == offset + start => last.end = offset + end,
-                        _ => missing.push(offset + start..offset + end),
+        // Font preference does not cross segments: their stacks differ.
+        let mut prev_font: Option<usize> = None;
+        let mut prev_level: Option<u8> = None;
+        let boundaries: Vec<usize> = segmenter.segment_str(segment_text).collect();
+        for pair in boundaries.windows(2) {
+            let (Some(&start), Some(&end)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
+            let Some(cluster) = segment_text.get(start..end) else {
+                continue;
+            };
+            let (start, end) = (base + start, base + end);
+            let cluster_script = script_at(start);
+            let level_here = levels.get(start).copied().unwrap_or(0);
+            // Spaces and punctuation stay in the font of the run before
+            // them, so they do not split it, but only within the same bidi
+            // level: a space between an embedded English phrase and the
+            // Hebrew around it belongs to the Hebrew.
+            let raw_neutral = cluster.chars().all(|c| is_neutral_script(script(c)));
+            let prefer = if raw_neutral && prev_level == Some(level_here) {
+                prev_font
+            } else {
+                None
+            };
+            let font = match choose_font(cluster, stack, prefer) {
+                Some(f) => f,
+                None => {
+                    if !cluster.chars().all(is_ignorable_for_coverage) {
+                        match missing.last_mut() {
+                            Some(last) if last.end == offset + start => last.end = offset + end,
+                            _ => missing.push(offset + start..offset + end),
+                        }
                     }
+                    prev_font.unwrap_or(0)
                 }
-                prev_font.unwrap_or(0)
-            }
-        };
-        prev_font = Some(font);
-        prev_level = Some(level_here);
+            };
+            prev_font = Some(font);
+            prev_level = Some(level_here);
 
-        // A cluster can span bytes of different levels only in degenerate
-        // input; split it at level changes so every item has one level.
-        let mut piece_start = start;
-        while piece_start < end {
-            let level = levels.get(piece_start).copied().unwrap_or(0);
-            let mut piece_end = piece_start;
-            while piece_end < end && levels.get(piece_end).copied().unwrap_or(0) == level {
-                piece_end += 1;
+            // A cluster can span bytes of different levels only in
+            // degenerate input; split it at level changes so every item has
+            // one level.
+            let mut piece_start = start;
+            while piece_start < end {
+                let level = levels.get(piece_start).copied().unwrap_or(0);
+                let mut piece_end = piece_start;
+                while piece_end < end && levels.get(piece_end).copied().unwrap_or(0) == level {
+                    piece_end += 1;
+                }
+                push_item(
+                    &mut items,
+                    Item {
+                        range: offset + piece_start..offset + piece_end,
+                        level,
+                        script: script_tag(cluster_script),
+                        font,
+                        segment,
+                    },
+                );
+                piece_start = piece_end;
             }
-            push_item(
-                &mut items,
-                Item {
-                    range: offset + piece_start..offset + piece_end,
-                    level,
-                    script: script_tag(cluster_script),
-                    font,
-                },
-            );
-            piece_start = piece_end;
         }
     }
     Itemized { items, missing }
@@ -171,6 +185,7 @@ fn push_item(items: &mut Vec<Item>, item: Item) {
         && last.level == item.level
         && last.script == item.script
         && last.font == item.font
+        && last.segment == item.segment
     {
         last.range.end = item.range.end;
         return;

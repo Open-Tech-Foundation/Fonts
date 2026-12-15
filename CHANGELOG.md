@@ -8,6 +8,37 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **otf-fonts-layout:** paragraphs with mixed styles and inline objects,
+  for rich text (D36). `layout_spans(text, spans, options)` takes spans
+  that tile the text, each a `Style` (font stack, size, letter spacing,
+  features; weight through the stack's shapers) or an `Atom` (an inline
+  object written as U+FFFC, with a width, ascent and descent), plus a
+  `tag: u32` the caller uses for colour, decoration or links. Bidi and
+  line breaking run over the whole paragraph; spans that differ only in
+  tag shape together, so kerning and ligatures survive a colour change,
+  and glyphs are split back into one run per span. A line is as tall as
+  its tallest content, an ellipsis takes the style of the span it
+  replaces, and letter spacing turns off optional ligatures as CSS does.
+  Malformed spans (empty, overlapping, out of range, leaving gaps, an
+  atom not on one U+FFFC) are `Error::InvalidSpan` with a `SpanProblem`,
+  never panics. A new `layout_spans` fuzz target covers them.
+- **otf-fonts-layout:** each `PositionedRun` gives its `span` and its
+  font's `underline` and `strikeout` at its size; each `Line` gives its
+  `atoms` as `PositionedAtom`s (span, `x`, `baseline`, size), in visual
+  order.
+- **otf-fonts-shape:** `shape_segments` shapes one line whose parts
+  (`Segment`) have their own font stack and options, with bidi and
+  scripts resolved over the whole line. `shape_line` is its one-segment
+  case.
+- **otf-fonts:** re-exports the new items (the layout `Style` as
+  `SpanStyle`).
+
+### Changed
+- **otf-fonts-layout:** `layout` is now `layout_spans` with one span, so
+  there is one implementation; its output is unchanged. Breaking for code
+  that builds `PositionedRun` or `Line` values: they have the new fields.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

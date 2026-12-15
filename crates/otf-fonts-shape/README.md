@@ -52,6 +52,7 @@ reshaping.
 | --- | --- |
 | `Shaper` | A font at one variation location, ready to shape; `shape` for a single run |
 | `shape_text` | Itemize and shape mixed text across a font stack |
+| `shape_line`, `shape_segments`, `Segment` | Shape one line of a paragraph for layout; `shape_segments` gives each part of the line its own stack and options |
 | `ShapeOptions`, `Feature`, `Direction` | Size, OpenType features, base direction, script and language |
 | `ShapedText`, `GlyphRun`, `Glyph` | Runs in logical order, `visual_runs` for display order, positioned glyphs |
 | `Error` | Font errors, over-long text, an empty font stack |

@@ -7,7 +7,9 @@
 //! [`otf-fonts-core`](otf_fonts_core) is at the top level. Shaping (feature
 //! `shape`) adds [`Shaper`], [`shape_text`] and their types, with its error
 //! as [`ShapeError`]; paragraph layout (feature `layout`) adds [`layout()`],
-//! [`LayoutOptions`] and their types, with its error as [`LayoutError`];
+//! [`layout_spans`] for mixed styles and inline objects, [`LayoutOptions`]
+//! and their types (its `Style` as [`SpanStyle`], since core has a font
+//! `Style`), with its error as [`LayoutError`];
 //! subsetting for embedding (feature `subset`) adds [`subset()`],
 //! [`GlyphSet`], [`SubsetOptions`] and [`Subset`], with its error as
 //! [`SubsetError`]; web fonts (feature `woff`) add [`decode_woff`], which
@@ -37,13 +39,14 @@ pub use otf_fonts_core::*;
 pub use otf_fonts_bundled::add_to as add_bundled_fonts;
 #[cfg(feature = "layout")]
 pub use otf_fonts_layout::{
-    Align, Error as LayoutError, Layout, LayoutOptions, Line, LineHeight, PositionedGlyph,
-    PositionedRun, layout,
+    Align, Atom, Error as LayoutError, Layout, LayoutOptions, Line, LineHeight, OBJECT_REPLACEMENT,
+    PositionedAtom, PositionedGlyph, PositionedRun, Span, SpanKind, SpanProblem,
+    Style as SpanStyle, layout, layout_spans,
 };
 #[cfg(feature = "shape")]
 pub use otf_fonts_shape::{
-    BidiParagraphs, Direction, Error as ShapeError, Feature, Glyph, GlyphRun, ShapeOptions,
-    ShapedText, Shaper, shape_line, shape_text,
+    BidiParagraphs, Direction, Error as ShapeError, Feature, Glyph, GlyphRun, Segment,
+    ShapeOptions, ShapedText, Shaper, shape_line, shape_segments, shape_text,
 };
 #[cfg(feature = "subset")]
 pub use otf_fonts_subset::{Error as SubsetError, GlyphSet, Subset, SubsetOptions, subset};

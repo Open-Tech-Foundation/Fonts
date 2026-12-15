@@ -1,0 +1,178 @@
+//! Lay out hostile text in hostile spans: styles from two stacks at
+//! several sizes and spacings, atoms at every U+FFFC, and, when the input
+//! asks, spans that are not a valid tiling at all.
+//!
+//! Byte 0 picks the width, byte 1 the options, byte 2 the number of span
+//! cuts `n`; the next `n` bytes place the cuts and choose each span's style;
+//! the rest is the text. Invalid spans must be errors; valid ones must lay
+//! out with lines that tile the text, every run inside its span, and every
+//! atom of the kept text placed once.
+#![no_main]
+
+use std::sync::{Arc, OnceLock};
+
+use libfuzzer_sys::fuzz_target;
+use otf_fonts_core::{Font, Tag, Variations};
+use otf_fonts_layout::{
+    Align, Atom, LayoutOptions, LineHeight, OBJECT_REPLACEMENT, Span, Style, layout_spans,
+};
+use otf_fonts_shape::Shaper;
+
+/// The committed fonts at a weight (Cantarell is variable).
+fn load(weight: f32) -> Vec<Shaper> {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../corpus/fonts/");
+    let variations = Variations::new().set(Tag::new(b"wght"), weight);
+    [
+        "Cantarell-VF.otf",
+        "NotoSansTamil-Regular.ttf",
+        "NotoSansArabic-Regular.ttf",
+        "NotoSansHebrew-Regular.ttf",
+    ]
+    .iter()
+    .filter_map(|name| std::fs::read(format!("{dir}{name}")).ok())
+    .filter_map(|bytes| Font::from_bytes(Arc::from(bytes), 0).ok())
+    .filter_map(|font| Shaper::new(&font, &variations).ok())
+    .collect()
+}
+
+fn stacks() -> &'static [Vec<Shaper>; 2] {
+    static STACKS: OnceLock<[Vec<Shaper>; 2]> = OnceLock::new();
+    STACKS.get_or_init(|| [load(400.0), load(700.0)])
+}
+
+/// A style from a byte: stack, size and letter spacing.
+fn style(b: u8) -> Style<'static> {
+    let stack = &stacks()[usize::from(b & 1)];
+    let size = [6.0, 12.0, 16.0, 40.0][usize::from((b >> 1) & 3)];
+    let spacing = [0.0, 0.0, 1.5, -1.0][usize::from((b >> 3) & 3)];
+    Style::new(stack, size).letter_spacing(spacing)
+}
+
+/// Valid spans: cuts snapped to character boundaries, each U+FFFC an atom
+/// when `atoms` is set.
+fn tiling(text: &str, params: &[u8], atoms: bool) -> Vec<Span<'static>> {
+    let snap = |mut i: usize| {
+        while !text.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    };
+    let mut cuts: Vec<(usize, u8)> = params
+        .iter()
+        .map(|&p| (snap(usize::from(p) * text.len() / 255), p))
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup_by_key(|c| c.0);
+    let mut spans = Vec::new();
+    let mut at = 0;
+    let mut tag = 0;
+    let mut style_byte = params.first().copied().unwrap_or(0);
+    for (cut, p) in cuts.into_iter().chain([(text.len(), 0)]) {
+        // Split [at, cut) into text and, if asked, atoms.
+        let mut start = at;
+        for (i, c) in text[at..cut].char_indices() {
+            let i = at + i;
+            if atoms && c == OBJECT_REPLACEMENT {
+                if i > start {
+                    spans.push(Span::text(start..i, style(style_byte)).tag(tag));
+                }
+                let size = f32::from(style_byte % 64);
+                spans.push(Span::atom(i..i + 3, Atom::new(size, size / 2.0, size / 4.0)).tag(tag));
+                start = i + 3;
+            }
+        }
+        if cut > start {
+            spans.push(Span::text(start..cut, style(style_byte)).tag(tag));
+        }
+        at = cut;
+        tag += 1;
+        style_byte = p;
+    }
+    spans
+}
+
+/// Spans straight from the bytes, valid or not.
+fn raw(text: &str, params: &[u8]) -> Vec<Span<'static>> {
+    params
+        .chunks(2)
+        .map(|c| {
+            let a = usize::from(c[0]) * (text.len() + 8) / 255;
+            let b = usize::from(*c.get(1).unwrap_or(&0)) * (text.len() + 8) / 255;
+            if c[0] & 1 == 0 {
+                Span::text(a..b, style(c[0]))
+            } else {
+                Span::atom(a..b, Atom::new(f32::from(c[0]) - 8.0, 4.0, 1.0))
+            }
+        })
+        .collect()
+}
+
+fuzz_target!(|data: &[u8]| {
+    let Some((head, rest)) = data.split_first_chunk::<3>() else {
+        return;
+    };
+    let n = usize::from(head[2] % 32).min(rest.len());
+    let (params, rest) = rest.split_at(n);
+    // Bound the work: layout is linear, but a fuzzer run should stay short.
+    let text = String::from_utf8_lossy(&rest[..rest.len().min(2048)]);
+    let flags = head[1];
+    let mut options = LayoutOptions::new(12.0);
+    options.width = match head[0] {
+        0 => None,
+        w => Some(f32::from(w)),
+    };
+    options.align = match flags % 3 {
+        0 => Align::Start,
+        1 => Align::Center,
+        _ => Align::Justify,
+    };
+    options.line_height = match (flags >> 2) % 3 {
+        0 => LineHeight::Normal,
+        1 => LineHeight::Relative(1.5),
+        _ => LineHeight::Fixed(14.0),
+    };
+    if flags & 0x10 != 0 {
+        options = options.max_lines(usize::from(head[0] % 4), "…");
+    }
+    if flags & 0x20 != 0 {
+        options = options.no_wrap("...");
+    }
+    let valid = flags & 0x80 == 0;
+    let spans = if valid {
+        tiling(&text, params, flags & 0x40 != 0)
+    } else {
+        raw(&text, params)
+    };
+    let block = match layout_spans(&text, &spans, &options) {
+        Ok(block) => block,
+        Err(e) => {
+            assert!(!valid, "valid spans failed: {e}");
+            let _ = e.to_string();
+            return;
+        }
+    };
+    let mut at = 0;
+    let mut placed = 0;
+    for line in &block.lines {
+        assert_eq!(line.range.start, at, "lines must tile the text");
+        assert!(line.content.end <= line.range.end);
+        at = line.range.end;
+        assert!(line.height.is_finite() && line.baseline.is_finite());
+        for run in line.runs.iter().filter(|r| !r.ellipsis) {
+            let span = &spans[run.span];
+            assert!(span.range.contains(&run.range.start), "run outside its span");
+            assert!(span.style().is_some());
+        }
+        for atom in &line.atoms {
+            assert_eq!(spans[atom.span].range, atom.range);
+            assert!(line.content.contains(&atom.range.start));
+            placed += 1;
+        }
+    }
+    if !block.truncated {
+        assert_eq!(at, text.len());
+        let atoms = spans.iter().filter(|s| s.as_atom().is_some()).count();
+        assert_eq!(placed, atoms, "every atom placed once");
+    }
+    assert!(block.height.is_finite() && block.width.is_finite());
+});

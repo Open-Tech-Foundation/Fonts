@@ -51,16 +51,47 @@ println!("{} lines, {} × {}", block.lines.len(), block.width, block.height);
 Coordinates start at the top left with y growing downwards, as in a canvas;
 each glyph's `y` is on its line's baseline.
 
+### Mixed styles and inline objects
+
+`layout_spans` lays out one paragraph whose spans differ in fonts, size,
+letter spacing and features, with inline objects (images, inline blocks)
+written as U+FFFC. Each span carries a `tag` of your own (a colour, a link)
+that comes back as the run's `span` index:
+
+```rust
+use otf_fonts_layout::{Atom, LayoutOptions, Span, Style, layout_spans};
+
+let text = "Pay now \u{FFFC} or later";
+let spans = [
+    Span::text(0..4, Style::new(&regular, 12.0)),
+    Span::text(4..8, Style::new(&bold, 16.0)).tag(RED),
+    Span::atom(8..11, Atom::new(24.0, 18.0, 4.0)),
+    Span::text(11..text.len(), Style::new(&regular, 12.0)),
+];
+let block = layout_spans(text, &spans, &LayoutOptions::new(12.0).width(200.0))?;
+for line in &block.lines {
+    for run in &line.runs {
+        // spans[run.span] has the style and tag; draw from its stack[run.font].
+        // run.underline and run.strikeout place decorations.
+    }
+    for atom in &line.atoms {
+        // Draw the object from (atom.x, atom.baseline - atom.ascent).
+    }
+}
+```
+
 ## API
 
 | Item | Purpose |
 | --- | --- |
-| `layout` | Lay out text across a font stack |
+| `layout` | Lay out text across a font stack, in one style |
+| `layout_spans`, `Span`, `Style`, `Atom` | Lay out a paragraph of mixed styles and inline objects; spans tile the text and carry a caller's tag |
 | `LayoutOptions` | Size and shaping, width, alignment, line height, line limit, ellipsis, wrapping, tab size |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
-| `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font each; glyphs at their final position |
-| `Error` | Shaping errors and invalid widths or spacing |
+| `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |
+| `PositionedAtom` | An inline object's place on its line |
+| `Error` | Shaping errors, invalid widths or spacing, and invalid spans (`SpanProblem`) |
 
 ## Behaviour
 
@@ -71,8 +102,9 @@ each glyph's `y` is on its line's baseline.
 | **Bidi** | Levels per paragraph, rules L1 and L2 per line, so trailing spaces and run order are right for each line |
 | **Alignment** | Start and end follow each paragraph's direction; justify widens word spaces on all but a paragraph's last line |
 | **Ellipsis** | With `max_lines`, or `no_wrap` and a width: text is cut at a grapheme boundary and the ellipsis placed at the line's end in its direction |
-| **Line height** | `Normal` uses the largest ascent, descent and gap of the fonts on the line; the rest is shared above and below (CSS half-leading) |
-| **Tabs** | Stops every `tab_size` spaces of the first font |
+| **Line height** | `Normal` uses the largest ascent, descent and gap of the fonts on the line; the rest is shared above and below (CSS half-leading). With spans, each style's box and each atom count, and the line covers the tallest |
+| **Spans** | Bidi and line breaking over the whole paragraph; spans that differ only in tag shape together, so kerning and ligatures survive a colour change; an ellipsis takes the style of the span it replaces |
+| **Tabs** | Stops every `tab_size` spaces of the first font of the tab's style |
 
 ## Features
 

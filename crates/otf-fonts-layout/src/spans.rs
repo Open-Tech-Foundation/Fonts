@@ -1,0 +1,389 @@
+//! Spans: the styles and inline objects of a paragraph (D36).
+
+use core::fmt;
+use core::ops::Range;
+
+use otf_fonts_core::Tag;
+use otf_fonts_shape::{Feature, ShapeOptions, Shaper};
+
+use crate::{Error, LayoutOptions};
+
+/// The object replacement character, which stands for an [`Atom`] in the
+/// text.
+pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
+
+/// How a span of text is set: fonts, size, letter spacing and features.
+///
+/// Variations such as weight belong to the stack: each [`Shaper`] is a font
+/// at one location in its variation space, so a bold span names a stack of
+/// shapers built at `wght` 700.
+///
+/// Two spans whose styles are equal shape together, so kerning and
+/// ligatures cross the boundary between them. Stacks compare by identity:
+/// spans that use the same fonts should share one slice.
+#[derive(Copy, Clone, Debug)]
+#[non_exhaustive]
+pub struct Style<'a> {
+    /// The fonts, in order of preference, at the style's variations.
+    pub stack: &'a [Shaper],
+    /// The font size, in the units of the layout.
+    pub size: f32,
+    /// Space added after each cluster, in the units of the layout. When it
+    /// is not zero, the optional ligatures (`liga`, `clig`, `dlig`, `hlig`)
+    /// are off unless [`features`](Self::features) sets them (CSS Text 3).
+    pub letter_spacing: f32,
+    /// Feature settings on top of the shaper's defaults.
+    pub features: &'a [Feature],
+}
+
+impl<'a> Style<'a> {
+    /// `stack` at `size`, with no letter spacing and default features.
+    pub fn new(stack: &'a [Shaper], size: f32) -> Self {
+        Self {
+            stack,
+            size,
+            letter_spacing: 0.0,
+            features: &[],
+        }
+    }
+
+    /// Sets the letter spacing.
+    #[must_use]
+    pub fn letter_spacing(mut self, letter_spacing: f32) -> Self {
+        self.letter_spacing = letter_spacing;
+        self
+    }
+
+    /// Sets the feature settings.
+    #[must_use]
+    pub fn features(mut self, features: &'a [Feature]) -> Self {
+        self.features = features;
+        self
+    }
+
+    /// The two styles shape the same: same fonts (the same slice), size,
+    /// spacing and features.
+    pub(crate) fn shapes_like(&self, other: &Style<'_>) -> bool {
+        self.stack.as_ptr() == other.stack.as_ptr()
+            && self.stack.len() == other.stack.len()
+            && self.size.to_bits() == other.size.to_bits()
+            && self.letter_spacing.to_bits() == other.letter_spacing.to_bits()
+            && self.features == other.features
+    }
+}
+
+/// An inline object (an image, an inline block), written as U+FFFC in the
+/// text. It is never shaped; it breaks like one unbreakable character, and
+/// sits with its baseline on the line's.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Atom {
+    /// Its width.
+    pub width: f32,
+    /// Its height above the baseline.
+    pub ascent: f32,
+    /// Its depth below the baseline, as a positive distance.
+    pub descent: f32,
+}
+
+impl Atom {
+    /// An object `width` wide, `ascent` above the baseline and `descent`
+    /// below it.
+    pub fn new(width: f32, ascent: f32, descent: f32) -> Self {
+        Self {
+            width,
+            ascent,
+            descent,
+        }
+    }
+}
+
+/// What a span holds.
+#[derive(Copy, Clone, Debug)]
+pub enum SpanKind<'a> {
+    /// Text in a style.
+    Text(Style<'a>),
+    /// An inline object; the span's text is one U+FFFC.
+    Atom(Atom),
+}
+
+/// A byte range of a paragraph with its style or inline object, and a tag
+/// for the caller.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Span<'a> {
+    /// The byte range of the text.
+    pub range: Range<usize>,
+    /// The caller's value (a colour, a decoration, a link), copied to the
+    /// output as the span's index and never read by layout.
+    pub tag: u32,
+    /// The style, or the object.
+    pub kind: SpanKind<'a>,
+}
+
+impl<'a> Span<'a> {
+    /// Text in `range` set in `style`, with tag 0.
+    pub fn text(range: Range<usize>, style: Style<'a>) -> Self {
+        Self {
+            range,
+            tag: 0,
+            kind: SpanKind::Text(style),
+        }
+    }
+
+    /// The object `atom` at `range`, which must hold one U+FFFC, with tag 0.
+    pub fn atom(range: Range<usize>, atom: Atom) -> Self {
+        Self {
+            range,
+            tag: 0,
+            kind: SpanKind::Atom(atom),
+        }
+    }
+
+    /// Sets the tag.
+    #[must_use]
+    pub fn tag(mut self, tag: u32) -> Self {
+        self.tag = tag;
+        self
+    }
+
+    /// The style, for a text span.
+    pub fn style(&self) -> Option<&Style<'a>> {
+        match &self.kind {
+            SpanKind::Text(style) => Some(style),
+            SpanKind::Atom(_) => None,
+        }
+    }
+
+    /// The object, for an atom.
+    pub fn as_atom(&self) -> Option<&Atom> {
+        match &self.kind {
+            SpanKind::Atom(atom) => Some(atom),
+            SpanKind::Text(_) => None,
+        }
+    }
+}
+
+/// What is wrong with a span.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum SpanProblem {
+    /// The range is empty.
+    Empty,
+    /// The range ends past the text, or before it starts.
+    OutOfRange,
+    /// The range splits a character.
+    NotCharBoundary,
+    /// The span starts before the previous one ends.
+    Overlap,
+    /// Text before the span (or, for index `spans.len()`, at the end of the
+    /// text) is in no span.
+    Gap,
+    /// An atom's text is not exactly one U+FFFC.
+    NotObjectReplacement,
+    /// The style has no fonts.
+    NoFonts,
+    /// The size is not finite and positive.
+    InvalidSize(f32),
+    /// The letter spacing is not finite.
+    InvalidLetterSpacing(f32),
+    /// An atom's width is negative, or a measure is not finite.
+    InvalidAtom,
+}
+
+impl fmt::Display for SpanProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("empty range"),
+            Self::OutOfRange => f.write_str("range outside the text"),
+            Self::NotCharBoundary => f.write_str("range splits a character"),
+            Self::Overlap => f.write_str("overlaps the span before it"),
+            Self::Gap => f.write_str("text before it is in no span"),
+            Self::NotObjectReplacement => f.write_str("an atom's text must be one U+FFFC"),
+            Self::NoFonts => f.write_str("style has no fonts"),
+            Self::InvalidSize(v) => write!(f, "invalid size {v}"),
+            Self::InvalidLetterSpacing(v) => write!(f, "invalid letter spacing {v}"),
+            Self::InvalidAtom => f.write_str("atom width negative or a measure not finite"),
+        }
+    }
+}
+
+/// Consecutive text spans that shape together: their styles differ at most
+/// in tag.
+#[derive(Clone, Debug)]
+pub(crate) struct Group<'a> {
+    pub style: Style<'a>,
+    /// Shaping options from the style and the layout options.
+    pub shape: ShapeOptions,
+    /// The byte range of the text.
+    pub range: Range<usize>,
+    /// The index of the first span in the group.
+    pub first_span: usize,
+    /// The number of spans in the group.
+    pub span_count: usize,
+}
+
+/// Validated spans with their shaping groups.
+pub(crate) struct Prepared<'s, 'a> {
+    pub spans: &'s [Span<'a>],
+    pub groups: Vec<Group<'a>>,
+    /// The group of each span; `None` for atoms.
+    pub span_group: Vec<Option<usize>>,
+}
+
+/// The ligatures CSS turns off when letter spacing is not zero.
+const OPTIONAL_LIGATURES: [Tag; 4] = [
+    Tag::new(b"liga"),
+    Tag::new(b"clig"),
+    Tag::new(b"dlig"),
+    Tag::new(b"hlig"),
+];
+
+impl<'s, 'a> Prepared<'s, 'a> {
+    pub fn new(text: &str, spans: &'s [Span<'a>], options: &LayoutOptions) -> Result<Self, Error> {
+        validate_spans(text, spans)?;
+        let mut groups: Vec<Group<'a>> = Vec::new();
+        let mut span_group = Vec::with_capacity(spans.len());
+        let mut joinable = false;
+        for (i, span) in spans.iter().enumerate() {
+            let Some(style) = span.style() else {
+                span_group.push(None);
+                joinable = false;
+                continue;
+            };
+            if joinable
+                && let Some(last) = groups.last_mut()
+                && last.style.shapes_like(style)
+            {
+                last.range.end = span.range.end;
+                last.span_count += 1;
+            } else {
+                groups.push(Group {
+                    style: *style,
+                    shape: shape_options(style, options),
+                    range: span.range.clone(),
+                    first_span: i,
+                    span_count: 1,
+                });
+            }
+            span_group.push(Some(groups.len() - 1));
+            joinable = true;
+        }
+        Ok(Self {
+            spans,
+            groups,
+            span_group,
+        })
+    }
+
+    /// The index of the span holding byte `pos` (the last span for the end
+    /// of the text).
+    pub fn span_at(&self, pos: usize) -> usize {
+        self.spans
+            .partition_point(|s| s.range.end <= pos)
+            .min(self.spans.len().saturating_sub(1))
+    }
+
+    /// The group of span `span`, for text spans.
+    pub fn group_of(&self, span: usize) -> Option<&Group<'a>> {
+        self.span_group
+            .get(span)
+            .copied()
+            .flatten()
+            .and_then(|g| self.groups.get(g))
+    }
+
+    /// The index of the group holding byte `pos`, if text there is in one.
+    pub fn group_index_at(&self, pos: usize) -> Option<usize> {
+        let i = self.groups.partition_point(|g| g.range.end <= pos);
+        self.groups
+            .get(i)
+            .filter(|g| g.range.start <= pos)
+            .map(|_| i)
+    }
+
+    /// The text span nearest to `span`: itself, else the closest before,
+    /// else the closest after.
+    pub fn nearest_text_span(&self, span: usize) -> Option<usize> {
+        let has = |i: &usize| self.span_group.get(*i).copied().flatten().is_some();
+        (0..=span)
+            .rev()
+            .find(has)
+            .or_else(|| (span + 1..self.spans.len()).find(has))
+    }
+}
+
+/// The shaping options for a style: the layout's direction, script and
+/// language, the style's size and features, with the optional ligatures off
+/// under letter spacing.
+fn shape_options(style: &Style<'_>, options: &LayoutOptions) -> ShapeOptions {
+    let mut shape = options.shape.clone();
+    shape.size = style.size;
+    shape.features.clear();
+    if style.letter_spacing != 0.0 {
+        shape.features.extend(
+            OPTIONAL_LIGATURES
+                .iter()
+                .filter(|tag| !style.features.iter().any(|f| f.tag == **tag))
+                .map(|&tag| Feature::new(tag, 0)),
+        );
+    }
+    shape.features.extend_from_slice(style.features);
+    shape
+}
+
+fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
+    let fail = |index, problem| Err(Error::InvalidSpan { index, problem });
+    let mut at = 0;
+    for (index, span) in spans.iter().enumerate() {
+        let range = &span.range;
+        if range.start >= range.end {
+            return fail(index, SpanProblem::Empty);
+        }
+        if range.end > text.len() {
+            return fail(index, SpanProblem::OutOfRange);
+        }
+        if !(text.is_char_boundary(range.start) && text.is_char_boundary(range.end)) {
+            return fail(index, SpanProblem::NotCharBoundary);
+        }
+        if range.start < at {
+            return fail(index, SpanProblem::Overlap);
+        }
+        if range.start > at {
+            return fail(index, SpanProblem::Gap);
+        }
+        at = range.end;
+        match &span.kind {
+            SpanKind::Text(style) => {
+                if style.stack.is_empty() {
+                    return fail(index, SpanProblem::NoFonts);
+                }
+                if !(style.size.is_finite() && style.size > 0.0) {
+                    return fail(index, SpanProblem::InvalidSize(style.size));
+                }
+                if !style.letter_spacing.is_finite() {
+                    return fail(
+                        index,
+                        SpanProblem::InvalidLetterSpacing(style.letter_spacing),
+                    );
+                }
+            }
+            SpanKind::Atom(atom) => {
+                let mut chars = text.get(range.clone()).unwrap_or_default().chars();
+                if chars.next() != Some(OBJECT_REPLACEMENT) || chars.next().is_some() {
+                    return fail(index, SpanProblem::NotObjectReplacement);
+                }
+                let finite = [atom.width, atom.ascent, atom.descent]
+                    .iter()
+                    .all(|v| v.is_finite());
+                if !finite || atom.width < 0.0 {
+                    return fail(index, SpanProblem::InvalidAtom);
+                }
+            }
+        }
+    }
+    if at < text.len() {
+        return fail(spans.len(), SpanProblem::Gap);
+    }
+    Ok(())
+}

@@ -2,9 +2,10 @@
 //! per line, alignment, justification, line height and ellipsis, on text
 //! shaped with font fallback by `otf-fonts-shape`.
 //!
-//! This is plain styled text, one size and font stack per call, not HTML or
-//! CSS: what PDF creation, text boxes and canvas `fillText` with wrapping
-//! need.
+//! This is plain styled text, not HTML or CSS: what PDF creation, text
+//! boxes and canvas `fillText` with wrapping need. [`layout`] sets a
+//! paragraph in one style; [`layout_spans`] in several, with inline objects
+//! ([`Atom`]), for rich text.
 //!
 //! ```no_run
 //! use otf_fonts_core::{Font, Variations};
@@ -31,7 +32,11 @@ mod breaks;
 mod error;
 mod layout;
 mod options;
+mod spans;
 
 pub use error::Error;
-pub use layout::{Layout, Line, PositionedGlyph, PositionedRun, layout};
+pub use layout::{
+    Layout, Line, PositionedAtom, PositionedGlyph, PositionedRun, layout, layout_spans,
+};
 pub use options::{Align, LayoutOptions, LineHeight};
+pub use spans::{Atom, OBJECT_REPLACEMENT, Span, SpanKind, SpanProblem, Style};
