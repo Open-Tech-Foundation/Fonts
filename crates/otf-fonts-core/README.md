@@ -86,6 +86,7 @@ bitmaps and `sbix` images that are not PNG.
 | `Font` | One font from a `.ttf`, `.otf`, `.ttc` or `.otc`; `Font::count` for collections |
 | `FontInfo`, `Style`, `Axis`, `OutlineFormat` | Names, weight, stretch, style, variation axes and outline format |
 | `Embedding`, `EmbeddingPermission` | `OS/2` `fsType` embedding rights |
+| `Font::fingerprint` | A 64-bit FNV-1a fingerprint of the whole file, computed once and shared by clones; pair it with `Font::index` to catch fonts in the wrong order or the wrong collection (not a security measure) |
 | `Font::glyph_id`, `Font::chars` | Character coverage and the cmap |
 | `Variations`, `Instance` | A size and a position on the variation axes, by tag or as one value per axis in `fvar` order (`from_coordinates`) |
 | `Metrics`, `Decoration` | Line metrics, x and cap height, underline and strikeout |

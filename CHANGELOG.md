@@ -8,6 +8,21 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **otf-fonts-core:** `Font::fingerprint() -> u64`, a fingerprint of the
+  whole font file's bytes for catching mistakes such as fonts in the
+  wrong order or the wrong collection (D37); pair it with `Font::index`
+  for a face. The algorithm is 64-bit FNV-1a, fixed within a `0.x` minor
+  version: a change comes with a minor version bump and an entry here.
+  It is not a security or integrity measure. It is computed on first
+  call and shared by clones and by the fonts a `Collection` returns, so
+  `Font::from_bytes` does no more work than before.
+
+### Changed
+- **otf-fonts-core:** `Collection::add_data` checks every font of a
+  collection before adding any, so a damaged collection adds nothing
+  where it used to add the faces before the bad one.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

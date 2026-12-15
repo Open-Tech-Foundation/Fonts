@@ -288,3 +288,63 @@ fn stripped_font_without_head_has_no_bounds() {
     let font = Font::from_bytes(data.into(), 0).unwrap();
     assert_eq!(font.info().bounds, None);
 }
+
+/// Fingerprints of fixed files. These pin the algorithm (64-bit FNV-1a over
+/// the whole file): if one changes, the algorithm changed, which needs a
+/// minor version bump and a changelog entry, since saved scenes store it.
+#[test]
+fn fingerprint_test_vectors() {
+    assert_eq!(noto_hebrew().fingerprint(), 0xf3f4_cfb9_7f5a_71e9);
+    assert_eq!(cantarell().fingerprint(), 0x5408_4b03_1f0b_39a8);
+    let empty: Arc<[u8]> = Arc::from(&[0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..]);
+    assert_eq!(
+        Font::from_bytes(empty, 0).unwrap().fingerprint(),
+        0x23ae_4ee1_fbe6_228a
+    );
+}
+
+#[test]
+fn fingerprint_follows_the_bytes() {
+    // The same bytes loaded twice, into separate buffers, agree.
+    let once = Font::from_bytes(corpus("NotoSansHebrew-Regular.ttf"), 0).unwrap();
+    let twice = Font::from_bytes(corpus("NotoSansHebrew-Regular.ttf"), 0).unwrap();
+    assert!(!Arc::ptr_eq(once.data(), twice.data()));
+    assert_eq!(once.fingerprint(), twice.fingerprint());
+    // Asking again gives the same value.
+    assert_eq!(once.fingerprint(), once.fingerprint());
+
+    // Different files differ, including a one-byte change.
+    let names = [
+        "NotoSansHebrew-Regular.ttf",
+        "NotoSansArabic-Regular.ttf",
+        "NotoSansTamil-Regular.ttf",
+        "Cantarell-VF.otf",
+        "NotoSansVF-Subset.ttf",
+        "NotoSansJP-Subset.otf",
+    ];
+    let mut prints: Vec<u64> = names
+        .iter()
+        .map(|n| Font::from_bytes(corpus(n), 0).unwrap().fingerprint())
+        .collect();
+    let mut edited = corpus("NotoSansHebrew-Regular.ttf").to_vec();
+    *edited.last_mut().unwrap() ^= 1;
+    prints.push(Font::from_bytes(edited.into(), 0).unwrap().fingerprint());
+    let count = prints.len();
+    prints.sort_unstable();
+    prints.dedup();
+    assert_eq!(prints.len(), count);
+}
+
+/// The fingerprint covers the whole file, so every font of a collection
+/// has the file's fingerprint, not its own font's.
+#[test]
+fn collection_fonts_have_the_file_fingerprint() {
+    let hebrew = corpus("NotoSansHebrew-Regular.ttf");
+    let cantarell_bytes = corpus("Cantarell-VF.otf");
+    let ttc: Arc<[u8]> = build_ttc(&[&hebrew, &cantarell_bytes]).into();
+    let first = Font::from_bytes(ttc.clone(), 0).unwrap();
+    let second = Font::from_bytes(ttc, 1).unwrap();
+    assert_eq!(first.fingerprint(), second.fingerprint());
+    assert_ne!(first.fingerprint(), noto_hebrew().fingerprint());
+    assert_ne!(first.fingerprint(), cantarell().fingerprint());
+}

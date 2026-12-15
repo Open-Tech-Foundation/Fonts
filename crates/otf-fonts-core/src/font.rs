@@ -1,7 +1,7 @@
 //! A loaded font.
 
 use core::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use read_fonts::{FileRef, ReadError};
 use skrifa::{FontRef, MetadataProvider};
@@ -15,8 +15,15 @@ use crate::{Error, FontInfo, GlyphId, Instance, Metrics, Variations};
 /// can be used from any number of threads at once.
 #[derive(Clone)]
 pub struct Font {
-    data: Arc<[u8]>,
+    file: Arc<File>,
     index: u32,
+}
+
+/// A font file's bytes and what is computed once from them, shared by
+/// every [`Font`] made from the file.
+struct File {
+    data: Arc<[u8]>,
+    fingerprint: OnceLock<u64>,
 }
 
 impl Font {
@@ -30,12 +37,32 @@ impl Font {
     /// data, or as an error from the call that needs it ([`Font::metrics`]
     /// needs `head`).
     pub fn from_bytes(data: Arc<[u8]>, index: u32) -> Result<Self, Error> {
-        check_signature(&data)?;
-        match FontRef::from_index(&data, index) {
-            Ok(_) => Ok(Self { data, index }),
+        let file = Arc::new(File {
+            data,
+            fingerprint: OnceLock::new(),
+        });
+        Self::in_file(file, index)
+    }
+
+    /// Another font of the same file, sharing its bytes and fingerprint.
+    pub(crate) fn sibling(&self, index: u32) -> Result<Self, Error> {
+        Self::in_file(self.file.clone(), index)
+    }
+
+    /// Whether `other` shares this font's file, and so its fingerprint.
+    #[cfg(test)]
+    pub(crate) fn shares_file(&self, other: &Font) -> bool {
+        Arc::ptr_eq(&self.file, &other.file)
+    }
+
+    fn in_file(file: Arc<File>, index: u32) -> Result<Self, Error> {
+        let data = &file.data;
+        check_signature(data)?;
+        match FontRef::from_index(data, index) {
+            Ok(_) => Ok(Self { file, index }),
             Err(ReadError::InvalidCollectionIndex(_)) => Err(Error::InvalidIndex {
                 index,
-                count: Self::count(&data)?,
+                count: Self::count(data)?,
             }),
             Err(error) => Err(error.into()),
         }
@@ -53,7 +80,33 @@ impl Font {
 
     /// The whole file this font came from.
     pub fn data(&self) -> &Arc<[u8]> {
-        &self.data
+        &self.file.data
+    }
+
+    /// A 64-bit fingerprint of the whole file this font came from: every
+    /// byte of [`data`](Self::data), whichever font of a collection this
+    /// is. Pair it with [`index`](Self::index) to identify the face.
+    ///
+    /// It is computed on the first call and kept with the file's bytes, so
+    /// clones of this font, other fonts of the same collection loaded
+    /// through [`Collection::add_data`](crate::Collection::add_data), and
+    /// fonts returned by [`Collection::font`](crate::Collection::font)
+    /// share one computation. Loading a font does not compute it.
+    ///
+    /// The algorithm is 64-bit FNV-1a over the file's bytes, in order. It
+    /// is fixed within a `0.x` minor version: a change comes with a minor
+    /// version bump and a changelog entry, since stored fingerprints (for
+    /// example, in scenes saved as bytes) stop matching.
+    ///
+    /// Use it to catch mistakes, such as fonts passed in the wrong order or
+    /// a scene opened against the wrong collection. It is not a security or
+    /// integrity measure: FNV-1a is not cryptographic, and anyone can make
+    /// a different file with the same fingerprint.
+    pub fn fingerprint(&self) -> u64 {
+        *self
+            .file
+            .fingerprint
+            .get_or_init(|| fnv1a_64(&self.file.data))
     }
 
     /// The index of this font within its file.
@@ -105,8 +158,19 @@ impl Font {
     /// Re-borrows the parsed font. `from_bytes` parsed the same immutable
     /// bytes, so this does not fail in practice.
     pub(crate) fn font_ref(&self) -> Option<FontRef<'_>> {
-        FontRef::from_index(&self.data, self.index).ok()
+        FontRef::from_index(&self.file.data, self.index).ok()
     }
+}
+
+/// 64-bit FNV-1a (Fowler, Noll and Vo): for each byte, xor it into the
+/// hash, then multiply by the FNV prime. This is [`Font::fingerprint`]'s
+/// algorithm, so it must not change within a `0.x` minor version.
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    bytes.iter().fold(OFFSET_BASIS, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(PRIME)
+    })
 }
 
 /// Fails with [`Error::NotAFont`] unless `data` starts with the signature of
@@ -124,7 +188,7 @@ impl fmt::Debug for Font {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Font")
             .field("index", &self.index)
-            .field("len", &self.data.len())
+            .field("len", &self.file.data.len())
             .finish()
     }
 }
@@ -137,6 +201,33 @@ mod tests {
     fn font_is_send_sync_and_cheap_to_clone() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<Font>();
+    }
+
+    #[test]
+    fn fnv1a_matches_the_published_vectors() {
+        // From the FNV reference test suite.
+        assert_eq!(fnv1a_64(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a_64(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a_64(b"foobar"), 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn fingerprint_is_lazy_and_shared_by_clones_and_siblings() {
+        let empty: Arc<[u8]> = Arc::from(&[0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..]);
+        let font = Font::from_bytes(empty, 0).unwrap();
+        // Loading does not compute it.
+        assert_eq!(font.file.fingerprint.get(), None);
+        let clone = font.clone();
+        let sibling = font.sibling(0).unwrap();
+        assert_eq!(font.fingerprint(), 0x23ae_4ee1_fbe6_228a);
+        // One computation, seen by every font of the file.
+        assert_eq!(clone.file.fingerprint.get(), Some(&0x23ae_4ee1_fbe6_228a));
+        assert_eq!(sibling.file.fingerprint.get(), Some(&0x23ae_4ee1_fbe6_228a));
+        assert!(Arc::ptr_eq(&font.file, &sibling.file));
+        assert_eq!(
+            font.sibling(1).unwrap_err(),
+            Error::InvalidIndex { index: 1, count: 1 }
+        );
     }
 
     #[test]

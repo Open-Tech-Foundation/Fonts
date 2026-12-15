@@ -1048,3 +1048,46 @@ follows CSS, that is why.
   `fallback_strut_fixed` are new. The `layout_spans` fuzz target
   builds spans from the input, valid and not, and checks that lines tile
   the text and every atom in a kept line comes out once.
+
+## D37: A font fingerprint (`Font::fingerprint`)
+Typeset saves scenes as bytes that refer to fonts by position in a list
+it passes back in when the scene is drawn. Nothing caught a scene drawn
+against a different list, or a list in a different order: glyph IDs from
+one font drawn with another give wrong glyphs and no error. A scene now
+stores each font's fingerprint, and checks it on load.
+- **API.** `Font::fingerprint() -> u64`. It covers the whole file's
+  bytes (`Font::data`), not one font of a collection, so the fonts of a
+  `.ttc` share it; callers pair it with `Font::index` for a face.
+- **Lazy and shared.** A `Font` now holds an `Arc` of the file: its
+  bytes and a `OnceLock<u64>`. The first call computes the value; clones,
+  the other fonts of a collection loaded by `Collection::add_data`, and
+  the fonts `Collection::font` returns (a clone of the added font, or of
+  the deferred face's one load) all see it. `Font::from_bytes` does not
+  read the bytes, so loading is as fast as before; it allocates one more
+  small `Arc`. No unsafe code. Two `from_bytes` calls on separate copies
+  of a file compute it twice and agree.
+- **Algorithm: 64-bit FNV-1a**, written in `font.rs` (a dozen lines), no
+  new crates. It is published, simple to check by hand and in any
+  language, and has test vectors of its own. It reads one byte at a
+  time, about 1 GB/s in a release build (10 ms for the 11 MB Noto Color
+  Emoji), so a 20 MB CJK font takes about 20 ms, once per file. Faster
+  hashes (xxHash, wyhash, SipHash from `std`) were passed over: `std`'s
+  `DefaultHasher` may change between Rust releases, and the others mean
+  a crate or a longer port, for a value computed once per file.
+- **Stability.** The algorithm is fixed within a `0.x` minor version.
+  Changing it needs a minor version bump and a changelog entry, because
+  scenes saved as bytes store the value. Tests pin values for fixed
+  files, so a change fails the build.
+- **Not a security measure.** It catches mistakes (the wrong font order,
+  the wrong collection, a font file updated on disk). FNV-1a is not
+  cryptographic and collisions can be made on purpose; it says nothing
+  about a font's integrity or origin. The docs say so.
+- **`add_data` is all or nothing.** Building the faces of a collection
+  from one shared file, `add_data` now checks every index before adding
+  any, where before a bad index left the earlier faces added.
+- **Tests:** the published FNV-1a vectors; fixed values for two corpus
+  fonts and a table-less font; clones, siblings, `add_data` faces, `add`
+  and deferred faces share one computation (unit tests see the shared
+  `OnceLock` filled after one call); separate loads of the same bytes
+  agree; six corpus files and a one-byte edit all differ; every font of a
+  collection has the file's fingerprint, different from its members'.
