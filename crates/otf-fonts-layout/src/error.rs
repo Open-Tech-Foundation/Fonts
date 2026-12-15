@@ -2,6 +2,8 @@
 
 use core::fmt;
 
+use crate::SpanProblem;
+
 /// Why a paragraph could not be laid out.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -13,6 +15,16 @@ pub enum Error {
     InvalidWidth(f32),
     /// The line height or tab size is negative, NaN or infinite.
     InvalidSpacing(f32),
+    /// A span is malformed, or the spans do not tile the text.
+    InvalidSpan {
+        /// The span at fault; `spans.len()` when the spans stop before the
+        /// text does.
+        index: usize,
+        /// What is wrong.
+        problem: SpanProblem,
+    },
+    /// The base style of [`layout_spans`](crate::layout_spans) is unusable.
+    InvalidBase(SpanProblem),
 }
 
 impl fmt::Display for Error {
@@ -21,6 +33,8 @@ impl fmt::Display for Error {
             Self::Shape(e) => e.fmt(f),
             Self::InvalidWidth(w) => write!(f, "invalid layout width {w}"),
             Self::InvalidSpacing(v) => write!(f, "invalid line height or tab size {v}"),
+            Self::InvalidSpan { index, problem } => write!(f, "span {index}: {problem}"),
+            Self::InvalidBase(problem) => write!(f, "base style: {problem}"),
         }
     }
 }

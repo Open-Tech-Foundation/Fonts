@@ -120,7 +120,8 @@ pub fn shape_text(
 /// Clusters are byte offsets into the whole `text`.
 ///
 /// This is what paragraph layout calls for each line it breaks; for text
-/// without line breaking, use [`shape_text`].
+/// without line breaking, use [`shape_text`]. It is [`shape_segments`] with
+/// one segment covering the line.
 pub fn shape_line(
     stack: &[Shaper],
     text: &str,
@@ -132,20 +133,91 @@ pub fn shape_line(
     if stack.is_empty() {
         return Err(Error::NoFonts);
     }
+    shape_segments(
+        text,
+        line.clone(),
+        bidi,
+        &[Segment::new(line, stack, options)],
+    )
+}
+
+/// A stretch of a line shaped with its own fonts and options: one style of
+/// a paragraph with mixed styles.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Segment<'a> {
+    /// The byte range of the text, inside the line.
+    pub range: Range<usize>,
+    /// The fonts, in order of preference. A run's
+    /// [`font`](GlyphRun::font) indexes the stack of its segment.
+    pub stack: &'a [Shaper],
+    /// Size, features and language. Its direction and script are ignored:
+    /// both come from the line.
+    pub options: &'a ShapeOptions,
+}
+
+impl<'a> Segment<'a> {
+    /// A segment of `range` shaped with `stack` and `options`.
+    pub fn new(range: Range<usize>, stack: &'a [Shaper], options: &'a ShapeOptions) -> Self {
+        Self {
+            range,
+            stack,
+            options,
+        }
+    }
+}
+
+/// Shapes one line made of segments with different fonts and options, as
+/// [`shape_line`] shapes a line with one.
+///
+/// Bidi levels (rule L1 for a line ending at `line.end`) and scripts are
+/// resolved over the whole line; then each segment is split into runs by
+/// level, script and font from its own stack, and shaped with its own
+/// options, with the text around it as context. No run crosses a segment.
+/// Segments must be in order and inside the line, but need not cover it:
+/// text between them is not shaped (layout leaves inline objects there).
+/// A segment outside the line, out of order or not on character boundaries
+/// is [`Error::InvalidRange`]; one with no fonts is [`Error::NoFonts`].
+///
+/// Runs come out in text order. To find a run's segment, look up its
+/// `range.start`.
+pub fn shape_segments(
+    text: &str,
+    line: Range<usize>,
+    bidi: &BidiParagraphs,
+    segments: &[Segment<'_>],
+) -> Result<ShapedText, Error> {
     if text.get(line.clone()).is_none() {
         return Err(Error::InvalidRange);
     }
+    let mut at = line.start;
+    for segment in segments {
+        segment.options.check(text)?;
+        if segment.stack.is_empty() {
+            return Err(Error::NoFonts);
+        }
+        let range = &segment.range;
+        if range.start < at || range.end > line.end || text.get(range.clone()).is_none() {
+            return Err(Error::InvalidRange);
+        }
+        at = range.end.max(range.start);
+    }
     let levels = bidi.line_levels(text, line.clone());
-    let itemized = itemize(text, line.clone(), &levels, stack);
+    let parts: Vec<(Range<usize>, &[Shaper])> = segments
+        .iter()
+        .map(|s| (s.range.clone(), s.stack))
+        .collect();
+    let itemized = itemize(text, line.clone(), &levels, &parts);
     let mut runs = Vec::with_capacity(itemized.items.len());
     for item in itemized.items {
-        let shaper = stack.get(item.font).ok_or(Error::NoFonts)?;
+        let segment = segments.get(item.segment).ok_or(Error::InvalidRange)?;
+        let shaper = segment.stack.get(item.font).ok_or(Error::NoFonts)?;
         let glyphs = shaper.shape_range(
             text,
             item.range.clone(),
             Some(Direction::from_level(item.level)),
             Some(item.script),
-            options,
+            segment.options,
         )?;
         runs.push(GlyphRun {
             font: item.font,

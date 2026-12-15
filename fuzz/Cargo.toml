@@ -50,6 +50,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "layout_spans"
+path = "fuzz_targets/layout_spans.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "subset"
 path = "fuzz_targets/subset.rs"
 test = false

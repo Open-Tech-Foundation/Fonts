@@ -412,3 +412,108 @@ fn emoji_shape_to_glyphs_with_bitmaps() {
         "the flag is a GSUB ligature, not a cmap glyph"
     );
 }
+
+#[test]
+fn segments_shape_with_their_own_fonts_and_options() {
+    use otf_fonts_shape::{BidiParagraphs, Segment, shape_line, shape_segments};
+    let one = [latin(), hebrew()];
+    let other = [hebrew(), latin()];
+    let small = ShapeOptions::new(10.0);
+    let big = ShapeOptions::new(30.0);
+    let text = "office שלום done";
+    let bidi = BidiParagraphs::new(text, None);
+    let line = 0..text.len();
+    let he = text.find('ש').unwrap();
+
+    // One segment over the line is shape_line.
+    let whole = shape_segments(
+        text,
+        line.clone(),
+        &bidi,
+        &[Segment::new(line.clone(), &one, &small)],
+    )
+    .unwrap();
+    assert_eq!(
+        whole,
+        shape_line(&one, text, line.clone(), &bidi, &small).unwrap()
+    );
+
+    // Two segments: the second in its own stack and size. No run crosses
+    // the boundary, and fonts index each segment's stack.
+    let shaped = shape_segments(
+        text,
+        line.clone(),
+        &bidi,
+        &[
+            Segment::new(0..3, &one, &small),
+            Segment::new(3..text.len(), &other, &big),
+        ],
+    )
+    .unwrap();
+    assert!(
+        shaped
+            .runs
+            .iter()
+            .all(|r| r.range.end <= 3 || r.range.start >= 3)
+    );
+    let hebrew_run = shaped.runs.iter().find(|r| r.range.start == he).unwrap();
+    assert_eq!((hebrew_run.font, hebrew_run.level), (0, 1));
+    let tail = shaped.runs.last().unwrap();
+    assert_eq!(tail.font, 1, "Latin in the second stack is its font 1");
+    let first = &shaped.runs[0];
+    assert_eq!(&text[first.range.clone()], "off");
+    // 'f' then 'f' at size 10, the "fi" ligature not formed across segments.
+    assert_eq!(first.glyphs.len(), 3);
+    assert!(tail.width() > 2.0 * whole.runs.last().unwrap().width());
+
+    // Gaps are left unshaped (layout puts inline objects there).
+    let gappy = shape_segments(
+        text,
+        line.clone(),
+        &bidi,
+        &[
+            Segment::new(0..3, &one, &small),
+            Segment::new(6..text.len(), &one, &small),
+        ],
+    )
+    .unwrap();
+    assert!(
+        gappy
+            .runs
+            .iter()
+            .all(|r| r.range.start >= 6 || r.range.end <= 3)
+    );
+    assert!(
+        shape_segments(text, line.clone(), &bidi, &[])
+            .unwrap()
+            .runs
+            .is_empty()
+    );
+
+    // Out of order, outside the line, splitting a character: errors.
+    let bad = |segments: &[Segment<'_>]| shape_segments(text, line.clone(), &bidi, segments);
+    assert_eq!(
+        bad(&[
+            Segment::new(4..6, &one, &small),
+            Segment::new(0..3, &one, &small)
+        ]),
+        Err(Error::InvalidRange)
+    );
+    assert_eq!(
+        bad(&[Segment::new(0..99, &one, &small)]),
+        Err(Error::InvalidRange)
+    );
+    assert_eq!(
+        bad(&[Segment::new(0..he + 1, &one, &small)]),
+        Err(Error::InvalidRange)
+    );
+    assert_eq!(bad(&[Segment::new(0..3, &[], &small)]), Err(Error::NoFonts));
+    assert!(matches!(
+        bad(&[Segment::new(0..3, &one, &ShapeOptions::new(f32::NAN))]),
+        Err(Error::Font(_))
+    ));
+    assert_eq!(
+        shape_segments(text, 0..99, &bidi, &[]),
+        Err(Error::InvalidRange)
+    );
+}

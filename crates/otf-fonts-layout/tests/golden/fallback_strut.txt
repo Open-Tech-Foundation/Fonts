@@ -1,0 +1,9 @@
+block width=183.6 height=120.5 truncated=false missing=[]
+line 0 "Hello world" x=0.0 width=103.3 top=0.0 baseline=19.7 height=24.0
+  run font=0 level=0 x=0.0 glyphs=11 "Hello world"
+line 1 "வணக\u{bcd}கம\u{bcd} உலகம\u{bcd}" x=0.0 width=183.6 top=24.0 baseline=43.7 height=27.1
+  run font=1 level=0 x=0.0 glyphs=10 "வணக\u{bcd}கம\u{bcd} உலகம\u{bcd}"
+line 2 "مرحبا بالعالم" x=203.6 width=96.4 top=51.1 baseline=78.5 height=42.2
+  run font=2 level=1 x=203.6 glyphs=15 "مرحبا بالعالم"
+line 3 "שלום עולם" x=208.1 width=91.9 top=93.3 baseline=114.7 height=27.2
+  run font=3 level=1 x=208.1 glyphs=9 "שלום עולם"

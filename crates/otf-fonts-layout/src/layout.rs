@@ -3,13 +3,14 @@
 use core::ops::Range;
 
 use icu_segmenter::GraphemeClusterSegmenter;
-use otf_fonts_core::GlyphId;
+use otf_fonts_core::{Decoration, GlyphId, Metrics};
 use otf_fonts_shape::bidi::visual_order;
 use otf_fonts_shape::{
-    BidiParagraphs, Direction, GlyphRun, ShapeOptions, Shaper, shape_line, shape_text,
+    BidiParagraphs, Direction, Glyph, Segment, Shaper, shape_segments, shape_text,
 };
 
 use crate::breaks::{Break, break_opportunities};
+use crate::spans::{Group, Prepared, Span, Style};
 use crate::{Align, Error, LayoutOptions, LineHeight};
 
 /// Slack when comparing widths, so rounding never pushes a fitting word to
@@ -46,6 +47,8 @@ pub struct Line {
     pub content: Range<usize>,
     /// The runs, in visual order (left to right on the line).
     pub runs: Vec<PositionedRun>,
+    /// The inline objects on the line, in visual order.
+    pub atoms: Vec<PositionedAtom>,
     /// The paragraph's direction.
     pub direction: Direction,
     /// Left edge of the line's content.
@@ -54,30 +57,43 @@ pub struct Line {
     pub width: f32,
     /// Top of the line box.
     pub top: f32,
-    /// The baseline glyphs sit on.
+    /// The baseline glyphs and atoms sit on.
     pub baseline: f32,
-    /// Height of the line box.
+    /// Height of the line box: from the top of its tallest content to the
+    /// bottom of its deepest, each style with its own line height.
     pub height: f32,
-    /// The largest ascent among the line's fonts.
+    /// The largest ascent among the line's fonts and atoms.
     pub ascent: f32,
-    /// The largest descent among the line's fonts, as a positive distance
-    /// below the baseline.
+    /// The largest descent among the line's fonts and atoms, as a positive
+    /// distance below the baseline.
     pub descent: f32,
     /// The line ends with an ellipsis.
     pub ellipsis: bool,
 }
 
-/// A run of glyphs from one font, placed on its line.
+/// A run of glyphs from one font and one span, placed on its line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PositionedRun {
-    /// Index of the font in the stack.
+    /// Index of the font in the stack of the run's style: its span's, or
+    /// for the ellipsis the base style's.
     pub font: usize,
+    /// Index of the run's span; `None` for the ellipsis, which is set in
+    /// the base style.
+    pub span: Option<usize>,
     /// The bidi level: odd runs are right to left.
     pub level: u8,
-    /// The text the run covers; empty for the ellipsis.
+    /// The text the run covers; empty for the ellipsis. A ligature across a
+    /// boundary between spans that differ only in tag belongs to the span
+    /// of its first character, so the range can reach into the next span.
     pub range: Range<usize>,
     /// This run is the ellipsis, not text from the paragraph.
     pub ellipsis: bool,
+    /// The font's underline at the run's size, as the font gives it: y up,
+    /// `offset` from the baseline to the top of the line (negative is
+    /// below). `None` if the font does not say.
+    pub underline: Option<Decoration>,
+    /// The font's strikeout, like [`underline`](Self::underline).
+    pub strikeout: Option<Decoration>,
     /// The glyphs, left to right.
     pub glyphs: Vec<PositionedGlyph>,
 }
@@ -96,12 +112,36 @@ pub struct PositionedGlyph {
     pub x: f32,
     /// Vertical position of the glyph origin (y grows downwards).
     pub y: f32,
-    /// The space the glyph takes on the line, after tabs and justification.
+    /// The space the glyph takes on the line, after letter spacing, tabs and
+    /// justification.
     pub advance: f32,
 }
 
+/// An inline object placed on its line. Its box runs from `x` to
+/// `x + width`, and from `baseline - ascent` to `baseline + descent`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PositionedAtom {
+    /// Index of the atom's span.
+    pub span: usize,
+    /// The U+FFFC the atom stands for.
+    pub range: Range<usize>,
+    /// The bidi level of its place in the text.
+    pub level: u8,
+    /// Left edge.
+    pub x: f32,
+    /// The baseline it sits on (its line's).
+    pub baseline: f32,
+    /// Its width.
+    pub width: f32,
+    /// Its height above the baseline.
+    pub ascent: f32,
+    /// Its depth below the baseline.
+    pub descent: f32,
+}
+
 impl Layout {
-    /// Every glyph with the index of its font, in drawing order.
+    /// Every glyph with the index of its font in its span's stack, in
+    /// drawing order.
     pub fn glyphs(&self) -> impl Iterator<Item = (usize, &PositionedGlyph)> + '_ {
         self.lines
             .iter()
@@ -111,7 +151,8 @@ impl Layout {
 
     /// Every glyph with the index of its font and the text it stands for, in
     /// drawing order: what a PDF `ToUnicode` map, or the glyph set of a font
-    /// subset, needs. `text` is the text that was laid out.
+    /// subset, needs. `text` is the text that was laid out. With several
+    /// styles, the font index is into the stack of the run's span.
     ///
     /// The first glyph of each cluster carries the cluster's text (a `ﬁ`
     /// ligature carries `"fi"`); the cluster's other glyphs carry
@@ -155,7 +196,8 @@ fn run_texts<'a>(run: &PositionedRun, text: &'a str) -> Vec<(usize, GlyphId, Opt
         .collect()
 }
 
-/// Lays out `text` with fallback across `stack`, in order of preference.
+/// Lays out `text` with fallback across `stack`, in order of preference,
+/// in one style: the size and features of `options.shape`.
 ///
 /// The text is split into paragraphs at hard breaks, each paragraph into
 /// lines at UAX #14 break opportunities so that each line fits
@@ -163,13 +205,66 @@ fn run_texts<'a>(run: &PositionedRun, text: &'a str) -> Vec<(usize, GlyphId, Opt
 /// own (bidi rules L1 and L2 per line). Spaces at the end of a line hang
 /// outside the width. A word wider than the line on its own breaks between
 /// grapheme clusters if `options.break_words` is set.
+///
+/// This is [`layout_spans`] with one span over the whole text, in the same
+/// style as the base.
 pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<Layout, Error> {
     validate(options)?;
     if stack.is_empty() {
         return Err(otf_fonts_shape::Error::NoFonts.into());
     }
-    let shape = &options.shape;
-    let bidi = BidiParagraphs::new(text, shape.direction);
+    let size = options.shape.size;
+    if !(size.is_finite() && size > 0.0) {
+        return Err(otf_fonts_shape::Error::Font(otf_fonts_core::Error::InvalidSize(size)).into());
+    }
+    let style = Style::new(stack, size).features(&options.shape.features);
+    let spans: Vec<Span<'_>> = if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![Span::text(0..text.len(), style)]
+    };
+    layout_spans(text, &style, &spans, options)
+}
+
+/// Lays out a paragraph (or several, split at hard breaks) whose text is in
+/// several styles and holds inline objects, as [`layout`] does for one
+/// style.
+///
+/// `base` is the paragraph's own style (CSS's root inline box). Every line
+/// is at least as tall as its first font at its size and line height (the
+/// strut), the ellipsis is set in it, and spans without a line height take
+/// its. Its own line height, if unset, is `options.line_height`. An
+/// unusable base is [`Error::InvalidBase`].
+///
+/// `spans` must tile `text`: in order, non-empty, on character boundaries,
+/// without gaps or overlaps; an atom's span is one U+FFFC. Anything else is
+/// [`Error::InvalidSpan`]. Empty text takes no spans.
+///
+/// Bidi and line breaking run over the whole text. Consecutive spans whose
+/// styles shape alike are shaped together, so kerning and ligatures survive
+/// a colour change, and their glyphs are split back into one run per span.
+/// Stacks compare by identity: stacks built separately never join, even
+/// from the same fonts (see [`Style`]). A line is as tall as its tallest
+/// content: the strut, each span's text with its own line height shared
+/// above and below (CSS half-leading), and each atom's ascent and descent.
+/// `options.shape` gives the base direction, language and length limit; its
+/// size and features are not used.
+pub fn layout_spans(
+    text: &str,
+    base: &Style<'_>,
+    spans: &[Span<'_>],
+    options: &LayoutOptions,
+) -> Result<Layout, Error> {
+    validate(options)?;
+    if text.len() > options.shape.max_len {
+        return Err(otf_fonts_shape::Error::TooLong {
+            len: text.len(),
+            max: options.shape.max_len,
+        }
+        .into());
+    }
+    let prep = Prepared::new(text, base, spans, options)?;
+    let bidi = BidiParagraphs::new(text, options.shape.direction);
     let breaks = break_opportunities(text);
     let graphemes: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
 
@@ -177,7 +272,7 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
     let mut measures = Vec::new();
     let mut plans: Vec<Plan> = Vec::new();
     for (para, direction) in bidi.paragraphs() {
-        let measure = Measure::new(stack, text, para.clone(), &bidi, shape)?;
+        let measure = Measure::new(&prep, text, para.clone(), &bidi)?;
         let max = if options.wrap { options.width } else { None };
         plan_paragraph(
             text,
@@ -219,11 +314,7 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
         }
     }
 
-    let mut metrics = MetricsCache::new(stack, shape.size);
-    let tab_width = tab_width(stack, shape, options.tab_size)?;
-    // Shapers give a tab `.notdef`, as HarfBuzz does; it is drawn as each
-    // font's space glyph instead, so it never shows as a box.
-    let space_glyphs: Vec<Option<GlyphId>> = stack.iter().map(|s| s.font().glyph_id(' ')).collect();
+    let mut fonts = FontCache::new(&prep, options.tab_size)?;
     let mut lines = Vec::with_capacity(plans.len());
     let mut missing = Vec::new();
     let mut top = 0.0;
@@ -233,46 +324,50 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
         if plan.ellipsis
             && let Some(mark) = options.ellipsis.as_deref().filter(|m| !m.is_empty())
         {
-            let mark_options = shape.clone().direction(plan.direction);
-            let shaped = shape_text(stack, mark, &mark_options)?;
+            // The ellipsis is set in the base style, as CSS sets it in the
+            // block's.
+            let base = &prep.base;
+            let mark_options = base.shape.clone().direction(plan.direction);
+            let shaped = shape_text(base.style.stack, mark, &mark_options)?;
+            ellipsis_runs = shaped
+                .runs
+                .into_iter()
+                .map(|r| {
+                    let mut glyphs = r.glyphs;
+                    letter_space(&mut glyphs, base.style.letter_spacing);
+                    LineRun {
+                        kind: RunKind::Ellipsis,
+                        span: None,
+                        group: prep.base_id(),
+                        font: r.font,
+                        level: r.level,
+                        range: r.range,
+                        glyphs,
+                    }
+                })
+                .collect();
             if let (Some(width), Some(measure)) = (options.width, measures.get(plan.measure)) {
-                let available = width - shaped.width();
+                let mark_width: f32 = ellipsis_runs.iter().map(LineRun::width).sum();
                 content_end = fit_before(
                     text,
                     &graphemes,
                     measure,
                     plan.range.start,
                     content_end,
-                    available,
+                    width - mark_width,
                 );
             }
-            ellipsis_runs = shaped.runs;
         }
         let content = plan.range.start..content_end;
-        let shaped = if content.is_empty() {
-            None
+        let mut runs = if content.is_empty() {
+            Vec::new()
         } else {
-            Some(shape_line(stack, text, content.clone(), &bidi, shape)?)
+            shape_styled(&prep, text, content.clone(), &bidi, Some(&mut missing))?
         };
-        let mut runs: Vec<(GlyphRun, bool)> = Vec::new();
-        if let Some(shaped) = shaped {
-            missing.extend(shaped.missing);
-            runs.extend(shaped.runs.into_iter().map(|r| (r, false)));
-        }
         let has_ellipsis = !ellipsis_runs.is_empty();
-        runs.extend(ellipsis_runs.into_iter().map(|r| (r, true)));
+        runs.extend(ellipsis_runs);
 
-        let mut line = place_line(
-            text,
-            plan,
-            content,
-            runs,
-            tab_width,
-            &space_glyphs,
-            options,
-            &mut metrics,
-            top,
-        );
+        let mut line = place_line(text, plan, content, runs, &prep, options, &mut fonts, top);
         line.ellipsis = has_ellipsis;
         top += line.height;
         lines.push(line);
@@ -295,6 +390,9 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
         line.x = x;
         for glyph in line.runs.iter_mut().flat_map(|r| r.glyphs.iter_mut()) {
             glyph.x += x;
+        }
+        for atom in &mut line.atoms {
+            atom.x += x;
         }
     }
 
@@ -325,6 +423,184 @@ fn validate(options: &LayoutOptions) -> Result<(), Error> {
     Ok(())
 }
 
+/// What a run on a line is.
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum RunKind {
+    Text,
+    Atom,
+    Ellipsis,
+}
+
+/// A run of one span (or the ellipsis) before placement: glyphs in visual
+/// order, or an atom as one glyph as wide as it.
+#[derive(Clone, Debug)]
+struct LineRun {
+    kind: RunKind,
+    /// The span; `None` for the ellipsis.
+    span: Option<usize>,
+    /// The id of the style's group ([`Prepared::group`]); unused for atoms.
+    group: usize,
+    font: usize,
+    level: u8,
+    range: Range<usize>,
+    glyphs: Vec<Glyph>,
+}
+
+impl LineRun {
+    fn width(&self) -> f32 {
+        self.glyphs.iter().map(|g| g.x_advance).sum()
+    }
+}
+
+/// Adds `spacing` after each cluster of `glyphs`, a run in visual order.
+fn letter_space(glyphs: &mut [Glyph], spacing: f32) {
+    if spacing == 0.0 {
+        return;
+    }
+    let mut i = 0;
+    while let Some(cluster) = glyphs.get(i).map(|g| g.cluster) {
+        let mut last = i;
+        while glyphs.get(last + 1).is_some_and(|g| g.cluster == cluster) {
+            last += 1;
+        }
+        if let Some(g) = glyphs.get_mut(last) {
+            g.x_advance += spacing;
+        }
+        i = last + 1;
+    }
+}
+
+/// Shapes `range` (inside one paragraph) as one line: each group with its
+/// own style, glyphs split back by span, letter spacing applied, and atoms
+/// as runs of their own. Runs come out in text order.
+fn shape_styled(
+    prep: &Prepared<'_, '_>,
+    text: &str,
+    range: Range<usize>,
+    bidi: &BidiParagraphs,
+    missing: Option<&mut Vec<Range<usize>>>,
+) -> Result<Vec<LineRun>, Error> {
+    let first = prep.groups.partition_point(|g| g.range.end <= range.start);
+    let segments: Vec<Segment<'_>> = prep
+        .groups
+        .get(first..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|g| g.range.start < range.end)
+        .map(|g| {
+            let r = g.range.start.max(range.start)..g.range.end.min(range.end);
+            Segment::new(r, g.style.stack, &g.shape)
+        })
+        .collect();
+    let shaped = shape_segments(text, range.clone(), bidi, &segments)?;
+    if let Some(missing) = missing {
+        missing.extend(shaped.missing);
+    }
+
+    let mut out = Vec::with_capacity(shaped.runs.len());
+    for run in shaped.runs {
+        let Some(id) = prep.group_index_at(run.range.start) else {
+            continue;
+        };
+        split_by_span(prep, id, run, &mut out);
+    }
+
+    // Atoms, at the level bidi gives their place in the line.
+    let first_span = prep.span_at(range.start);
+    let atoms: Vec<(usize, &Span<'_>)> = prep
+        .spans
+        .iter()
+        .enumerate()
+        .skip(first_span)
+        .take_while(|(_, s)| s.range.start < range.end)
+        .filter(|(_, s)| s.range.start >= range.start && s.as_atom().is_some())
+        .collect();
+    if !atoms.is_empty() {
+        let levels = bidi.line_levels(text, range.clone());
+        for (index, span) in atoms {
+            let Some(atom) = span.as_atom() else {
+                continue;
+            };
+            out.push(LineRun {
+                kind: RunKind::Atom,
+                span: Some(index),
+                group: usize::MAX,
+                font: 0,
+                level: levels
+                    .get(span.range.start - range.start)
+                    .copied()
+                    .unwrap_or(0),
+                range: span.range.clone(),
+                glyphs: vec![Glyph {
+                    id: GlyphId::NOTDEF,
+                    cluster: span.range.start as u32,
+                    x_advance: atom.width,
+                    y_advance: 0.0,
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    unsafe_to_break: false,
+                }],
+            });
+        }
+        out.sort_by_key(|r| r.range.start);
+    }
+    Ok(out)
+}
+
+/// Splits a shaped run of `group` into one run per span, by the span of each
+/// glyph's cluster, in text order; applies the group's letter spacing.
+fn split_by_span(
+    prep: &Prepared<'_, '_>,
+    id: usize,
+    run: otf_fonts_shape::GlyphRun,
+    out: &mut Vec<LineRun>,
+) {
+    let Some(group) = prep.groups.get(id) else {
+        return;
+    };
+    let spacing = group.style.letter_spacing;
+    let make = |span, range, mut glyphs: Vec<Glyph>| {
+        letter_space(&mut glyphs, spacing);
+        LineRun {
+            kind: RunKind::Text,
+            span: Some(span),
+            group: id,
+            font: run.font,
+            level: run.level,
+            range,
+            glyphs,
+        }
+    };
+    if group.span_count <= 1 {
+        out.push(make(group.first_span, run.range.clone(), run.glyphs));
+        return;
+    }
+    // Consecutive glyphs of one span (clusters are monotonic in a run),
+    // each with its smallest cluster.
+    let mut pieces: Vec<(usize, u32, Vec<Glyph>)> = Vec::new();
+    for g in &run.glyphs {
+        let span = prep.span_at(g.cluster as usize);
+        match pieces.last_mut() {
+            Some((s, min, glyphs)) if *s == span => {
+                *min = (*min).min(g.cluster);
+                glyphs.push(*g);
+            }
+            _ => pieces.push((span, g.cluster, vec![*g])),
+        }
+    }
+    pieces.sort_by_key(|p| p.1);
+    let starts: Vec<usize> = pieces.iter().map(|p| p.1 as usize).collect();
+    for (i, (span, _, glyphs)) in pieces.into_iter().enumerate() {
+        let start = if i == 0 {
+            run.range.start
+        } else {
+            starts.get(i).copied().unwrap_or(run.range.start)
+        };
+        let end = starts.get(i + 1).copied().unwrap_or(run.range.end);
+        out.push(make(span, start..end.max(start), glyphs));
+    }
+}
+
 /// A line before shaping.
 #[derive(Clone, Debug)]
 struct Plan {
@@ -350,15 +626,14 @@ struct Measure {
 
 impl Measure {
     fn new(
-        stack: &[Shaper],
+        prep: &Prepared<'_, '_>,
         text: &str,
         para: Range<usize>,
         bidi: &BidiParagraphs,
-        options: &ShapeOptions,
     ) -> Result<Self, Error> {
         let mut by_byte = vec![0.0f32; para.len() + 1];
-        let shaped = shape_line(stack, text, para.clone(), bidi, options)?;
-        for glyph in shaped.runs.iter().flat_map(|r| &r.glyphs) {
+        let runs = shape_styled(prep, text, para.clone(), bidi, None)?;
+        for glyph in runs.iter().flat_map(|r| &r.glyphs) {
             let i = (glyph.cluster as usize).saturating_sub(para.start);
             if let Some(slot) = by_byte.get_mut(i) {
                 *slot += glyph.x_advance;
@@ -510,49 +785,83 @@ fn fit_before(
         .unwrap_or(start)
 }
 
-/// Font metrics at the layout size, read once per font.
-struct MetricsCache<'a> {
-    stack: &'a [Shaper],
-    size: f32,
-    cache: Vec<Option<(f32, f32, f32)>>,
+/// What each group needs for placing: font metrics at its size (read once
+/// per font), its tab width and its fonts' space glyphs.
+struct FontCache<'p, 's, 'a> {
+    prep: &'p Prepared<'s, 'a>,
+    /// Per group id (the base style last), per font of its stack.
+    metrics: Vec<Vec<Option<Option<Metrics>>>>,
+    tab_widths: Vec<f32>,
 }
 
-impl<'a> MetricsCache<'a> {
-    fn new(stack: &'a [Shaper], size: f32) -> Self {
-        Self {
-            stack,
-            size,
-            cache: vec![None; stack.len()],
+impl<'p, 's, 'a> FontCache<'p, 's, 'a> {
+    fn new(prep: &'p Prepared<'s, 'a>, tab_size: f32) -> Result<Self, Error> {
+        let all = || prep.groups.iter().chain([&prep.base]);
+        let mut tab_widths = Vec::with_capacity(prep.groups.len() + 1);
+        for group in all() {
+            tab_widths.push(tab_width(group, tab_size)?);
         }
+        Ok(Self {
+            prep,
+            metrics: all().map(|g| vec![None; g.style.stack.len()]).collect(),
+            tab_widths,
+        })
     }
 
-    /// (ascent, descent as a positive distance, line gap) of font `i`. A
-    /// font without usable metrics counts as 0.8 em up and 0.2 em down.
-    fn get(&mut self, i: usize) -> (f32, f32, f32) {
-        if let Some(Some(m)) = self.cache.get(i) {
+    fn metrics(&mut self, group: usize, font: usize) -> Option<Metrics> {
+        if let Some(Some(m)) = self.metrics.get(group).and_then(|g| g.get(font)) {
             return *m;
         }
-        let m = self
+        let g = self.prep.group(group)?;
+        let m = g
+            .style
             .stack
-            .get(i)
-            .and_then(|s| s.font().metrics(self.size).ok())
-            .map_or((0.8 * self.size, 0.2 * self.size, 0.0), |m| {
-                (m.ascent, -m.descent, m.line_gap)
-            });
-        if let Some(slot) = self.cache.get_mut(i) {
+            .get(font)
+            .and_then(|s| s.font().metrics(g.style.size).ok());
+        if let Some(slot) = self.metrics.get_mut(group).and_then(|g| g.get_mut(font)) {
             *slot = Some(m);
         }
         m
     }
+
+    /// (ascent, descent as a positive distance, line gap) of a font of a
+    /// group. A font without usable metrics counts as 0.8 em up and 0.2 em
+    /// down.
+    fn vertical(&mut self, group: usize, font: usize) -> (f32, f32, f32) {
+        let size = self.prep.group(group).map_or(0.0, |g| g.style.size);
+        self.metrics(group, font)
+            .map_or((0.8 * size, 0.2 * size, 0.0), |m| {
+                (m.ascent, -m.descent, m.line_gap)
+            })
+    }
+
+    fn space_glyph(&self, group: usize, font: usize) -> Option<GlyphId> {
+        self.prep
+            .group(group)?
+            .style
+            .stack
+            .get(font)?
+            .font()
+            .glyph_id(' ')
+    }
 }
 
-/// The distance between tab stops: `tab_size` spaces of the first font.
-fn tab_width(stack: &[Shaper], shape: &ShapeOptions, tab_size: f32) -> Result<f32, Error> {
-    let Some(first) = stack.first() else {
+/// The distance between tab stops: `tab_size` spaces of the group's first
+/// font.
+fn tab_width(group: &Group<'_>, tab_size: f32) -> Result<f32, Error> {
+    let Some(first) = group.style.stack.first() else {
         return Ok(0.0);
     };
-    let space: f32 = first.shape(" ", shape)?.iter().map(|g| g.x_advance).sum();
-    let space = if space > 0.0 { space } else { shape.size / 4.0 };
+    let space: f32 = first
+        .shape(" ", &group.shape)?
+        .iter()
+        .map(|g| g.x_advance)
+        .sum();
+    let space = if space > 0.0 {
+        space
+    } else {
+        group.style.size / 4.0
+    };
     Ok(space * tab_size)
 }
 
@@ -564,18 +873,134 @@ fn is_word_separator(ch: char) -> bool {
     )
 }
 
-/// Shapes and places one line's runs at the left edge; alignment shifts it
-/// later.
+/// The vertical extent of one piece of a line around the baseline.
+#[derive(Copy, Clone, Debug)]
+struct LineBox {
+    above: f32,
+    below: f32,
+}
+
+/// One style's text on a line: its fonts' largest ascent, descent and gap,
+/// at the style's size, with the style's line height.
+struct TextBox {
+    group: usize,
+    line_height: LineHeight,
+    ascent: f32,
+    descent: f32,
+    gap: f32,
+}
+
+/// The line's height and baseline offset from its boxes, and its largest
+/// ascent and descent. The boxes are the strut (the base style's first
+/// font), each style's text with its own line height, and each atom; an
+/// empty line adds the style of the span it starts in.
+fn line_boxes(
+    runs: &[LineRun],
+    empty_span: usize,
+    prep: &Prepared<'_, '_>,
+    fonts: &mut FontCache<'_, '_, '_>,
+) -> (LineBox, f32, f32) {
+    let mut texts: Vec<TextBox> = Vec::new();
+    let mut atoms: Vec<LineBox> = Vec::new();
+    let mut add_font = |texts: &mut Vec<TextBox>, group: usize, line_height, font: usize| {
+        let (a, d, gap) = fonts.vertical(group, font);
+        match texts
+            .iter_mut()
+            .find(|t| t.group == group && t.line_height == line_height)
+        {
+            Some(t) => {
+                t.ascent = t.ascent.max(a);
+                t.descent = t.descent.max(d);
+                t.gap = t.gap.max(gap);
+            }
+            None => texts.push(TextBox {
+                group,
+                line_height,
+                ascent: a,
+                descent: d,
+                gap,
+            }),
+        }
+    };
+    let span_line_height = |span: Option<usize>| {
+        span.and_then(|i| prep.spans.get(i))
+            .and_then(Span::style)
+            .map_or(prep.line_height, |style| prep.line_height_of(style))
+    };
+    // The strut: every line is at least as tall as the base style.
+    add_font(&mut texts, prep.base_id(), prep.line_height, 0);
+    for run in runs {
+        match run.kind {
+            RunKind::Atom => {
+                if let Some(atom) = run
+                    .span
+                    .and_then(|i| prep.spans.get(i))
+                    .and_then(Span::as_atom)
+                {
+                    atoms.push(LineBox {
+                        above: atom.ascent,
+                        below: atom.descent,
+                    });
+                }
+            }
+            RunKind::Text | RunKind::Ellipsis => {
+                add_font(&mut texts, run.group, span_line_height(run.span), run.font);
+            }
+        }
+    }
+    if runs.is_empty()
+        && let Some(group) = prep.span_group.get(empty_span).copied().flatten()
+    {
+        add_font(&mut texts, group, span_line_height(Some(empty_span)), 0);
+    }
+
+    let (mut ascent, mut descent) = (0.0f32, 0.0f32);
+    let mut line: Option<LineBox> = None;
+    let mut include = |b: LineBox| {
+        line = Some(line.map_or(b, |l| LineBox {
+            above: l.above.max(b.above),
+            below: l.below.max(b.below),
+        }));
+    };
+    for t in &texts {
+        let size = prep.group(t.group).map_or(0.0, |g| g.style.size);
+        let (a, d) = (t.ascent, t.descent);
+        let height = match t.line_height {
+            LineHeight::Normal => a + d + t.gap,
+            LineHeight::Relative(f) => f * size,
+            LineHeight::Fixed(h) => h,
+        };
+        // CSS half-leading: the difference shared above and below.
+        let half = (height - (a + d)) / 2.0;
+        include(LineBox {
+            above: half + a,
+            below: height - (half + a),
+        });
+        ascent = ascent.max(a);
+        descent = descent.max(d);
+    }
+    for b in atoms {
+        include(b);
+        ascent = ascent.max(b.above);
+        descent = descent.max(b.below);
+    }
+    let line = line.unwrap_or(LineBox {
+        above: 0.0,
+        below: 0.0,
+    });
+    (line, ascent, descent)
+}
+
+/// Places one line's runs at the left edge; alignment shifts it later.
 #[allow(clippy::too_many_arguments)]
 fn place_line(
     text: &str,
     plan: &Plan,
     content: Range<usize>,
-    runs: Vec<(GlyphRun, bool)>,
-    tab_width: f32,
-    space_glyphs: &[Option<GlyphId>],
+    runs: Vec<LineRun>,
+    prep: &Prepared<'_, '_>,
     options: &LayoutOptions,
-    metrics: &mut MetricsCache<'_>,
+    fonts: &mut FontCache<'_, '_, '_>,
     top: f32,
 ) -> Line {
     let char_at = |cluster: u32| {
@@ -584,42 +1009,29 @@ fn place_line(
             .unwrap_or('\0')
     };
 
-    // Vertical metrics from the fonts on the line (the first font for an
-    // empty line).
-    let mut fonts: Vec<usize> = runs.iter().map(|(r, _)| r.font).collect();
-    if fonts.is_empty() {
-        fonts.push(0);
-    }
-    let (mut ascent, mut descent, mut gap) = (0.0f32, 0.0f32, 0.0f32);
-    for &f in &fonts {
-        let (a, d, g) = metrics.get(f);
-        ascent = ascent.max(a);
-        descent = descent.max(d);
-        gap = gap.max(g);
-    }
-    let size = options.shape.size;
-    let height = match options.line_height {
-        LineHeight::Normal => ascent + descent + gap,
-        LineHeight::Relative(f) => f * size,
-        LineHeight::Fixed(h) => h,
-    };
-    let baseline = top + (height - (ascent + descent)) / 2.0 + ascent;
+    // Vertical metrics: an empty line takes the style of the span it
+    // starts in.
+    let empty_span = prep.span_at(plan.range.start);
+    let (line_box, ascent, descent) = line_boxes(&runs, empty_span, prep, fonts);
+    let height = line_box.above + line_box.below;
+    let baseline = top + line_box.above;
 
     // Advances, with tab stops applied in visual order.
-    let levels: Vec<u8> = runs.iter().map(|(r, _)| r.level).collect();
+    let levels: Vec<u8> = runs.iter().map(|r| r.level).collect();
     let order = visual_order(&levels);
     let mut advances: Vec<Vec<f32>> = runs
         .iter()
-        .map(|(r, _)| r.glyphs.iter().map(|g| g.x_advance).collect())
+        .map(|r| r.glyphs.iter().map(|g| g.x_advance).collect())
         .collect();
     let mut pen = 0.0f32;
     for &ri in &order {
-        let (Some((run, is_ellipsis)), Some(adv)) = (runs.get(ri), advances.get_mut(ri)) else {
+        let (Some(run), Some(adv)) = (runs.get(ri), advances.get_mut(ri)) else {
             continue;
         };
+        let tab = fonts.tab_widths.get(run.group).copied().unwrap_or(0.0);
         for (g, a) in run.glyphs.iter().zip(adv.iter_mut()) {
-            if !is_ellipsis && tab_width > 0.0 && char_at(g.cluster) == '\t' {
-                *a = tab_width - pen.rem_euclid(tab_width);
+            if run.kind == RunKind::Text && tab > 0.0 && char_at(g.cluster) == '\t' {
+                *a = tab - pen.rem_euclid(tab);
             }
             pen += *a;
         }
@@ -637,7 +1049,8 @@ fn place_line(
     {
         let spaces = runs
             .iter()
-            .flat_map(|(r, _)| &r.glyphs)
+            .filter(|r| r.kind == RunKind::Text)
+            .flat_map(|r| &r.glyphs)
             .filter(|g| is_word_separator(char_at(g.cluster)))
             .count();
         if spaces > 0 {
@@ -646,12 +1059,34 @@ fn place_line(
     }
 
     let mut out = Vec::with_capacity(runs.len());
+    let mut atoms = Vec::new();
     let mut pen = 0.0f32;
-    let mut positioned: Vec<Option<PositionedRun>> = vec![None; runs.len()];
     for &ri in &order {
-        let (Some((run, is_ellipsis)), Some(adv)) = (runs.get(ri), advances.get(ri)) else {
+        let (Some(run), Some(adv)) = (runs.get(ri), advances.get(ri)) else {
             continue;
         };
+        if run.kind == RunKind::Atom {
+            if let Some((span, atom)) = run
+                .span
+                .and_then(|i| Some((i, prep.spans.get(i)?.as_atom()?)))
+            {
+                atoms.push(PositionedAtom {
+                    span,
+                    range: run.range.clone(),
+                    level: run.level,
+                    x: pen,
+                    baseline,
+                    width: atom.width,
+                    ascent: atom.ascent,
+                    descent: atom.descent,
+                });
+            }
+            pen += adv.iter().sum::<f32>();
+            continue;
+        }
+        let is_ellipsis = run.kind == RunKind::Ellipsis;
+        let space = fonts.space_glyph(run.group, run.font);
+        let metrics = fonts.metrics(run.group, run.font);
         let mut glyphs = Vec::with_capacity(run.glyphs.len());
         for (g, &a) in run.glyphs.iter().zip(adv) {
             let a = if !is_ellipsis && extra > 0.0 && is_word_separator(char_at(g.cluster)) {
@@ -659,18 +1094,16 @@ fn place_line(
             } else {
                 a
             };
+            // Shapers give a tab `.notdef`, as HarfBuzz does; it is drawn
+            // as the font's space glyph instead, so it never shows as a box.
             let id = if !is_ellipsis && char_at(g.cluster) == '\t' {
-                space_glyphs
-                    .get(run.font)
-                    .copied()
-                    .flatten()
-                    .unwrap_or(g.id)
+                space.unwrap_or(g.id)
             } else {
                 g.id
             };
             glyphs.push(PositionedGlyph {
                 id,
-                cluster: if *is_ellipsis {
+                cluster: if is_ellipsis {
                     content.end as u32
                 } else {
                     g.cluster
@@ -681,30 +1114,27 @@ fn place_line(
             });
             pen += a;
         }
-        if let Some(slot) = positioned.get_mut(ri) {
-            *slot = Some(PositionedRun {
-                font: run.font,
-                level: run.level,
-                range: if *is_ellipsis {
-                    content.end..content.end
-                } else {
-                    run.range.clone()
-                },
-                ellipsis: *is_ellipsis,
-                glyphs,
-            });
-        }
-    }
-    for &ri in &order {
-        if let Some(Some(run)) = positioned.get_mut(ri).map(Option::take) {
-            out.push(run);
-        }
+        out.push(PositionedRun {
+            font: run.font,
+            span: run.span,
+            level: run.level,
+            range: if is_ellipsis {
+                content.end..content.end
+            } else {
+                run.range.clone()
+            },
+            ellipsis: is_ellipsis,
+            underline: metrics.and_then(|m| m.underline),
+            strikeout: metrics.and_then(|m| m.strikeout),
+            glyphs,
+        });
     }
 
     Line {
         range: plan.range.clone(),
         content,
         runs: out,
+        atoms,
         direction: plan.direction,
         x: 0.0,
         width: pen,
@@ -714,5 +1144,34 @@ fn place_line(
         ascent,
         descent,
         ellipsis: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph(cluster: u32) -> Glyph {
+        Glyph {
+            id: GlyphId(1),
+            cluster,
+            x_advance: 10.0,
+            y_advance: 0.0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            unsafe_to_break: false,
+        }
+    }
+
+    #[test]
+    fn letter_spacing_is_once_per_cluster() {
+        // A two-glyph cluster (a base and its mark) gets the spacing once,
+        // on its last glyph.
+        let mut glyphs = vec![glyph(0), glyph(1), glyph(1), glyph(3)];
+        letter_space(&mut glyphs, 2.0);
+        let advances: Vec<f32> = glyphs.iter().map(|g| g.x_advance).collect();
+        assert_eq!(advances, [12.0, 10.0, 12.0, 12.0]);
+        let mut none: Vec<Glyph> = Vec::new();
+        letter_space(&mut none, 2.0);
     }
 }

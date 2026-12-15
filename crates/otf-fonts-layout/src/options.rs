@@ -45,7 +45,8 @@ pub struct LayoutOptions {
     pub width: Option<f32>,
     /// Horizontal alignment.
     pub align: Align,
-    /// Line height.
+    /// Line height; for [`layout_spans`](crate::layout_spans), the base
+    /// style's when it sets none.
     pub line_height: LineHeight,
     /// The most lines to keep; text after them is cut, and the last kept
     /// line ends with [`ellipsis`](Self::ellipsis) if one is set.

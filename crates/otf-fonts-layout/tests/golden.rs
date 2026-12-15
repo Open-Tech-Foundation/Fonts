@@ -274,3 +274,27 @@ fn tamil_wraps_at_spaces() {
     let text = "தமிழ் ஒரு திராவிட மொழி ஆகும். இது இந்தியா மற்றும் இலங்கையில் பேசப்படுகிறது.";
     check("tamil", &s, text, &LayoutOptions::new(24.0).width(300.0));
 }
+
+/// Fallback fonts under the strut (D36): with Cantarell first, a line of
+/// only Tamil, Arabic or Hebrew is still at least as tall as Cantarell at
+/// the line height, as in a browser, so lines of one paragraph keep even
+/// spacing. The fixed height is a minimum when fallback fonts sit
+/// differently around the baseline.
+#[test]
+fn fallback_strut() {
+    let text = "Hello world\nவணக்கம் உலகம்\nمرحبا بالعالم\nשלום עולם";
+    check(
+        "fallback_strut",
+        &stack(),
+        text,
+        &LayoutOptions::new(20.0).width(300.0),
+    );
+    check(
+        "fallback_strut_fixed",
+        &stack(),
+        text,
+        &LayoutOptions::new(20.0)
+            .width(300.0)
+            .line_height(LineHeight::Fixed(10.0)),
+    );
+}
