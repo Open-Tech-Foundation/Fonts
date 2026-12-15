@@ -9,6 +9,25 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **otf-fonts-layout:** baseline shift per text span (CSS
+  `vertical-align`, D38): `Style::baseline_shift` takes `BaselineShift`
+  `Sub`, `Super` (Chrome's offsets, from the base size), `Middle` or a
+  `Length`, and lines grow to fit the shifted text. Each
+  `PositionedRun` reports its `baseline`. Spans with different shifts
+  shape apart.
+- **otf-fonts-layout:** inline edges (D38): `Span::start` and `Span::end`
+  take an `InlineEdge` of margin, border and padding widths. No line
+  break separates an edge from the span's first or last visible
+  character; a wrapped span has its start edge on its first line and its
+  end edge on its last; edges sit on the paragraph's start and end sides.
+  `Line::edges` lists each as a `PositionedEdge`, whose `margin()`,
+  `border()` and `padding()` give where each layer sits. Text never
+  shapes across an edge.
+- **otf-fonts-layout:** `LayoutOptions::word_break` (CSS `word-break`,
+  D38): `WordBreak::Normal`, `BreakAll` or `KeepAll`, through ICU4X's
+  line segmenter.
+- **otf-fonts:** re-exports `BaselineShift`, `InlineEdge`, `EdgeSide`,
+  `PositionedEdge` and `WordBreak`.
 - **otf-fonts-core:** `Font::fingerprint() -> u64`, a fingerprint of the
   whole font file's bytes for catching mistakes such as fonts in the
   wrong order or the wrong collection (D37); pair it with `Font::index`
@@ -19,6 +38,17 @@ versioning: [SemVer](https://semver.org/).
   `Font::from_bytes` does no more work than before.
 
 ### Changed
+- **otf-fonts-layout:** a span's line box now comes from the first font
+  of its stack, as CSS takes it from the first available font (D38). With
+  a fixed or relative line height, fallback fonts no longer make a line
+  taller: Hebrew in a Latin-first stack at `Fixed(24.0)` gives exactly 24
+  units a line, where it gave more before. `LineHeight::Normal` still
+  counts the fallback fonts in use. This applies to `layout` too.
+- **otf-fonts-layout (breaking):** `LayoutOptions::break_words` is
+  renamed `overflow_wrap`, after the CSS property it implements, next to
+  the new `word_break`. `Line` has a new `edges` field, `PositionedRun` a
+  new `baseline`, `Style` a new `baseline_shift`, and `Span` new `start`
+  and `end`; `SpanProblem` adds `InvalidBaselineShift` and `InvalidEdge`.
 - **otf-fonts-core:** `Collection::add_data` checks every font of a
   collection before adding any, so a damaged collection adds nothing
   where it used to add the faces before the bad one.

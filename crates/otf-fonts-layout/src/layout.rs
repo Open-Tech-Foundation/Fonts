@@ -10,7 +10,7 @@ use otf_fonts_shape::{
 };
 
 use crate::breaks::{Break, break_opportunities};
-use crate::spans::{Group, Prepared, Span, Style};
+use crate::spans::{BaselineShift, Group, InlineEdge, Prepared, Span, Style};
 use crate::{Align, Error, LayoutOptions, LineHeight};
 
 /// Slack when comparing widths, so rounding never pushes a fitting word to
@@ -49,6 +49,9 @@ pub struct Line {
     pub runs: Vec<PositionedRun>,
     /// The inline objects on the line, in visual order.
     pub atoms: Vec<PositionedAtom>,
+    /// The spans' inline edges (margin, border and padding) on the line,
+    /// left to right.
+    pub edges: Vec<PositionedEdge>,
     /// The paragraph's direction.
     pub direction: Direction,
     /// Left edge of the line's content.
@@ -82,6 +85,10 @@ pub struct PositionedRun {
     pub span: Option<usize>,
     /// The bidi level: odd runs are right to left.
     pub level: u8,
+    /// The baseline the run's text sits on: its line's, moved by its span's
+    /// [`BaselineShift`](crate::BaselineShift). Decorations are measured
+    /// from it.
+    pub baseline: f32,
     /// The text the run covers; empty for the ellipsis. A ligature across a
     /// boundary between spans that differ only in tag belongs to the span
     /// of its first character, so the range can reach into the next span.
@@ -137,6 +144,80 @@ pub struct PositionedAtom {
     pub ascent: f32,
     /// Its depth below the baseline.
     pub descent: f32,
+}
+
+/// Which edge of its span an inline edge is.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum EdgeSide {
+    /// Before the span's first character: [`Span::start`].
+    Start,
+    /// After the span's last character: [`Span::end`].
+    End,
+}
+
+/// A span's inline edge (margin, border and padding) placed on its line:
+/// the start edge on the line with the span's first character, the end
+/// edge on the line with its last. Spans do not set their own direction:
+/// in a left-to-right paragraph the start edge sits left of the span's
+/// leftmost piece on the line and the end edge right of its rightmost (CSS
+/// 2.1 §9.10's rule for a box in the paragraph's direction); a
+/// right-to-left paragraph mirrors this.
+///
+/// The edge runs from `x` to `x + edge.width()`. Its margin is on the
+/// outside, away from the span's text: [`margin`](Self::margin),
+/// [`border`](Self::border) and [`padding`](Self::padding) give where
+/// each sits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PositionedEdge {
+    /// Index of the edge's span.
+    pub span: usize,
+    /// Which of the span's edges this is.
+    pub side: EdgeSide,
+    /// Left edge.
+    pub x: f32,
+    /// The widths, as the span gave them.
+    pub edge: InlineEdge,
+    /// The edge is on the left of the span's text, so it runs margin,
+    /// border, padding from left to right; otherwise padding, border,
+    /// margin.
+    pub left: bool,
+}
+
+impl PositionedEdge {
+    /// The horizontal extent of the whole edge.
+    pub fn extent(&self) -> Range<f32> {
+        self.x..self.x + self.edge.width()
+    }
+
+    /// Where the margin sits.
+    pub fn margin(&self) -> Range<f32> {
+        self.layer(0)
+    }
+
+    /// Where the border sits.
+    pub fn border(&self) -> Range<f32> {
+        self.layer(1)
+    }
+
+    /// Where the padding sits.
+    pub fn padding(&self) -> Range<f32> {
+        self.layer(2)
+    }
+
+    /// Layer `i` from the outside in (margin, border, padding).
+    fn layer(&self, i: usize) -> Range<f32> {
+        let e = &self.edge;
+        let widths = [e.margin, e.border, e.padding];
+        let outside: f32 = widths.iter().take(i).sum();
+        let own = widths.get(i).copied().unwrap_or(0.0);
+        if self.left {
+            let a = self.x + outside;
+            a..a + own
+        } else {
+            let b = self.x + e.width() - outside;
+            b - own..b
+        }
+    }
 }
 
 impl Layout {
@@ -204,7 +285,8 @@ fn run_texts<'a>(run: &PositionedRun, text: &'a str) -> Vec<(usize, GlyphId, Opt
 /// `options.width`, and each line is shaped and reordered for display on its
 /// own (bidi rules L1 and L2 per line). Spaces at the end of a line hang
 /// outside the width. A word wider than the line on its own breaks between
-/// grapheme clusters if `options.break_words` is set.
+/// grapheme clusters if `options.overflow_wrap` is set. `options.word_break`
+/// adds or removes break opportunities between letters.
 ///
 /// This is [`layout_spans`] with one span over the whole text, in the same
 /// style as the base.
@@ -244,9 +326,18 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
 /// styles shape alike are shaped together, so kerning and ligatures survive
 /// a colour change, and their glyphs are split back into one run per span.
 /// Stacks compare by identity: stacks built separately never join, even
-/// from the same fonts (see [`Style`]). A line is as tall as its tallest
-/// content: the strut, each span's text with its own line height shared
-/// above and below (CSS half-leading), and each atom's ascent and descent.
+/// from the same fonts (see [`Style`]); nothing shapes across a baseline
+/// shift or an inline edge. A line is as tall as its tallest content: the
+/// strut, each span's text with its own line height shared above and below
+/// its first font's ascent and descent (CSS half-leading; fallback fonts
+/// count only under [`LineHeight::Normal`]), moved by its
+/// [`BaselineShift`], and each atom's ascent and descent.
+///
+/// A span's [`InlineEdge`]s (margin, border and padding) sit before its
+/// first character and after its last visible one, on the paragraph's
+/// start and end sides; no line break separates an edge from its
+/// character, and [`Line::edges`] reports where each one sits.
+///
 /// `options.shape` gives the base direction, language and length limit; its
 /// size and features are not used.
 pub fn layout_spans(
@@ -265,7 +356,7 @@ pub fn layout_spans(
     }
     let prep = Prepared::new(text, base, spans, options)?;
     let bidi = BidiParagraphs::new(text, options.shape.direction);
-    let breaks = break_opportunities(text);
+    let breaks = break_opportunities(text, options.word_break);
     let graphemes: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
 
     // Plan the lines of every paragraph.
@@ -283,7 +374,7 @@ pub fn layout_spans(
             &measure,
             measures.len(),
             max,
-            options.break_words,
+            options.overflow_wrap,
             &mut plans,
         );
         measures.push(measure);
@@ -393,6 +484,9 @@ pub fn layout_spans(
         }
         for atom in &mut line.atoms {
             atom.x += x;
+        }
+        for edge in &mut line.edges {
+            edge.x += x;
         }
     }
 
@@ -639,6 +733,25 @@ impl Measure {
                 *slot += glyph.x_advance;
             }
         }
+        // Inline edges count with the character they stay with: the start
+        // edge with the span's first, the end edge with its last visible.
+        if !para.is_empty() {
+            for index in prep.span_at(para.start)..=prep.span_at(para.end - 1) {
+                let Some(span) = prep.spans.get(index) else {
+                    continue;
+                };
+                for (edge, at) in [
+                    (span.start, span.range.start),
+                    (span.end, prep.end_anchor(text, index)),
+                ] {
+                    if para.contains(&at)
+                        && let Some(slot) = by_byte.get_mut(at - para.start)
+                    {
+                        *slot += edge.width();
+                    }
+                }
+            }
+        }
         let mut prefix = Vec::with_capacity(by_byte.len() + 1);
         let mut sum = 0.0;
         prefix.push(0.0);
@@ -681,7 +794,7 @@ fn plan_paragraph(
     measure: &Measure,
     measure_index: usize,
     max: Option<f32>,
-    break_words: bool,
+    overflow_wrap: bool,
     plans: &mut Vec<Plan>,
 ) {
     let push = |plans: &mut Vec<Plan>, start: usize, end: usize| {
@@ -721,7 +834,7 @@ fn plan_paragraph(
             // break again from there.
             push(plans, start, f);
             start = f;
-        } else if break_words {
+        } else if overflow_wrap {
             // A word too wide on its own: break it between grapheme
             // clusters, keeping at least one per line.
             let lo = graphemes.partition_point(|&g| g <= start);
@@ -880,55 +993,105 @@ struct LineBox {
     below: f32,
 }
 
-/// One style's text on a line: its fonts' largest ascent, descent and gap,
-/// at the style's size, with the style's line height.
+/// One style's text on a line, with one line height and baseline shift:
+/// the box CSS gives an inline box. Its ascent and descent are its first
+/// font's (CSS's first available font); with `line-height: normal`, also
+/// every fallback font its text uses, as browsers do.
 struct TextBox {
     group: usize,
     line_height: LineHeight,
+    shift: BaselineShift,
     ascent: f32,
     descent: f32,
     gap: f32,
+    /// How far its baseline sits above the line's.
+    raise: f32,
+}
+
+/// A line's vertical layout from [`line_boxes`].
+struct LineMetrics {
+    /// The line box around the baseline.
+    line: LineBox,
+    /// The largest ascent and descent of the line's fonts (shifted) and
+    /// atoms.
+    ascent: f32,
+    descent: f32,
+    /// For each run, how far its baseline sits above the line's.
+    raises: Vec<f32>,
 }
 
 /// The line's height and baseline offset from its boxes, and its largest
 /// ascent and descent. The boxes are the strut (the base style's first
-/// font), each style's text with its own line height, and each atom; an
-/// empty line adds the style of the span it starts in.
+/// font), each style's text with its own line height and baseline shift,
+/// and each atom; an empty line adds the style of the span it starts in.
 fn line_boxes(
     runs: &[LineRun],
     empty_span: usize,
     prep: &Prepared<'_, '_>,
     fonts: &mut FontCache<'_, '_, '_>,
-) -> (LineBox, f32, f32) {
+) -> LineMetrics {
     let mut texts: Vec<TextBox> = Vec::new();
     let mut atoms: Vec<LineBox> = Vec::new();
-    let mut add_font = |texts: &mut Vec<TextBox>, group: usize, line_height, font: usize| {
-        let (a, d, gap) = fonts.vertical(group, font);
-        match texts
-            .iter_mut()
-            .find(|t| t.group == group && t.line_height == line_height)
+    // The fonts each box's text uses, for the line's ascent and descent.
+    let mut used: Vec<(usize, usize, usize)> = Vec::new();
+    // The text box of each run, if it has one.
+    let mut run_box: Vec<Option<usize>> = Vec::with_capacity(runs.len());
+    let mut add = |texts: &mut Vec<TextBox>,
+                   used: &mut Vec<(usize, usize, usize)>,
+                   group: usize,
+                   line_height: LineHeight,
+                   shift: BaselineShift,
+                   font: usize| {
+        let index = match texts
+            .iter()
+            .position(|t| t.group == group && t.line_height == line_height && t.shift == shift)
         {
-            Some(t) => {
+            Some(i) => i,
+            None => {
+                // The first available font sets the box.
+                let (a, d, gap) = fonts.vertical(group, 0);
+                texts.push(TextBox {
+                    group,
+                    line_height,
+                    shift,
+                    ascent: a,
+                    descent: d,
+                    gap,
+                    raise: 0.0,
+                });
+                used.push((texts.len() - 1, group, 0));
+                texts.len() - 1
+            }
+        };
+        if font != 0 && !used.contains(&(index, group, font)) {
+            used.push((index, group, font));
+            if line_height == LineHeight::Normal
+                && let Some(t) = texts.get_mut(index)
+            {
+                let (a, d, gap) = fonts.vertical(group, font);
                 t.ascent = t.ascent.max(a);
                 t.descent = t.descent.max(d);
                 t.gap = t.gap.max(gap);
             }
-            None => texts.push(TextBox {
-                group,
-                line_height,
-                ascent: a,
-                descent: d,
-                gap,
-            }),
         }
+        index
     };
-    let span_line_height = |span: Option<usize>| {
-        span.and_then(|i| prep.spans.get(i))
-            .and_then(Span::style)
-            .map_or(prep.line_height, |style| prep.line_height_of(style))
+    let span_style = |span: Option<usize>| {
+        let style = span.and_then(|i| prep.spans.get(i)).and_then(Span::style);
+        (
+            style.map_or(prep.line_height, |s| prep.line_height_of(s)),
+            style.map_or(BaselineShift::Baseline, |s| s.baseline_shift),
+        )
     };
     // The strut: every line is at least as tall as the base style.
-    add_font(&mut texts, prep.base_id(), prep.line_height, 0);
+    add(
+        &mut texts,
+        &mut used,
+        prep.base_id(),
+        prep.line_height,
+        BaselineShift::Baseline,
+        0,
+    );
     for run in runs {
         match run.kind {
             RunKind::Atom => {
@@ -942,16 +1105,43 @@ fn line_boxes(
                         below: atom.descent,
                     });
                 }
+                run_box.push(None);
             }
             RunKind::Text | RunKind::Ellipsis => {
-                add_font(&mut texts, run.group, span_line_height(run.span), run.font);
+                let (line_height, shift) = span_style(run.span);
+                let i = add(
+                    &mut texts,
+                    &mut used,
+                    run.group,
+                    line_height,
+                    shift,
+                    run.font,
+                );
+                run_box.push(Some(i));
             }
         }
     }
     if runs.is_empty()
         && let Some(group) = prep.span_group.get(empty_span).copied().flatten()
     {
-        add_font(&mut texts, group, span_line_height(Some(empty_span)), 0);
+        let (line_height, shift) = span_style(Some(empty_span));
+        add(&mut texts, &mut used, group, line_height, shift, 0);
+    }
+
+    // Baseline shifts, measured from the base style (CSS's parent box).
+    let base_size = prep.base.style.size;
+    let x_height = fonts
+        .metrics(prep.base_id(), 0)
+        .and_then(|m| m.x_height)
+        .unwrap_or(base_size / 2.0);
+    for t in &mut texts {
+        t.raise = match t.shift {
+            BaselineShift::Baseline => 0.0,
+            BaselineShift::Sub => -(base_size / 5.0 + 1.0),
+            BaselineShift::Super => base_size / 3.0 + 1.0,
+            BaselineShift::Middle => x_height / 2.0 - (t.ascent - t.descent) / 2.0,
+            BaselineShift::Length(v) => v,
+        };
     }
 
     let (mut ascent, mut descent) = (0.0f32, 0.0f32);
@@ -973,11 +1163,15 @@ fn line_boxes(
         // CSS half-leading: the difference shared above and below.
         let half = (height - (a + d)) / 2.0;
         include(LineBox {
-            above: half + a,
-            below: height - (half + a),
+            above: half + a + t.raise,
+            below: height - (half + a) - t.raise,
         });
-        ascent = ascent.max(a);
-        descent = descent.max(d);
+    }
+    for &(i, group, font) in &used {
+        let raise = texts.get(i).map_or(0.0, |t| t.raise);
+        let (a, d, _) = fonts.vertical(group, font);
+        ascent = ascent.max(a + raise);
+        descent = descent.max(d - raise);
     }
     for b in atoms {
         include(b);
@@ -988,7 +1182,118 @@ fn line_boxes(
         above: 0.0,
         below: 0.0,
     });
-    (line, ascent, descent)
+    let raises = run_box
+        .iter()
+        .map(|i| i.and_then(|i| texts.get(i)).map_or(0.0, |t| t.raise))
+        .collect();
+    LineMetrics {
+        line,
+        ascent,
+        descent,
+        raises,
+    }
+}
+
+/// An item of a line in visual order: a run, or a span's inline edge.
+#[derive(Copy, Clone, Debug)]
+enum Item {
+    Run(usize),
+    Edge {
+        span: usize,
+        side: EdgeSide,
+        edge: InlineEdge,
+    },
+}
+
+/// The line's runs and the edges of its spans, left to right. A start edge
+/// is on the line holding its span's first character, an end edge on the
+/// line holding its last visible one ([`Prepared::end_anchor`]), each next
+/// to the span's outermost piece on the side of the paragraph's start or
+/// end. Should the span have no run of its own there (its character joined
+/// a ligature), the edge goes beside the run holding the character.
+fn visual_items(
+    text: &str,
+    runs: &[LineRun],
+    order: &[usize],
+    content: &Range<usize>,
+    prep: &Prepared<'_, '_>,
+    rtl: bool,
+) -> Vec<Item> {
+    let mut before: Vec<Vec<Item>> = vec![Vec::new(); runs.len()];
+    let mut after: Vec<Vec<Item>> = vec![Vec::new(); runs.len()];
+    if !content.is_empty() {
+        let first = prep.span_at(content.start);
+        let last = prep.span_at(content.end - 1);
+        for index in first..=last {
+            let Some(span) = prep.spans.get(index) else {
+                continue;
+            };
+            for (side, edge, at) in [
+                (EdgeSide::Start, span.start, span.range.start),
+                (EdgeSide::End, span.end, prep.end_anchor(text, index)),
+            ] {
+                if edge.is_empty() || !content.contains(&at) {
+                    continue;
+                }
+                // Visual positions of the span's runs, or of the run
+                // holding the character.
+                let mut places: Vec<usize> = order
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, ri)| {
+                        runs.get(**ri)
+                            .is_some_and(|r| r.kind != RunKind::Ellipsis && r.span == Some(index))
+                    })
+                    .map(|(v, _)| v)
+                    .collect();
+                if places.is_empty() {
+                    places = order
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, ri)| runs.get(**ri).is_some_and(|r| r.range.contains(&at)))
+                        .map(|(v, _)| v)
+                        .collect();
+                }
+                // Start edges go on the paragraph's start side, end edges on
+                // its end side.
+                let on_left = (side == EdgeSide::Start) != rtl;
+                let place = if on_left {
+                    places.iter().min()
+                } else {
+                    places.iter().max()
+                };
+                let Some(&v) = place else {
+                    continue;
+                };
+                let item = Item::Edge {
+                    span: index,
+                    side,
+                    edge,
+                };
+                let slot = if on_left {
+                    before.get_mut(v)
+                } else {
+                    after.get_mut(v)
+                };
+                if let Some(slot) = slot {
+                    slot.push(item);
+                }
+            }
+        }
+    }
+    let mut items = Vec::with_capacity(runs.len());
+    for (v, &ri) in order.iter().enumerate() {
+        // Outer edges (of a later span on the left) come first.
+        if let Some(b) = before.get_mut(v) {
+            b.reverse();
+            items.append(b);
+        }
+        items.push(Item::Run(ri));
+        if let Some(a) = after.get_mut(v) {
+            items.append(a);
+        }
+    }
+    items
 }
 
 /// Places one line's runs at the left edge; alignment shifts it later.
@@ -1012,19 +1317,28 @@ fn place_line(
     // Vertical metrics: an empty line takes the style of the span it
     // starts in.
     let empty_span = prep.span_at(plan.range.start);
-    let (line_box, ascent, descent) = line_boxes(&runs, empty_span, prep, fonts);
-    let height = line_box.above + line_box.below;
-    let baseline = top + line_box.above;
+    let metrics = line_boxes(&runs, empty_span, prep, fonts);
+    let height = metrics.line.above + metrics.line.below;
+    let baseline = top + metrics.line.above;
 
-    // Advances, with tab stops applied in visual order.
+    // Runs and edges in visual order; advances, with tab stops applied.
     let levels: Vec<u8> = runs.iter().map(|r| r.level).collect();
     let order = visual_order(&levels);
+    let rtl = plan.direction == Direction::RightToLeft;
+    let items = visual_items(text, &runs, &order, &content, prep, rtl);
     let mut advances: Vec<Vec<f32>> = runs
         .iter()
         .map(|r| r.glyphs.iter().map(|g| g.x_advance).collect())
         .collect();
     let mut pen = 0.0f32;
-    for &ri in &order {
+    for item in &items {
+        let ri = match *item {
+            Item::Run(ri) => ri,
+            Item::Edge { edge, .. } => {
+                pen += edge.width();
+                continue;
+            }
+        };
         let (Some(run), Some(adv)) = (runs.get(ri), advances.get_mut(ri)) else {
             continue;
         };
@@ -1060,8 +1374,23 @@ fn place_line(
 
     let mut out = Vec::with_capacity(runs.len());
     let mut atoms = Vec::new();
+    let mut edges = Vec::new();
     let mut pen = 0.0f32;
-    for &ri in &order {
+    for item in items {
+        let ri = match item {
+            Item::Run(ri) => ri,
+            Item::Edge { span, side, edge } => {
+                edges.push(PositionedEdge {
+                    span,
+                    side,
+                    x: pen,
+                    edge,
+                    left: (side == EdgeSide::Start) != rtl,
+                });
+                pen += edge.width();
+                continue;
+            }
+        };
         let (Some(run), Some(adv)) = (runs.get(ri), advances.get(ri)) else {
             continue;
         };
@@ -1085,8 +1414,9 @@ fn place_line(
             continue;
         }
         let is_ellipsis = run.kind == RunKind::Ellipsis;
+        let run_baseline = baseline - metrics.raises.get(ri).copied().unwrap_or(0.0);
         let space = fonts.space_glyph(run.group, run.font);
-        let metrics = fonts.metrics(run.group, run.font);
+        let font_metrics = fonts.metrics(run.group, run.font);
         let mut glyphs = Vec::with_capacity(run.glyphs.len());
         for (g, &a) in run.glyphs.iter().zip(adv) {
             let a = if !is_ellipsis && extra > 0.0 && is_word_separator(char_at(g.cluster)) {
@@ -1109,7 +1439,7 @@ fn place_line(
                     g.cluster
                 },
                 x: pen + g.x_offset,
-                y: baseline - g.y_offset,
+                y: run_baseline - g.y_offset,
                 advance: a,
             });
             pen += a;
@@ -1118,14 +1448,15 @@ fn place_line(
             font: run.font,
             span: run.span,
             level: run.level,
+            baseline: run_baseline,
             range: if is_ellipsis {
                 content.end..content.end
             } else {
                 run.range.clone()
             },
             ellipsis: is_ellipsis,
-            underline: metrics.and_then(|m| m.underline),
-            strikeout: metrics.and_then(|m| m.strikeout),
+            underline: font_metrics.and_then(|m| m.underline),
+            strikeout: font_metrics.and_then(|m| m.strikeout),
             glyphs,
         });
     }
@@ -1135,14 +1466,15 @@ fn place_line(
         content,
         runs: out,
         atoms,
+        edges,
         direction: plan.direction,
         x: 0.0,
         width: pen,
         top,
         baseline,
         height,
-        ascent,
-        descent,
+        ascent: metrics.ascent,
+        descent: metrics.descent,
         ellipsis: false,
     }
 }

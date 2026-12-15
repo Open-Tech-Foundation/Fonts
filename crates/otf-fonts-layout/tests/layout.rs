@@ -51,7 +51,7 @@ fn lines_tile_the_text_and_fit_the_width() {
                 for line in &block.lines {
                     let content = &text[line.content.clone()];
                     // A line over the width holds a single grapheme cluster
-                    // (break_words keeps at least one per line).
+                    // (overflow_wrap keeps at least one per line).
                     if line.width > width + 0.01 {
                         assert!(
                             content.chars().count() <= 3,

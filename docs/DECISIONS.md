@@ -950,7 +950,8 @@ follows CSS, that is why.
   - `Atom`: an inline object (image, inline-block) written as U+FFFC in
     the text, with a width, an ascent and a descent. It is never shaped;
     it breaks as UAX #14 breaks U+FFFC (class CB: a break opportunity on
-    each side) and is one grapheme, so `break_words` never splits it, and
+    each side) and is one grapheme, so `overflow_wrap` (then
+    `break_words`, D38) never splits it, and
     an ellipsis cut removes it whole.
   - `tag` is the caller's: colour, decoration, a link. Fonts copies it to
     the output's span index and never reads it.
@@ -1004,7 +1005,8 @@ follows CSS, that is why.
     on it: `<p class="text-base leading-7">` with a `text-xs` span inside
     still gets 28 px lines, and lines of one paragraph keep even spacing;
   - each style's text on the line: its fonts' largest ascent and descent
-    at its size, with its own line height (`Normal` adds its gap,
+    (since D38, its first font's, adding fallback fonts only under
+    `Normal`) at its size, with its own line height (`Normal` adds its gap,
     `Relative` is a multiple of its size, `Fixed` is the height), the
     difference shared evenly above and below (half-leading). Tailwind's
     `text-*` classes set size and line height together, so a larger span
@@ -1015,12 +1017,13 @@ follows CSS, that is why.
   baseline below the highest top. An empty line adds the style of the
   span it starts in. A fixed line height is therefore a minimum, not an
   exact height, when boxes sit differently around the baseline: mixed
-  sizes, or fallback fonts whose ascent and descent differ from the
-  strut's font. That holds for `layout` too (its base is its one style):
-  a line of only fallback-font text is now at least as tall as the
-  stack's first font, where before it took only the fallback font's
-  metrics. Browsers do the same. The old goldens put each script's font
-  first and are unchanged; `fallback_strut` pins the new case.
+  sizes (and, until D38, fallback fonts whose ascent and descent differ
+  from the strut's font). That holds for `layout` too (its base is its
+  one style): a line of only fallback-font text is now at least as tall
+  as the stack's first font, where before it took only the fallback
+  font's metrics. Browsers do the same. The old goldens put each
+  script's font first and are unchanged; `fallback_strut` pins the new
+  case.
 - **Ellipsis** is set in the base style, as CSS sets it in the block's,
   whatever text it replaces, so there is always a style for it. Its run
   has no span (`span: None`).
@@ -1091,3 +1094,99 @@ stores each font's fingerprint, and checks it on load.
   `OnceLock` filled after one call); separate loads of the same bytes
   agree; six corpus files and a one-byte edit all differ; every font of a
   collection has the file's fingerprint, different from its members'.
+
+## D38: Inline boxes as CSS sets them: baseline shift, first-font line height, inline edges, `word-break`
+Typeset found four places where `layout_spans` (D36) and a browser
+disagree on the same Tailwind template. Each follows CSS here; where CSS
+leaves a value to the browser, Chrome's is used, as Typeset compares
+against Chrome.
+- **Baseline shift** (`vertical-align`). `Style::baseline_shift` takes a
+  `BaselineShift`: `Baseline` (the default), `Sub`, `Super`, `Middle` or
+  `Length(f32)` (positive raises). Spans do not nest, so CSS's parent box
+  is the base style:
+  - `Sub` lowers by `base size / 5 + 1`, `Super` raises by
+    `base size / 3 + 1`: Chrome's offsets (Blink's inline box state). CSS
+    leaves them to the browser; Firefox reads the font's `OS/2`
+    sub- and superscript offsets instead.
+  - `Middle` puts the middle of the span's box (its first font's ascent
+    and descent) at the base baseline plus half the base font's x-height
+    (half an em of the base size if the font has none).
+  - The shifted box moves with the text, so a line grows to fit it, as
+    in CSS. Tailwind's preflight sets `sub`/`sup` to `line-height: 0`
+    and moves them with relative positioning, which does not change the
+    line; Typeset can draw that offset itself, or pass `Fixed(0.0)` with
+    a shift, whose box then rarely reaches past the strut.
+  - The base style's shift is ignored (CSS ignores `vertical-align` on the
+    root inline box) but must still be finite. The ellipsis and strut
+    never shift.
+  - Spans with different shifts never shape together: one glyph cannot
+    sit at two heights, so `ﬁ` does not form across a superscript `i`.
+  - Each `PositionedRun` reports its `baseline` (the line's, moved by the
+    shift); glyph `y` and the font's decorations are measured from it.
+- **Line height from the first font.** CSS gives an inline box the ascent
+  and descent of its first available font, whatever fonts its glyphs come
+  from; with `line-height: normal` browsers also count the fallback fonts
+  in use. So a span's box now uses its stack's first font, adding the
+  fallback fonts its text uses only under `LineHeight::Normal`. With a
+  fixed or relative height, fallback glyphs never make a line taller:
+  Tailwind's `leading-6` with Hebrew in a Latin-first stack gives exactly
+  24 px lines, which Typeset's ignored test checks. D36 had boxes from the
+  fonts in use, so `Fixed(10)` lines of Tamil, Arabic or Hebrew text
+  under Cantarell came out 10.1 to 12.7 high; the golden
+  `fallback_strut_fixed` now has each at exactly 10. `Line::ascent` and
+  `descent` still report the fonts actually drawn, shifted, so callers
+  can see glyphs that overflow the line box, as in CSS.
+- **Inline edges.** `Span::start` and `Span::end` are `InlineEdge`s:
+  margin, border and padding widths, from the outside in, as on a CSS
+  inline box. They are on `Span`, not `Style`, since they belong to one
+  element, and work on atoms too. Margins may be negative; border and
+  padding must be finite and not negative (`SpanProblem::InvalidEdge`).
+  - **Breaking.** The start edge counts with the span's first character
+    and the end edge with its last visible one (trailing white space hangs
+    at a line end, and the edge stays with the text before it), in
+    measuring and placing alike. So no line break separates an edge from
+    its character: a start edge wraps with the first word, and an end
+    edge too wide for the line pushes its last word down.
+  - **Slicing.** A span over several lines gets its start edge only on
+    its first line and its end edge only on its last (CSS's default
+    `box-decoration-break: slice`).
+  - **Direction.** Spans have no direction of their own, so an edge is on
+    the paragraph's side: in left-to-right text the start edge sits left
+    of the span's leftmost piece on the line and the end edge right of its
+    rightmost (CSS 2.1 §9.10); right-to-left mirrors it. A Hebrew span in
+    English text gets its start edge on its left. Edges do not take part
+    in bidi, so they never reorder the text.
+  - **Shaping.** Text never shapes across an edge (Blink breaks shaping at
+    a box with margin, border or padding too).
+  - **Output.** `Line::edges` lists each edge on the line, left to right,
+    as a `PositionedEdge`: span, side, `x`, the widths, and whether it is
+    on the span's left. `margin()`, `border()` and `padding()` give where
+    each layer sits, so Typeset draws borders and backgrounds without
+    working out the direction. The vertical extent is Typeset's: the
+    span's first font's ascent and descent around the run's `baseline`,
+    plus its own vertical padding and border.
+- **`word-break`.** `LayoutOptions::word_break` takes `WordBreak::Normal`,
+  `BreakAll` or `KeepAll`, passed to ICU4X's line segmenter, which
+  implements all three (`LineBreakWordOption`), so `KeepAll` needs no
+  tailoring of ours and ships now. `break_words` was CSS's
+  `overflow-wrap`, not `word-break`, and is renamed `overflow_wrap`: it
+  breaks only a word too wide for a line, while `word_break` changes the
+  break opportunities themselves.
+- **Tests** (`tests/inline.rs`, plus unit tests in `breaks.rs`): sub,
+  super and lengths shift by the expected amounts from the base size,
+  grow the line by exactly the shift, and put glyphs on the run's
+  baseline; `middle` centres the box on half the x-height; a
+  zero-line-height superscript leaves the line alone; shifts split
+  ligatures; the base's shift and the ellipsis stay on the baseline;
+  Hebrew under `Fixed(24)` and `Relative(1.5)` gives exactly 24-unit
+  lines through both entry points, while `Normal` still grows with
+  Tamil; a span's box uses its first font; edges sit around their span
+  with each layer reported; a start edge wraps with its word and an end
+  edge pushes its word down; a wrapped span has its start on the first
+  line and end on the last; edges follow the paragraph's direction in
+  RTL text and around an RTL span in LTR text; edges stop ligatures and
+  sit around atoms; edges move with alignment and negative margins pull
+  in; bad shifts and edges are errors; `BreakAll` fills lines inside
+  words, `KeepAll` keeps Japanese and Korean words whole. Both layout fuzz
+  targets try every word-break mode; `layout_spans` also gives spans
+  shifts and edges, and checks that each edge is placed at most once.

@@ -202,9 +202,9 @@ fn long_word_breaks() {
 }
 
 #[test]
-fn long_word_overflows_without_break_words() {
+fn long_word_overflows_without_overflow_wrap() {
     let mut o = LayoutOptions::new(24.0).width(150.0);
-    o.break_words = false;
+    o.overflow_wrap = false;
     check(
         "long_word_overflow",
         &stack(),
@@ -278,8 +278,8 @@ fn tamil_wraps_at_spaces() {
 /// Fallback fonts under the strut (D36): with Cantarell first, a line of
 /// only Tamil, Arabic or Hebrew is still at least as tall as Cantarell at
 /// the line height, as in a browser, so lines of one paragraph keep even
-/// spacing. The fixed height is a minimum when fallback fonts sit
-/// differently around the baseline.
+/// spacing. A fixed height is exact (D38): a span's box comes from its
+/// first font, as in CSS, so fallback glyphs never make the line taller.
 #[test]
 fn fallback_strut() {
     let text = "Hello world\nவணக்கம் உலகம்\nمرحبا بالعالم\nשלום עולם";

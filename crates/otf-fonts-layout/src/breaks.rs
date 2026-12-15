@@ -2,7 +2,9 @@
 
 use icu_properties::{CodePointMapData, props::LineBreak};
 use icu_segmenter::LineSegmenter;
-use icu_segmenter::options::LineBreakOptions;
+use icu_segmenter::options::{LineBreakOptions, LineBreakWordOption};
+
+use crate::WordBreak;
 
 /// A place a line may (or must) end: after byte `pos`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -16,17 +18,24 @@ pub(crate) struct Break {
 
 /// Every break opportunity in `text`, in order, excluding the start and
 /// including the end. Unicode 18 rules; Thai, Lao, Khmer and Myanmar by
-/// dictionary with the `complex-scripts` feature.
-pub(crate) fn break_opportunities(text: &str) -> Vec<Break> {
-    break_opportunities_with(text, cfg!(feature = "complex-scripts"))
+/// dictionary with the `complex-scripts` feature; `word_break` tailors
+/// breaks between letters as CSS `word-break` does.
+pub(crate) fn break_opportunities(text: &str, word_break: WordBreak) -> Vec<Break> {
+    break_opportunities_with(text, cfg!(feature = "complex-scripts"), word_break)
 }
 
 /// [`break_opportunities`] with the dictionary for complex scripts on or
 /// off (off is plain UAX #14, which the conformance test checks exactly).
-fn break_opportunities_with(text: &str, dictionary: bool) -> Vec<Break> {
+fn break_opportunities_with(text: &str, dictionary: bool, word_break: WordBreak) -> Vec<Break> {
+    let mut options = LineBreakOptions::default();
+    options.word_option = Some(match word_break {
+        WordBreak::Normal => LineBreakWordOption::Normal,
+        WordBreak::BreakAll => LineBreakWordOption::BreakAll,
+        WordBreak::KeepAll => LineBreakWordOption::KeepAll,
+    });
     // The `neo` segmenter implements UAX #14 for the Unicode version of the
     // data (18.0); ICU's default constructors still follow 15.1 (D19).
-    let mut segmenter = LineSegmenter::new_neo_for_non_complex_scripts(LineBreakOptions::default());
+    let mut segmenter = LineSegmenter::new_neo_for_non_complex_scripts(options);
     #[cfg(feature = "complex-scripts")]
     if dictionary {
         segmenter.load_dictionary();
@@ -97,7 +106,7 @@ mod tests {
             want.retain(|&p| p > 0);
             checked += 1;
             let positions = |dictionary| -> Vec<usize> {
-                break_opportunities_with(&text, dictionary)
+                break_opportunities_with(&text, dictionary, WordBreak::Normal)
                     .iter()
                     .map(|b| b.pos)
                     .collect()
@@ -132,12 +141,40 @@ mod tests {
 
     #[test]
     fn mandatory_breaks() {
-        let b = break_opportunities("ab cd\nef\r\ngh\u{2029}i");
+        let b = break_opportunities("ab cd\nef\r\ngh\u{2029}i", WordBreak::Normal);
         let mandatory: Vec<usize> = b.iter().filter(|b| b.mandatory).map(|b| b.pos).collect();
         // After "\n" (6), after "\r\n" (10), after U+2029 (15); the end is not
         // a hard break.
         assert_eq!(mandatory, vec![6, 10, 15]);
         assert_eq!(b.first().map(|b| (b.pos, b.mandatory)), Some((3, false)));
         assert_eq!(b.last().map(|b| b.pos), Some(16));
+    }
+
+    fn positions(text: &str, word_break: WordBreak) -> Vec<usize> {
+        break_opportunities_with(text, false, word_break)
+            .iter()
+            .map(|b| b.pos)
+            .collect()
+    }
+
+    #[test]
+    fn word_break_modes() {
+        // Latin: break-all opens every letter; keep-all changes nothing.
+        let latin = "ab cd";
+        assert_eq!(positions(latin, WordBreak::Normal), [3, 5]);
+        assert_eq!(positions(latin, WordBreak::KeepAll), [3, 5]);
+        assert_eq!(positions(latin, WordBreak::BreakAll), [1, 3, 4, 5]);
+        // Korean words: normal breaks between syllables (as UAX #14 does
+        // for Hangul); keep-all only at the space.
+        let korean = "한국어 문장";
+        assert_eq!(positions(korean, WordBreak::Normal), [3, 6, 10, 13, 16]);
+        assert_eq!(positions(korean, WordBreak::KeepAll), [10, 16]);
+        // Chinese: keep-all keeps the run of ideographs whole, but still
+        // breaks after the ideographic comma.
+        let chinese = "中文，汉字";
+        assert_eq!(positions(chinese, WordBreak::KeepAll), [9, 15]);
+        assert_eq!(positions(chinese, WordBreak::Normal), [3, 9, 12, 15]);
+        // Break-all never splits a grapheme cluster: e + combining acute.
+        assert_eq!(positions("e\u{301}x", WordBreak::BreakAll), [3, 4]);
     }
 }
