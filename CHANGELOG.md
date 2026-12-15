@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
 ### Added
 - **otf-fonts-layout:** paragraphs with mixed styles and inline objects,
   for rich text that must match browsers (D36). `layout_spans(text,
