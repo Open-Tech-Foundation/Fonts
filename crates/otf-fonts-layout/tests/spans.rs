@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+use std::sync::OnceLock;
+
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
     Align, Atom, Error, Layout, LayoutOptions, LineHeight, Span, SpanProblem, Style, layout,
@@ -38,6 +40,23 @@ fn stack() -> Vec<Shaper> {
     stack_at(None)
 }
 
+/// A stack that lives for the whole test run.
+fn static_stack() -> &'static [Shaper] {
+    static STACK: OnceLock<Vec<Shaper>> = OnceLock::new();
+    STACK.get_or_init(stack)
+}
+
+/// `layout_spans` with the first text span's style (without its line
+/// height) as the base, or the regular stack at 16 if there is none.
+fn rich(text: &str, spans: &[Span<'_>], options: &LayoutOptions) -> Result<Layout, Error> {
+    let mut base = spans
+        .iter()
+        .find_map(|s| s.style().copied())
+        .unwrap_or(Style::new(static_stack(), 16.0));
+    base.line_height = None;
+    layout_spans(text, &base, spans, options)
+}
+
 /// Spans tiling `text` at the byte offsets in `cuts`, each with the style
 /// `style_of(i)` and tag `i`.
 fn tiled<'a>(text: &str, cuts: &[usize], style_of: impl Fn(usize) -> Style<'a>) -> Vec<Span<'a>> {
@@ -59,13 +78,16 @@ fn check_invariants(text: &str, spans: &[Span<'_>], block: &Layout) {
         assert_eq!(line.range.start, at);
         assert!(line.content.end <= line.range.end);
         at = line.range.end;
+        for run in &line.runs {
+            assert_eq!(run.ellipsis, run.span.is_none());
+        }
         for run in line.runs.iter().filter(|r| !r.ellipsis) {
-            let span = &spans[run.span];
+            let span = &spans[run.span.unwrap()];
             assert!(
                 span.range.contains(&run.range.start),
                 "run {:?} outside span {} {:?}",
                 run.range,
-                run.span,
+                run.span.unwrap(),
                 span.range
             );
             assert!(span.style().is_some());
@@ -120,7 +142,7 @@ fn layout_is_one_span() {
                 vec![Span::text(0..text.len(), style)]
             };
             let a = layout(&stack, text, &options).unwrap();
-            let b = layout_spans(text, &spans, &options).unwrap();
+            let b = rich(text, &spans, &options).unwrap();
             assert_eq!(a, b, "{text:?}");
         }
     }
@@ -141,7 +163,7 @@ fn tag_only_spans_shape_as_one() {
         .step_by(2)
         .collect();
     let spans = tiled(text, &cuts, |_| Style::new(&stack, 20.0));
-    let many = layout_spans(text, &spans, &options).unwrap();
+    let many = rich(text, &spans, &options).unwrap();
     check_invariants(text, &spans, &many);
     assert_eq!(drawn(&one), drawn(&many));
     assert_eq!(one.height, many.height);
@@ -156,7 +178,7 @@ fn ligature_survives_a_colour_change() {
     let text = "office";
     // "off" in one colour, "ice" in another: the boundary is inside "fi".
     let spans = tiled(text, &[3], |_| Style::new(&stack, 20.0));
-    let block = layout_spans(text, &spans, &LayoutOptions::new(20.0)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(20.0)).unwrap();
     check_invariants(text, &spans, &block);
     let runs = &block.lines[0].runs;
     let lig = runs
@@ -164,9 +186,9 @@ fn ligature_survives_a_colour_change() {
         .find(|r| r.glyphs.iter().any(|g| g.id.0 == FI))
         .expect("the fi ligature forms across a tag-only boundary");
     // It belongs to the span of its first character, the "f".
-    assert_eq!(lig.span, 0);
+    assert_eq!(lig.span, Some(0));
     assert_eq!(lig.range, 0..4);
-    let rest = runs.iter().find(|r| r.span == 1).unwrap();
+    let rest = runs.iter().find(|r| r.span == Some(1)).unwrap();
     assert_eq!(rest.range, 4..6);
     // Text for a ToUnicode map is still complete.
     let joined: String = block.glyph_texts(text).filter_map(|g| g.2).collect();
@@ -182,19 +204,23 @@ fn ligature_breaks_at_a_weight_change() {
         Span::text(0..3, Style::new(&regular, 20.0)),
         Span::text(3..6, Style::new(&bold, 20.0)).tag(1),
     ];
-    let block = layout_spans(text, &spans, &LayoutOptions::new(20.0)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(20.0)).unwrap();
     check_invariants(text, &spans, &block);
     let ids: Vec<u32> = block.glyphs().map(|(_, g)| g.id.0).collect();
     assert!(!ids.contains(&FI), "{ids:?}");
     assert_eq!(ids.len(), 6);
-    let spans_of: Vec<usize> = block.lines[0].runs.iter().map(|r| r.span).collect();
+    let spans_of: Vec<usize> = block.lines[0]
+        .runs
+        .iter()
+        .map(|r| r.span.unwrap())
+        .collect();
     assert_eq!(spans_of, [0, 1]);
     // The same weight on both sides does form it.
     let spans = vec![
         Span::text(0..3, Style::new(&bold, 20.0)),
         Span::text(3..6, Style::new(&bold, 20.0)).tag(1),
     ];
-    let block = layout_spans(text, &spans, &LayoutOptions::new(20.0)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(20.0)).unwrap();
     assert!(block.glyphs().any(|(_, g)| g.id.0 == FI));
 }
 
@@ -208,7 +234,7 @@ fn mixed_sizes_share_a_baseline_and_the_tallest_sets_the_height() {
         Span::text(9..15, Style::new(&stack, 12.0)).tag(2),
     ];
     let options = LayoutOptions::new(12.0);
-    let block = layout_spans(text, &spans, &options).unwrap();
+    let block = rich(text, &spans, &options).unwrap();
     check_invariants(text, &spans, &block);
     assert_eq!(block.lines.len(), 1);
     let line = &block.lines[0];
@@ -228,7 +254,7 @@ fn mixed_sizes_share_a_baseline_and_the_tallest_sets_the_height() {
         assert!((g.y - line.baseline).abs() < 1e-3);
     }
     // Widths add up: the big word is three times as wide as at 12.
-    let big_run = line.runs.iter().find(|r| r.span == 1).unwrap();
+    let big_run = line.runs.iter().find(|r| r.span == Some(1)).unwrap();
     let big_width: f32 = big_run.glyphs.iter().map(|g| g.advance).sum();
     let at_12 = layout(&stack, "BIG", &LayoutOptions::new(12.0))
         .unwrap()
@@ -245,7 +271,7 @@ fn mixed_sizes_share_a_baseline_and_the_tallest_sets_the_height() {
 
     // Relative line height applies to each style's own size.
     let relative = LayoutOptions::new(12.0).line_height(LineHeight::Relative(1.5));
-    let block = layout_spans(text, &spans, &relative).unwrap();
+    let block = rich(text, &spans, &relative).unwrap();
     assert!((block.height - 54.0).abs() < 1e-3, "{}", block.height);
 }
 
@@ -264,20 +290,24 @@ fn rtl_span_inside_ltr_text() {
         Span::text(second..he_end, Style::new(&hebrew, 20.0)).tag(2),
         Span::text(he_end..text.len(), Style::new(&stack, 20.0)).tag(3),
     ];
-    let block = layout_spans(text, &spans, &LayoutOptions::new(20.0)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(20.0)).unwrap();
     check_invariants(text, &spans, &block);
     let line = &block.lines[0];
     assert_eq!(line.direction, otf_fonts_shape::Direction::LeftToRight);
     // Visual order: "Say ", then the Hebrew right to left (its second word
     // on the left), then " now".
-    let order: Vec<(usize, u8)> = line.runs.iter().map(|r| (r.span, r.level)).collect();
+    let order: Vec<(usize, u8)> = line
+        .runs
+        .iter()
+        .map(|r| (r.span.unwrap(), r.level))
+        .collect();
     assert_eq!(order, [(0, 0), (2, 1), (1, 1), (3, 0)]);
     // Glyphs advance left to right across the whole line.
     let xs: Vec<f32> = block.glyphs().map(|(_, g)| g.x).collect();
     assert!(xs.windows(2).all(|w| w[1] >= w[0] - 1e-3), "{xs:?}");
     // Every Hebrew glyph comes from the Hebrew font of its span's stack.
     for run in line.runs.iter().filter(|r| r.level == 1) {
-        let fonts = spans[run.span].style().unwrap().stack;
+        let fonts = spans[run.span.unwrap()].style().unwrap().stack;
         assert!(
             fonts[run.font]
                 .font()
@@ -308,7 +338,7 @@ fn atoms_are_placed_in_line_and_wrap_whole() {
     }
     spans.push(Span::text(at..text.len(), Style::new(&stack, 16.0)));
     let width = 75.0;
-    let block = layout_spans(text, &spans, &LayoutOptions::new(16.0).width(width)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(16.0).width(width)).unwrap();
     check_invariants(text, &spans, &block);
     let contents: Vec<&str> = block
         .lines
@@ -361,7 +391,7 @@ fn atoms_are_placed_in_line_and_wrap_whole() {
         Span::atom(2..5, Atom::new(500.0, 10.0, 0.0)),
         Span::text(5..7, Style::new(&stack, 16.0)),
     ];
-    let block = layout_spans(text, &spans, &LayoutOptions::new(16.0).width(width)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(16.0).width(width)).unwrap();
     check_invariants(text, &spans, &block);
     let lines: Vec<&str> = block
         .lines
@@ -370,11 +400,18 @@ fn atoms_are_placed_in_line_and_wrap_whole() {
         .collect();
     assert_eq!(lines, ["a", "\u{FFFC}", "b"]);
 
-    // A line of only an atom is as tall as the atom.
+    // A line of only an atom is as tall as the atom, or as the strut if
+    // that is taller.
     let spans = vec![Span::atom(0..3, Atom::new(10.0, 12.0, 3.0))];
-    let block = layout_spans("\u{FFFC}", &spans, &LayoutOptions::new(16.0)).unwrap();
+    let options = LayoutOptions::new(16.0);
+    let tiny = Style::new(&stack, 2.0);
+    let block = layout_spans("\u{FFFC}", &tiny, &spans, &options).unwrap();
     assert_eq!(block.height, 15.0);
     assert_eq!(block.width, 10.0);
+    let large = Style::new(&stack, 40.0);
+    let block = layout_spans("\u{FFFC}", &large, &spans, &options).unwrap();
+    let strut = layout(&stack, "x", &LayoutOptions::new(40.0)).unwrap();
+    assert!((block.height - strut.height).abs() < 1e-3);
 }
 
 #[test]
@@ -387,7 +424,7 @@ fn atom_in_rtl_text_takes_its_visual_place() {
         Span::atom(o..o + 3, Atom::new(30.0, 20.0, 0.0)),
         Span::text(o + 3..text.len(), Style::new(&stack, 20.0)),
     ];
-    let block = layout_spans(text, &spans, &LayoutOptions::new(20.0)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(20.0)).unwrap();
     check_invariants(text, &spans, &block);
     let line = &block.lines[0];
     let atom = &line.atoms[0];
@@ -419,7 +456,7 @@ fn wrapping_with_spans_fits_and_tiles() {
     for width in [40.0, 90.0, 160.0, 400.0] {
         for align in [Align::Start, Align::Center, Align::Justify] {
             let options = LayoutOptions::new(14.0).width(width).align(align);
-            let block = layout_spans(text, &spans, &options).unwrap();
+            let block = rich(text, &spans, &options).unwrap();
             check_invariants(text, &spans, &block);
             let mut top = 0.0;
             for line in &block.lines {
@@ -436,49 +473,51 @@ fn wrapping_with_spans_fits_and_tiles() {
 }
 
 #[test]
-fn ellipsis_takes_the_style_of_what_it_replaces() {
+fn ellipsis_is_set_in_the_base_style() {
     let regular = stack();
+    let bold = stack_at(Some(700.0));
     let text = "first words then LARGER WORDS AT THE END";
     let big = text.find("LARGER").unwrap();
     let spans = vec![
         Span::text(0..big, Style::new(&regular, 12.0)),
         Span::text(big..text.len(), Style::new(&regular, 30.0)).tag(1),
     ];
-    // Cut inside the large span: the ellipsis is large.
-    let options = LayoutOptions::new(12.0).width(220.0).no_wrap("…");
-    let block = layout_spans(text, &spans, &options).unwrap();
-    check_invariants(text, &spans, &block);
-    let line = &block.lines[0];
-    assert!(line.ellipsis && block.truncated);
-    assert!(line.width <= 220.0 + 0.01);
-    let mark = line.runs.iter().find(|r| r.ellipsis).unwrap();
-    assert_eq!(mark.span, 1);
-    let mark_width: f32 = mark.glyphs.iter().map(|g| g.advance).sum();
-    let small_mark = layout(&regular, "…", &LayoutOptions::new(12.0))
+    let base = Style::new(&bold, 9.0);
+    let mark_at_9 = layout(&bold, "…", &LayoutOptions::new(9.0)).unwrap().width;
+    for options in [
+        // Cut inside the large span, inside the small one, and by max_lines.
+        LayoutOptions::new(12.0).width(220.0).no_wrap("…"),
+        LayoutOptions::new(12.0).width(40.0).no_wrap("…"),
+        LayoutOptions::new(12.0).width(130.0).max_lines(1, "…"),
+    ] {
+        let block = layout_spans(text, &base, &spans, &options).unwrap();
+        check_invariants(text, &spans, &block);
+        let line = &block.lines[0];
+        assert!(line.ellipsis && block.truncated);
+        assert!(line.width <= options.width.unwrap() + 0.01);
+        let mark = line.runs.iter().find(|r| r.ellipsis).unwrap();
+        assert_eq!(mark.span, None);
+        let width: f32 = mark.glyphs.iter().map(|g| g.advance).sum();
+        assert!((width - mark_at_9).abs() < 1e-3, "{width} vs {mark_at_9}");
+        // Its decorations are the base font's at the base size.
+        let underline = bold[0].font().metrics(9.0).unwrap().underline;
+        assert_eq!(mark.underline, underline);
+    }
+
+    // Base letter spacing applies to the mark too.
+    let spaced = Style::new(&bold, 9.0).letter_spacing(3.0);
+    let options = LayoutOptions::new(12.0).width(100.0).no_wrap("...");
+    let block = layout_spans(text, &spaced, &spans, &options).unwrap();
+    let mark = block.lines[0].runs.iter().find(|r| r.ellipsis).unwrap();
+    let dots = layout(&bold, "...", &LayoutOptions::new(9.0))
         .unwrap()
         .width;
-    assert!((mark_width - 2.5 * small_mark).abs() < 0.05);
-
-    // Cut inside the small span: the ellipsis is small.
-    let options = LayoutOptions::new(12.0).width(40.0).no_wrap("…");
-    let block = layout_spans(text, &spans, &options).unwrap();
-    let mark = block.lines[0].runs.iter().find(|r| r.ellipsis).unwrap();
-    assert_eq!(mark.span, 0);
-
-    // max_lines: the mark replaces the next line's text.
-    let options = LayoutOptions::new(12.0).width(130.0).max_lines(1, "…");
-    let block = layout_spans(text, &spans, &options).unwrap();
-    check_invariants(text, &spans, &block);
-    assert_eq!(block.lines.len(), 1);
-    let mark = block.lines[0].runs.iter().find(|r| r.ellipsis).unwrap();
-    let cut = block.lines[0].content.end;
-    let next = text[cut..].find(|c: char| !c.is_whitespace()).unwrap() + cut;
-    assert_eq!(mark.span, usize::from(next >= big));
-    assert!(block.lines[0].width <= 130.0 + 0.01);
+    let width: f32 = mark.glyphs.iter().map(|g| g.advance).sum();
+    assert!((width - dots - 9.0).abs() < 1e-3);
 }
 
 #[test]
-fn ellipsis_over_an_atom_uses_the_text_before_it() {
+fn ellipsis_cuts_atoms_whole() {
     let stack = stack();
     let text = "words \u{FFFC}\u{FFFC} more";
     let spans = vec![
@@ -488,29 +527,143 @@ fn ellipsis_over_an_atom_uses_the_text_before_it() {
         Span::text(12..17, Style::new(&stack, 24.0)).tag(1),
     ];
     let options = LayoutOptions::new(16.0).width(80.0).no_wrap("…");
-    let block = layout_spans(text, &spans, &options).unwrap();
+    let block = rich(text, &spans, &options).unwrap();
     check_invariants(text, &spans, &block);
     let line = &block.lines[0];
     assert!(line.width <= 80.0 + 0.01);
-    let mark = line.runs.iter().find(|r| r.ellipsis).unwrap();
-    assert_eq!(mark.span, 0);
+    assert!(line.runs.iter().any(|r| r.ellipsis));
     // Atoms cut by the ellipsis are not placed.
     assert!(line.atoms.iter().all(|a| a.range.end <= line.content.end));
 
-    // Only atoms: the text is cut without a mark.
+    // Only atoms: the mark still comes, in the base style.
     let text = "\u{FFFC}\u{FFFC}";
     let spans = vec![
         Span::atom(0..3, Atom::new(50.0, 10.0, 0.0)),
         Span::atom(3..6, Atom::new(50.0, 10.0, 0.0)),
     ];
+    let base = Style::new(&stack, 16.0);
+    let options = LayoutOptions::new(16.0).width(75.0).no_wrap("…");
+    let block = layout_spans(text, &base, &spans, &options).unwrap();
+    check_invariants(text, &spans, &block);
+    assert!(block.truncated);
+    let line = &block.lines[0];
+    assert_eq!(line.atoms.len(), 1);
+    assert!(line.runs.iter().any(|r| r.ellipsis && r.span.is_none()));
+    assert!(line.width <= 75.0 + 0.01);
+}
+
+#[test]
+fn the_strut_sets_a_minimum_line_height() {
+    // Tailwind's <p class="text-base leading-7"> with a text-xs span
+    // (12 px, leading 16 px) inside: every line is still 28 px.
+    let stack = stack();
+    let base = Style::new(&stack, 16.0).line_height(LineHeight::Fixed(28.0));
+    let text = "Some base text then tiny words that fill several lines of their own here";
+    let tiny = text.find("tiny").unwrap();
+    let spans = vec![
+        Span::text(0..tiny, Style::new(&stack, 16.0)),
+        Span::text(
+            tiny..text.len(),
+            Style::new(&stack, 12.0).line_height(LineHeight::Fixed(16.0)),
+        )
+        .tag(1),
+    ];
+    let block = layout_spans(text, &base, &spans, &LayoutOptions::new(16.0).width(120.0)).unwrap();
+    check_invariants(text, &spans, &block);
+    assert!(block.lines.len() >= 4);
+    let last = block.lines.last().unwrap();
+    assert!(
+        last.runs.iter().all(|r| r.span == Some(1)),
+        "a line of only tiny text"
+    );
+    for line in &block.lines {
+        assert!((line.height - 28.0).abs() < 1e-3, "{}", line.height);
+    }
+    // Baselines are evenly spaced.
+    let gaps: Vec<f32> = block
+        .lines
+        .windows(2)
+        .map(|w| w[1].baseline - w[0].baseline)
+        .collect();
+    assert!(gaps.iter().all(|g| (g - 28.0).abs() < 1e-3), "{gaps:?}");
+
+    // Without a strut-sized base, the tiny lines would be shorter: a base
+    // at the tiny size gives them their own 16.
+    let small_base = Style::new(&stack, 12.0).line_height(LineHeight::Fixed(16.0));
     let block = layout_spans(
         text,
+        &small_base,
         &spans,
-        &LayoutOptions::new(16.0).width(60.0).no_wrap("…"),
+        &LayoutOptions::new(16.0).width(120.0),
     )
     .unwrap();
-    assert!(block.truncated);
-    assert!(block.lines[0].runs.is_empty());
+    assert!((block.lines.last().unwrap().height - 16.0).abs() < 1e-3);
+}
+
+#[test]
+fn each_span_brings_its_own_line_height() {
+    // CSS: each inline box's line height is split evenly above and below
+    // its text, and the line box covers them all (half-leading).
+    let stack = stack();
+    let base = Style::new(&stack, 16.0).line_height(LineHeight::Fixed(28.0));
+    let text = "base text-2xl base";
+    let spans = vec![
+        Span::text(0..5, Style::new(&stack, 16.0)),
+        Span::text(
+            5..13,
+            Style::new(&stack, 24.0).line_height(LineHeight::Fixed(32.0)),
+        )
+        .tag(1),
+        Span::text(13..18, Style::new(&stack, 16.0)).tag(2),
+    ];
+    let block = layout_spans(text, &base, &spans, &LayoutOptions::new(16.0)).unwrap();
+    check_invariants(text, &spans, &block);
+    let line = &block.lines[0];
+    let box_of = |size: f32, height: f32| {
+        let m = stack[0].font().metrics(size).unwrap();
+        let (a, d) = (m.ascent, -m.descent);
+        let above = a + (height - (a + d)) / 2.0;
+        (above, height - above)
+    };
+    let (sa, sb) = box_of(16.0, 28.0);
+    let (ba, bb) = box_of(24.0, 32.0);
+    let want = sa.max(ba) + sb.max(bb);
+    assert!(line.height >= 32.0 - 1e-3);
+    assert!(
+        (line.height - want).abs() < 1e-3,
+        "{} vs {want}",
+        line.height
+    );
+    assert!((line.baseline - line.top - sa.max(ba)).abs() < 1e-3);
+
+    // A span without a line height takes the base's, at its own size:
+    // a relative base height scales with each span's size.
+    let base = Style::new(&stack, 16.0).line_height(LineHeight::Relative(1.5));
+    let spans = vec![
+        Span::text(0..5, Style::new(&stack, 16.0)),
+        Span::text(5..13, Style::new(&stack, 32.0)).tag(1),
+        Span::text(13..18, Style::new(&stack, 16.0)).tag(2),
+    ];
+    let block = layout_spans(text, &base, &spans, &LayoutOptions::new(16.0)).unwrap();
+    assert!((block.height - 48.0).abs() < 1e-3, "{}", block.height);
+    // The base's own line height, unset, is the options'. Fixed 40 for
+    // both sizes: their boxes sit at different heights around the shared
+    // baseline, so the line is taller than 40, as in CSS.
+    let base = Style::new(&stack, 16.0);
+    let options = LayoutOptions::new(16.0).line_height(LineHeight::Fixed(40.0));
+    let block = layout_spans(text, &base, &spans, &options).unwrap();
+    let (sa, sb) = box_of(16.0, 40.0);
+    let (ba, bb) = box_of(32.0, 40.0);
+    let want = sa.max(ba) + sb.max(bb);
+    assert!(want > 40.0);
+    assert!(
+        (block.height - want).abs() < 1e-3,
+        "{} vs {want}",
+        block.height
+    );
+    let same_size = tiled(text, &[5, 13], |_| Style::new(&stack, 16.0));
+    let block = layout_spans(text, &base, &same_size, &options).unwrap();
+    assert!((block.height - 40.0).abs() < 1e-3, "{}", block.height);
 }
 
 #[test]
@@ -523,7 +676,7 @@ fn letter_spacing_widens_and_stops_ligatures() {
         0..6,
         Style::new(&stack, 20.0).letter_spacing(2.0),
     )];
-    let spaced = layout_spans(text, &spans, &LayoutOptions::new(20.0)).unwrap();
+    let spaced = rich(text, &spans, &LayoutOptions::new(20.0)).unwrap();
     let ids: Vec<u32> = spaced.glyphs().map(|(_, g)| g.id.0).collect();
     assert_eq!(ids.len(), 6, "no ligatures under letter spacing: {ids:?}");
     // Six clusters, two units each; the ligature-free text is also wider.
@@ -532,7 +685,7 @@ fn letter_spacing_widens_and_stops_ligatures() {
         0..6,
         Style::new(&stack, 20.0).features(&unligated),
     )];
-    let base = layout_spans(text, &spans, &LayoutOptions::new(20.0)).unwrap();
+    let base = rich(text, &spans, &LayoutOptions::new(20.0)).unwrap();
     assert!((spaced.width - base.width - 12.0).abs() < 1e-3);
     // A style that asks for ligatures keeps them.
     let ligated = [Feature::new(Tag::new(b"liga"), 1)];
@@ -542,7 +695,7 @@ fn letter_spacing_widens_and_stops_ligatures() {
             .letter_spacing(2.0)
             .features(&ligated),
     )];
-    let block = layout_spans(text, &spans, &LayoutOptions::new(20.0)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(20.0)).unwrap();
     assert!(block.glyphs().any(|(_, g)| g.id.0 == FI));
 }
 
@@ -552,7 +705,7 @@ fn tabs_and_justification_with_spans() {
     let text = "a\tb c d e f g h i j k l m n o p";
     let spans = tiled(text, &[4, 9], |i| Style::new(&stack, 12.0 + 4.0 * i as f32));
     let options = LayoutOptions::new(12.0).width(90.0).align(Align::Justify);
-    let block = layout_spans(text, &spans, &options).unwrap();
+    let block = rich(text, &spans, &options).unwrap();
     check_invariants(text, &spans, &block);
     for line in &block.lines[..block.lines.len() - 1] {
         assert!((line.width - 90.0).abs() < 0.05, "{}", line.width);
@@ -571,7 +724,7 @@ fn hard_breaks_and_empty_lines_with_spans() {
         Span::text(4..9, Style::new(&stack, 24.0)).tag(1),
         Span::text(9..14, Style::new(&stack, 12.0)).tag(2),
     ];
-    let block = layout_spans(text, &spans, &LayoutOptions::new(12.0).width(200.0)).unwrap();
+    let block = rich(text, &spans, &LayoutOptions::new(12.0).width(200.0)).unwrap();
     check_invariants(text, &spans, &block);
     assert_eq!(block.lines.len(), 4);
     // The empty line takes the style of its span: 24, as tall as "TWO".
@@ -585,7 +738,8 @@ fn invalid_spans_are_errors() {
     let stack = stack();
     let style = Style::new(&stack, 16.0);
     let options = LayoutOptions::new(16.0);
-    let problem = |text: &str, spans: &[Span<'_>]| match layout_spans(text, spans, &options) {
+    let problem = |text: &str, spans: &[Span<'_>]| match layout_spans(text, &style, spans, &options)
+    {
         Err(Error::InvalidSpan { index, problem }) => (index, problem),
         other => panic!("{text:?}: {other:?}"),
     };
@@ -664,6 +818,7 @@ fn invalid_spans_are_errors() {
     assert!(
         layout_spans(
             "ab",
+            &style,
             &[Span::text(0..2, style.letter_spacing(-1.0))],
             &options
         )
@@ -692,10 +847,15 @@ fn invalid_spans_are_errors() {
         );
     }
     // A U+FFFC in a text span is just text.
-    assert!(layout_spans("a\u{FFFC}", &[Span::text(0..4, style)], &options).is_ok());
+    assert!(layout_spans("a\u{FFFC}", &style, &[Span::text(0..4, style)], &options).is_ok());
 
     // Empty text takes no spans; any span is out of place.
-    assert!(layout_spans("", &[], &options).unwrap().lines.is_empty());
+    assert!(
+        layout_spans("", &style, &[], &options)
+            .unwrap()
+            .lines
+            .is_empty()
+    );
     assert_eq!(
         problem("", &[Span::text(0..0, style)]),
         (0, SpanProblem::Empty)
@@ -705,19 +865,63 @@ fn invalid_spans_are_errors() {
         (0, SpanProblem::OutOfRange)
     );
 
+    // Line heights.
+    for bad in [
+        LineHeight::Fixed(-1.0),
+        LineHeight::Relative(f32::NAN),
+        LineHeight::Fixed(f32::INFINITY),
+    ] {
+        assert!(matches!(
+            problem("ab", &[Span::text(0..2, style.line_height(bad))]),
+            (0, SpanProblem::InvalidLineHeight(_))
+        ));
+        assert!(matches!(
+            layout_spans(
+                "ab",
+                &style.line_height(bad),
+                &[Span::text(0..2, style)],
+                &options
+            ),
+            Err(Error::InvalidBase(SpanProblem::InvalidLineHeight(_)))
+        ));
+    }
+
+    // The base style is checked like a span's, even for empty text.
+    for (base, want) in [
+        (Style::new(&[], 16.0), SpanProblem::NoFonts),
+        (
+            Style::new(&stack, f32::NAN),
+            SpanProblem::InvalidSize(f32::NAN),
+        ),
+    ] {
+        match layout_spans("", &base, &[], &options) {
+            Err(Error::InvalidBase(p)) => {
+                assert_eq!(core::mem::discriminant(&p), core::mem::discriminant(&want))
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(layout_spans("", &style, &[], &options).is_ok());
+    assert!(
+        layout_spans("", &Style::new(&[], 16.0), &[], &options)
+            .unwrap_err()
+            .to_string()
+            .starts_with("base style")
+    );
+
     // Errors display without panicking.
-    let e = layout_spans(text, &[], &options).unwrap_err();
+    let e = layout_spans(text, &style, &[], &options).unwrap_err();
     assert!(e.to_string().contains("span 0"));
 
     // Options are still checked first, and the length limit holds.
     assert!(matches!(
-        layout_spans("ab", &[], &LayoutOptions::new(16.0).width(f32::NAN)),
+        layout_spans("ab", &style, &[], &LayoutOptions::new(16.0).width(f32::NAN)),
         Err(Error::InvalidWidth(_))
     ));
     let mut short = LayoutOptions::new(16.0);
     short.shape.max_len = 1;
     assert!(matches!(
-        layout_spans("ab", &[Span::text(0..2, style)], &short),
+        layout_spans("ab", &style, &[Span::text(0..2, style)], &short),
         Err(Error::Shape(otf_fonts_shape::Error::TooLong { .. }))
     ));
 }

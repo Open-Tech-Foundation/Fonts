@@ -10,21 +10,28 @@ versioning: [SemVer](https://semver.org/).
 
 ### Added
 - **otf-fonts-layout:** paragraphs with mixed styles and inline objects,
-  for rich text (D36). `layout_spans(text, spans, options)` takes spans
+  for rich text that must match browsers (D36). `layout_spans(text,
+  base, spans, options)` takes the paragraph's base `Style` and spans
   that tile the text, each a `Style` (font stack, size, letter spacing,
-  features; weight through the stack's shapers) or an `Atom` (an inline
-  object written as U+FFFC, with a width, ascent and descent), plus a
-  `tag: u32` the caller uses for colour, decoration or links. Bidi and
-  line breaking run over the whole paragraph; spans that differ only in
-  tag shape together, so kerning and ligatures survive a colour change,
-  and glyphs are split back into one run per span. A line is as tall as
-  its tallest content, an ellipsis takes the style of the span it
-  replaces, and letter spacing turns off optional ligatures as CSS does.
-  Malformed spans (empty, overlapping, out of range, leaving gaps, an
-  atom not on one U+FFFC) are `Error::InvalidSpan` with a `SpanProblem`,
-  never panics. A new `layout_spans` fuzz target covers them.
-- **otf-fonts-layout:** each `PositionedRun` gives its `span` and its
-  font's `underline` and `strikeout` at its size; each `Line` gives its
+  features, optional line height; weight through the stack's shapers) or
+  an `Atom` (an inline object written as U+FFFC, with a width, ascent
+  and descent), plus a `tag: u32` the caller uses for colour, decoration
+  or links. Bidi and line breaking run over the whole paragraph; spans
+  whose styles shape alike are shaped together, so kerning and ligatures
+  survive a colour change, and glyphs are split back into one run per
+  span. Stacks compare by identity: separately built stacks never join.
+  Lines follow CSS's line box: the base style is a strut on every line,
+  each span brings its own line height with half-leading, and atoms
+  their ascent and descent. The ellipsis is set in the base style, and
+  letter spacing turns off optional ligatures as CSS does. Malformed
+  spans (empty, overlapping, out of range, leaving gaps, an atom not on
+  one U+FFFC, a bad size, spacing or line height) are
+  `Error::InvalidSpan` with a `SpanProblem`, and a bad base style is
+  `Error::InvalidBase`; never panics. A new `layout_spans` fuzz target
+  covers them.
+- **otf-fonts-layout:** each `PositionedRun` gives its `span` (`None`
+  for the ellipsis) and its font's `underline` and `strikeout` at its
+  size; each `Line` gives its
   `atoms` as `PositionedAtom`s (span, `x`, `baseline`, size), in visual
   order.
 - **otf-fonts-shape:** `shape_segments` shapes one line whose parts
@@ -35,9 +42,14 @@ versioning: [SemVer](https://semver.org/).
   `SpanStyle`).
 
 ### Changed
-- **otf-fonts-layout:** `layout` is now `layout_spans` with one span, so
-  there is one implementation; its output is unchanged. Breaking for code
-  that builds `PositionedRun` or `Line` values: they have the new fields.
+- **otf-fonts-layout:** `layout` is now `layout_spans` with one span and
+  its one style as the base, so there is one implementation. Output is
+  unchanged except where a line's text is all in fallback fonts: the
+  strut now makes it at least as tall as the stack's first font at the
+  line height, as browsers do, so a paragraph's lines keep even spacing,
+  and a `Fixed` line height can come out taller than asked (new golden
+  `fallback_strut`). Breaking for code that builds `PositionedRun` or
+  `Line` values: they have the new fields.
 
 ## [0.5.0] - 2026-12-09
 

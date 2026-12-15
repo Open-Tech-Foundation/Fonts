@@ -3,7 +3,8 @@
 //! asks, spans that are not a valid tiling at all.
 //!
 //! Byte 0 picks the width, byte 1 the options, byte 2 the number of span
-//! cuts `n`; the next `n` bytes place the cuts and choose each span's style;
+//! cuts `n` and the base style; the next `n` bytes place the cuts and choose
+//! each span's style;
 //! the rest is the text. Invalid spans must be errors; valid ones must lay
 //! out with lines that tile the text, every run inside its span, and every
 //! atom of the kept text placed once.
@@ -40,12 +41,18 @@ fn stacks() -> &'static [Vec<Shaper>; 2] {
     STACKS.get_or_init(|| [load(400.0), load(700.0)])
 }
 
-/// A style from a byte: stack, size and letter spacing.
+/// A style from a byte: stack, size, letter spacing and line height.
 fn style(b: u8) -> Style<'static> {
     let stack = &stacks()[usize::from(b & 1)];
     let size = [6.0, 12.0, 16.0, 40.0][usize::from((b >> 1) & 3)];
     let spacing = [0.0, 0.0, 1.5, -1.0][usize::from((b >> 3) & 3)];
-    Style::new(stack, size).letter_spacing(spacing)
+    let style = Style::new(stack, size).letter_spacing(spacing);
+    match (b >> 5) & 3 {
+        0 => style,
+        1 => style.line_height(LineHeight::Fixed(f32::from(b))),
+        2 => style.line_height(LineHeight::Relative(f32::from(b) / 100.0)),
+        _ => style.line_height(LineHeight::Normal),
+    }
 }
 
 /// Valid spans: cuts snapped to character boundaries, each U+FFFC an atom
@@ -143,7 +150,8 @@ fuzz_target!(|data: &[u8]| {
     } else {
         raw(&text, params)
     };
-    let block = match layout_spans(&text, &spans, &options) {
+    let base = style(head[2] >> 3 | head[0] << 5);
+    let block = match layout_spans(&text, &base, &spans, &options) {
         Ok(block) => block,
         Err(e) => {
             assert!(!valid, "valid spans failed: {e}");
@@ -158,8 +166,11 @@ fuzz_target!(|data: &[u8]| {
         assert!(line.content.end <= line.range.end);
         at = line.range.end;
         assert!(line.height.is_finite() && line.baseline.is_finite());
-        for run in line.runs.iter().filter(|r| !r.ellipsis) {
-            let span = &spans[run.span];
+        for run in &line.runs {
+            assert_eq!(run.ellipsis, run.span.is_none());
+        }
+        for run in line.runs.iter().filter_map(|r| r.span.map(|s| (r, s))) {
+            let (run, span) = (run.0, &spans[run.1]);
             assert!(span.range.contains(&run.range.start), "run outside its span");
             assert!(span.style().is_some());
         }

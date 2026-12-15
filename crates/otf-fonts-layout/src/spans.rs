@@ -6,21 +6,28 @@ use core::ops::Range;
 use otf_fonts_core::Tag;
 use otf_fonts_shape::{Feature, ShapeOptions, Shaper};
 
-use crate::{Error, LayoutOptions};
+use crate::{Error, LayoutOptions, LineHeight};
 
 /// The object replacement character, which stands for an [`Atom`] in the
 /// text.
 pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 
-/// How a span of text is set: fonts, size, letter spacing and features.
+/// How text is set: fonts, size, letter spacing, features and line height.
+/// A span's style, or the paragraph's base style (CSS's root inline box).
 ///
 /// Variations such as weight belong to the stack: each [`Shaper`] is a font
 /// at one location in its variation space, so a bold span names a stack of
 /// shapers built at `wght` 700.
 ///
-/// Two spans whose styles are equal shape together, so kerning and
-/// ligatures cross the boundary between them. Stacks compare by identity:
-/// spans that use the same fonts should share one slice.
+/// Consecutive spans whose styles shape alike (same stack, size, letter
+/// spacing and features; tag and line height may differ) are shaped
+/// together, so kerning and ligatures cross the boundary between them.
+///
+/// **Stacks compare by identity, never by content.** Two stacks are the
+/// same only if they are the same slice (same address and length). Stacks
+/// built separately never join, even from the same fonts at the same
+/// variations: text in them is shaped apart, and no ligature or kerning
+/// crosses between them. Build one stack per distinct style and share it.
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
 pub struct Style<'a> {
@@ -34,17 +41,31 @@ pub struct Style<'a> {
     pub letter_spacing: f32,
     /// Feature settings on top of the shaper's defaults.
     pub features: &'a [Feature],
+    /// The line height this style brings to every line it is on (CSS
+    /// `line-height` on an inline box), shared evenly above and below its
+    /// text. `None`: a span takes the base style's; the base style takes
+    /// [`LayoutOptions::line_height`].
+    pub line_height: Option<LineHeight>,
 }
 
 impl<'a> Style<'a> {
-    /// `stack` at `size`, with no letter spacing and default features.
+    /// `stack` at `size`, with no letter spacing, default features and the
+    /// inherited line height.
     pub fn new(stack: &'a [Shaper], size: f32) -> Self {
         Self {
             stack,
             size,
             letter_spacing: 0.0,
             features: &[],
+            line_height: None,
         }
+    }
+
+    /// Sets the line height.
+    #[must_use]
+    pub fn line_height(mut self, line_height: LineHeight) -> Self {
+        self.line_height = Some(line_height);
+        self
     }
 
     /// Sets the letter spacing.
@@ -62,7 +83,7 @@ impl<'a> Style<'a> {
     }
 
     /// The two styles shape the same: same fonts (the same slice), size,
-    /// spacing and features.
+    /// spacing and features. Line height does not affect shaping.
     pub(crate) fn shapes_like(&self, other: &Style<'_>) -> bool {
         self.stack.as_ptr() == other.stack.as_ptr()
             && self.stack.len() == other.stack.len()
@@ -189,6 +210,8 @@ pub enum SpanProblem {
     InvalidLetterSpacing(f32),
     /// An atom's width is negative, or a measure is not finite.
     InvalidAtom,
+    /// The line height is negative, NaN or infinite.
+    InvalidLineHeight(f32),
 }
 
 impl fmt::Display for SpanProblem {
@@ -204,6 +227,7 @@ impl fmt::Display for SpanProblem {
             Self::InvalidSize(v) => write!(f, "invalid size {v}"),
             Self::InvalidLetterSpacing(v) => write!(f, "invalid letter spacing {v}"),
             Self::InvalidAtom => f.write_str("atom width negative or a measure not finite"),
+            Self::InvalidLineHeight(v) => write!(f, "invalid line height {v}"),
         }
     }
 }
@@ -223,12 +247,16 @@ pub(crate) struct Group<'a> {
     pub span_count: usize,
 }
 
-/// Validated spans with their shaping groups.
+/// Validated spans with their shaping groups, and the base style.
 pub(crate) struct Prepared<'s, 'a> {
     pub spans: &'s [Span<'a>],
     pub groups: Vec<Group<'a>>,
     /// The group of each span; `None` for atoms.
     pub span_group: Vec<Option<usize>>,
+    /// The base style, as a group of no spans. Its id is `groups.len()`.
+    pub base: Group<'a>,
+    /// The base style's line height, which spans without one take.
+    pub line_height: LineHeight,
 }
 
 /// The ligatures CSS turns off when letter spacing is not zero.
@@ -240,7 +268,13 @@ const OPTIONAL_LIGATURES: [Tag; 4] = [
 ];
 
 impl<'s, 'a> Prepared<'s, 'a> {
-    pub fn new(text: &str, spans: &'s [Span<'a>], options: &LayoutOptions) -> Result<Self, Error> {
+    pub fn new(
+        text: &str,
+        base: &Style<'a>,
+        spans: &'s [Span<'a>],
+        options: &LayoutOptions,
+    ) -> Result<Self, Error> {
+        validate_style(base).map_err(Error::InvalidBase)?;
         validate_spans(text, spans)?;
         let mut groups: Vec<Group<'a>> = Vec::new();
         let mut span_group = Vec::with_capacity(spans.len());
@@ -273,7 +307,34 @@ impl<'s, 'a> Prepared<'s, 'a> {
             spans,
             groups,
             span_group,
+            base: Group {
+                style: *base,
+                shape: shape_options(base, options),
+                range: 0..0,
+                first_span: 0,
+                span_count: 0,
+            },
+            line_height: base.line_height.unwrap_or(options.line_height),
         })
+    }
+
+    /// The id of the base style's group.
+    pub fn base_id(&self) -> usize {
+        self.groups.len()
+    }
+
+    /// A group by id: a span group, or the base style's.
+    pub fn group(&self, id: usize) -> Option<&Group<'a>> {
+        if id == self.base_id() {
+            Some(&self.base)
+        } else {
+            self.groups.get(id)
+        }
+    }
+
+    /// The line height of a style: its own, else the base style's.
+    pub fn line_height_of(&self, style: &Style<'_>) -> LineHeight {
+        style.line_height.unwrap_or(self.line_height)
     }
 
     /// The index of the span holding byte `pos` (the last span for the end
@@ -284,15 +345,6 @@ impl<'s, 'a> Prepared<'s, 'a> {
             .min(self.spans.len().saturating_sub(1))
     }
 
-    /// The group of span `span`, for text spans.
-    pub fn group_of(&self, span: usize) -> Option<&Group<'a>> {
-        self.span_group
-            .get(span)
-            .copied()
-            .flatten()
-            .and_then(|g| self.groups.get(g))
-    }
-
     /// The index of the group holding byte `pos`, if text there is in one.
     pub fn group_index_at(&self, pos: usize) -> Option<usize> {
         let i = self.groups.partition_point(|g| g.range.end <= pos);
@@ -300,16 +352,6 @@ impl<'s, 'a> Prepared<'s, 'a> {
             .get(i)
             .filter(|g| g.range.start <= pos)
             .map(|_| i)
-    }
-
-    /// The text span nearest to `span`: itself, else the closest before,
-    /// else the closest after.
-    pub fn nearest_text_span(&self, span: usize) -> Option<usize> {
-        let has = |i: &usize| self.span_group.get(*i).copied().flatten().is_some();
-        (0..=span)
-            .rev()
-            .find(has)
-            .or_else(|| (span + 1..self.spans.len()).find(has))
     }
 }
 
@@ -355,17 +397,8 @@ fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
         at = range.end;
         match &span.kind {
             SpanKind::Text(style) => {
-                if style.stack.is_empty() {
-                    return fail(index, SpanProblem::NoFonts);
-                }
-                if !(style.size.is_finite() && style.size > 0.0) {
-                    return fail(index, SpanProblem::InvalidSize(style.size));
-                }
-                if !style.letter_spacing.is_finite() {
-                    return fail(
-                        index,
-                        SpanProblem::InvalidLetterSpacing(style.letter_spacing),
-                    );
+                if let Err(problem) = validate_style(style) {
+                    return fail(index, problem);
                 }
             }
             SpanKind::Atom(atom) => {
@@ -384,6 +417,26 @@ fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
     }
     if at < text.len() {
         return fail(spans.len(), SpanProblem::Gap);
+    }
+    Ok(())
+}
+
+/// A usable style: fonts, a finite positive size, finite letter spacing, and
+/// a finite non-negative line height if it has one.
+fn validate_style(style: &Style<'_>) -> Result<(), SpanProblem> {
+    if style.stack.is_empty() {
+        return Err(SpanProblem::NoFonts);
+    }
+    if !(style.size.is_finite() && style.size > 0.0) {
+        return Err(SpanProblem::InvalidSize(style.size));
+    }
+    if !style.letter_spacing.is_finite() {
+        return Err(SpanProblem::InvalidLetterSpacing(style.letter_spacing));
+    }
+    if let Some(LineHeight::Relative(v) | LineHeight::Fixed(v)) = style.line_height
+        && !(v.is_finite() && v >= 0.0)
+    {
+        return Err(SpanProblem::InvalidLineHeight(v));
     }
     Ok(())
 }

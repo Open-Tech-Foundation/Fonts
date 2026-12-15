@@ -54,24 +54,29 @@ each glyph's `y` is on its line's baseline.
 ### Mixed styles and inline objects
 
 `layout_spans` lays out one paragraph whose spans differ in fonts, size,
-letter spacing and features, with inline objects (images, inline blocks)
-written as U+FFFC. Each span carries a `tag` of your own (a colour, a link)
-that comes back as the run's `span` index:
+letter spacing, features and line height, with inline objects (images,
+inline blocks) written as U+FFFC, following CSS's line box rules. Each span
+carries a `tag` of your own (a colour, a link) that comes back as the run's
+`span` index. Stacks compare by identity: build one stack per style and
+share it, since separately built stacks never shape together:
 
 ```rust
-use otf_fonts_layout::{Atom, LayoutOptions, Span, Style, layout_spans};
+use otf_fonts_layout::{Atom, LayoutOptions, LineHeight, Span, Style, layout_spans};
 
 let text = "Pay now \u{FFFC} or later";
+// The paragraph's own style: the strut every line fits, and the ellipsis.
+let base = Style::new(&regular, 12.0).line_height(LineHeight::Fixed(18.0));
 let spans = [
     Span::text(0..4, Style::new(&regular, 12.0)),
-    Span::text(4..8, Style::new(&bold, 16.0)).tag(RED),
+    Span::text(4..8, Style::new(&bold, 16.0).line_height(LineHeight::Fixed(24.0))).tag(RED),
     Span::atom(8..11, Atom::new(24.0, 18.0, 4.0)),
     Span::text(11..text.len(), Style::new(&regular, 12.0)),
 ];
-let block = layout_spans(text, &spans, &LayoutOptions::new(12.0).width(200.0))?;
+let block = layout_spans(text, &base, &spans, &LayoutOptions::new(12.0).width(200.0))?;
 for line in &block.lines {
     for run in &line.runs {
-        // spans[run.span] has the style and tag; draw from its stack[run.font].
+        // spans[run.span?] has the style and tag; draw from its stack[run.font].
+        // The ellipsis (run.span == None) is in the base style.
         // run.underline and run.strikeout place decorations.
     }
     for atom in &line.atoms {
@@ -102,8 +107,8 @@ for line in &block.lines {
 | **Bidi** | Levels per paragraph, rules L1 and L2 per line, so trailing spaces and run order are right for each line |
 | **Alignment** | Start and end follow each paragraph's direction; justify widens word spaces on all but a paragraph's last line |
 | **Ellipsis** | With `max_lines`, or `no_wrap` and a width: text is cut at a grapheme boundary and the ellipsis placed at the line's end in its direction |
-| **Line height** | `Normal` uses the largest ascent, descent and gap of the fonts on the line; the rest is shared above and below (CSS half-leading). With spans, each style's box and each atom count, and the line covers the tallest |
-| **Spans** | Bidi and line breaking over the whole paragraph; spans that differ only in tag shape together, so kerning and ligatures survive a colour change; an ellipsis takes the style of the span it replaces |
+| **Line height** | As CSS: the base style is a strut on every line; each style on the line brings its own line height, shared above and below its text (half-leading); atoms bring their ascent and descent; the line covers them all. `Normal` uses a style's fonts' ascent, descent and gap |
+| **Spans** | Bidi and line breaking over the whole paragraph; spans whose styles shape alike shape together, so kerning and ligatures survive a colour change; the ellipsis is in the base style |
 | **Tabs** | Stops every `tab_size` spaces of the first font of the tab's style |
 
 ## Features

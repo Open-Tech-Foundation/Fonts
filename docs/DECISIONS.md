@@ -928,17 +928,25 @@ script fonts.
 ## D36: Paragraphs with mixed styles and inline objects (`layout_spans`)
 Typeset turns Tailwind into PDF, SVG and images, so one paragraph holds
 bold words, larger headings inline, links in another colour, and inline
-images. `layout` took one style per call. `layout_spans` takes the text
-and a list of spans, and `layout` becomes a one-span call to it, so there
-is one layout implementation.
-- **Input.** `layout_spans(text, spans, options)`. Each `Span` covers a
-  byte range and carries a `tag: u32` and either a `Style` or an `Atom`:
-  - `Style`: the font stack (`&[Shaper]`), size, letter spacing and
-    OpenType features. Variations (weight, width) are the stack's: a
+images. `layout` took one style per call. `layout_spans` takes the text,
+a base style and a list of spans, and `layout` becomes a one-span call to
+it, so there is one layout implementation. Typeset must match what
+browsers render, since templates are written against browsers and
+Tailwind's classes depend on CSS's line box rules; where this entry
+follows CSS, that is why.
+- **Input.** `layout_spans(text, base, spans, options)`. `base` is the
+  paragraph's own `Style` (CSS's root inline box): it sets the strut and
+  the ellipsis. Each `Span` covers a byte range and carries a `tag: u32`
+  and either a `Style` or an `Atom`:
+  - `Style`: the font stack (`&[Shaper]`), size, letter spacing, OpenType
+    features and an optional line height (`None`: a span takes the base
+    style's; the base takes `LayoutOptions::line_height`). Variations
+    (weight, width) are the stack's: a
     `Shaper` is a font at one location in its variation space (D13), so a
     bold span names a stack of shapers built at `wght` 700. Building
     shapers inside layout would need fonts rather than shapers and a cache
-    keyed on variations, for no gain: the caller builds each stack once.
+    keyed on variations, for no gain: the caller builds each stack once
+    (Typeset caches one per family, weight and style).
   - `Atom`: an inline object (image, inline-block) written as U+FFFC in
     the text, with a width, an ascent and a descent. It is never shaped;
     it breaks as UAX #14 breaks U+FFFC (class CB: a break opportunity on
@@ -947,17 +955,20 @@ is one layout implementation.
   - `tag` is the caller's: colour, decoration, a link. Fonts copies it to
     the output's span index and never reads it.
   - Paragraph-wide settings stay in `LayoutOptions`: width, alignment,
-    line height mode, limits, ellipsis text, base direction, language and
-    the length limit. `LayoutOptions::shape`'s size and features are what
-    `layout` turns into its one style; `layout_spans` ignores them.
+    the default line height, limits, ellipsis text, base direction,
+    language and the length limit. `LayoutOptions::shape`'s size and
+    features are what `layout` turns into its one style, used as both the
+    base and the span; `layout_spans` ignores them.
 - **Spans tile the text.** They must be in order, non-empty, on character
   boundaries, inside the text, without overlaps or gaps, covering all of
   it; an atom's range is exactly one U+FFFC. Anything else is
   `Error::InvalidSpan { index, problem }` (`index` is `spans.len()` when
   the spans stop before the text does). A style with no fonts, a size that
-  is not finite and positive, a non-finite letter spacing, or an atom
-  whose width is negative or whose measures are not finite is also an
-  `InvalidSpan`. Requiring a tiling, rather than filling gaps with a
+  is not finite and positive, a non-finite letter spacing, a negative or
+  non-finite line height, or an atom whose width is negative or whose
+  measures are not finite is also an `InvalidSpan`; the same faults in the
+  base style are `Error::InvalidBase(problem)`, checked even for empty
+  text. Requiring a tiling, rather than filling gaps with a
   default style, keeps one rule for every byte; Typeset's spans tile
   anyway. Empty text takes no spans. Errors, never panics.
 - **Whole-paragraph analysis.** Bidi levels and line break opportunities
@@ -969,9 +980,14 @@ is one layout implementation.
   tag-only boundary takes the span of its first character (the `ﬁ` of
   "f|i" with a red `i` is the colour of the `f`), as no glyph can be two
   colours. Styles that differ in fonts, size, spacing or features start a
-  new group, so no ligature or kerning crosses a weight change. Stacks
-  compare by identity (the same slice), as shapers have no equality:
-  spans that share fonts should share one slice.
+  new group, so no ligature or kerning crosses a weight change. Line
+  height does not affect shaping, so it does not split a group.
+- **Stacks compare by identity, as a documented contract** (`Style`'s
+  and `layout_spans`' API docs): two stacks are the same only if they are
+  the same slice, address and length. Shapers have no equality, and
+  comparing fonts would cost a scan per span. Stacks built separately
+  never join, even from the same fonts at the same variations. Typeset
+  reuses one stack per distinct style, so matching styles share it.
 - **Shaping a line** (`otf_fonts_shape::shape_segments`): the line's bidi
   levels (L1 for where it ends) and its script resolution are computed
   once over the whole line, then each segment is itemized and shaped with
@@ -981,32 +997,41 @@ is one layout implementation.
 - **Letter spacing** is added after each cluster, in measuring and
   placing alike, and, as CSS Text 3 asks, turns off the optional
   ligatures (`liga`, `clig`, `dlig`, `hlig`) unless the style sets them.
-- **Line height** covers the tallest content on the line. Each group on
-  the line is a box: its fonts' largest ascent and descent at its size,
-  with the line height mode applied to that box (`Normal` adds its gap,
-  `Relative` is a multiple of its size, `Fixed` is the height), the
-  difference shared above and below (CSS half-leading). An atom's box is
-  its ascent and descent. All baselines align; the line's height is the
-  highest top to the lowest bottom, and the baseline sits below the
-  highest top. With one style this is exactly the old rule (D17). An
-  empty line uses the style of the span it starts in. There is no strut
-  (CSS's line box of the block's own font): content alone sets the
-  height.
-- **Ellipsis** uses the style of the span holding the first character it
-  replaces (the first non-space character cut; at the end of the text,
-  the last kept one). If that span is an atom, the nearest text span
-  before it, else after it; with no text span at all, the text is cut
-  without a mark. The cut and the style depend on each other, so the cut
-  is computed with the style found at the previous cut, at most four
-  times, and the last cut is kept.
+- **Line height** follows CSS's line box. Each piece of a line is a box
+  around the shared baseline:
+  - the **strut**: the base style's first font at the base size and line
+    height, on every line, even one of only smaller text. Tailwind relies
+    on it: `<p class="text-base leading-7">` with a `text-xs` span inside
+    still gets 28 px lines, and lines of one paragraph keep even spacing;
+  - each style's text on the line: its fonts' largest ascent and descent
+    at its size, with its own line height (`Normal` adds its gap,
+    `Relative` is a multiple of its size, `Fixed` is the height), the
+    difference shared evenly above and below (half-leading). Tailwind's
+    `text-*` classes set size and line height together, so a larger span
+    makes its line taller;
+  - each atom: its ascent and descent, no leading.
+
+  The line runs from the highest top to the lowest bottom, with the
+  baseline below the highest top. An empty line adds the style of the
+  span it starts in. A fixed line height is therefore a minimum, not an
+  exact height, when boxes sit differently around the baseline: mixed
+  sizes, or fallback fonts whose ascent and descent differ from the
+  strut's font. That holds for `layout` too (its base is its one style):
+  a line of only fallback-font text is now at least as tall as the
+  stack's first font, where before it took only the fallback font's
+  metrics. Browsers do the same. The old goldens put each script's font
+  first and are unchanged; `fallback_strut` pins the new case.
+- **Ellipsis** is set in the base style, as CSS sets it in the block's,
+  whatever text it replaces, so there is always a style for it. Its run
+  has no span (`span: None`).
 - **Tabs** stop every `tab_size` spaces of the first font of the tab's
   own style.
 - **Output.** The same `Layout`, `Line`, `PositionedRun`:
-  - each run gains `span` (its span, or for the ellipsis the span whose
-    style it uses), and the `underline` and `strikeout` placement of its
-    font at its size, as the font gives them (y up, offset from the
-    baseline to the top of the line). A run's `font` indexes its span's
-    stack.
+  - each run gains `span: Option<usize>` (`None` for the ellipsis), and
+    the `underline` and `strikeout` placement of its font at its size, as
+    the font gives them (y up, offset from the baseline to the top of the
+    line). A run's `font` indexes its span's stack, or for the ellipsis
+    the base style's.
   - each line gains `atoms`: `PositionedAtom` with its span, range, bidi
     level, left edge `x`, the `baseline` it sits on, and its size. Atoms
     are placed in visual order among the runs, move with alignment, and
@@ -1015,8 +1040,11 @@ is one layout implementation.
   allowed before 1.0 and noted in the changelog.
 - **Tests:** mixed sizes on one line; an RTL span in LTR text; a ligature
   across a colour-only boundary (forms) and a weight change (does not);
-  atoms at line ends; wrapping and ellipsis with spans; empty,
-  overlapping, out-of-range and misplaced spans as errors. The old golden
-  layouts are unchanged byte for byte. The `layout_spans` fuzz target
+  atoms at line ends; wrapping and ellipsis with spans; the strut (28 px
+  lines around 12 px text) and per-span line heights against the CSS
+  formula; the ellipsis in the base style; empty, overlapping,
+  out-of-range and misplaced spans, and bad base styles, as errors. The
+  old golden layouts are unchanged byte for byte; `fallback_strut` and
+  `fallback_strut_fixed` are new. The `layout_spans` fuzz target
   builds spans from the input, valid and not, and checks that lines tile
   the text and every atom in a kept line comes out once.

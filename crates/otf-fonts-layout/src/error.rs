@@ -23,6 +23,8 @@ pub enum Error {
         /// What is wrong.
         problem: SpanProblem,
     },
+    /// The base style of [`layout_spans`](crate::layout_spans) is unusable.
+    InvalidBase(SpanProblem),
 }
 
 impl fmt::Display for Error {
@@ -32,6 +34,7 @@ impl fmt::Display for Error {
             Self::InvalidWidth(w) => write!(f, "invalid layout width {w}"),
             Self::InvalidSpacing(v) => write!(f, "invalid line height or tab size {v}"),
             Self::InvalidSpan { index, problem } => write!(f, "span {index}: {problem}"),
+            Self::InvalidBase(problem) => write!(f, "base style: {problem}"),
         }
     }
 }
