@@ -39,9 +39,10 @@ pub use otf_fonts_core::*;
 pub use otf_fonts_bundled::add_to as add_bundled_fonts;
 #[cfg(feature = "layout")]
 pub use otf_fonts_layout::{
-    Align, Atom, Error as LayoutError, Layout, LayoutOptions, Line, LineHeight, OBJECT_REPLACEMENT,
-    PositionedAtom, PositionedGlyph, PositionedRun, Span, SpanKind, SpanProblem,
-    Style as SpanStyle, layout, layout_spans,
+    Align, Atom, BaselineShift, EdgeSide, Error as LayoutError, InlineEdge, Layout, LayoutOptions,
+    Line, LineHeight, OBJECT_REPLACEMENT, PositionedAtom, PositionedEdge, PositionedGlyph,
+    PositionedRun, Span, SpanKind, SpanProblem, Style as SpanStyle, WordBreak, layout,
+    layout_spans,
 };
 #[cfg(feature = "shape")]
 pub use otf_fonts_shape::{

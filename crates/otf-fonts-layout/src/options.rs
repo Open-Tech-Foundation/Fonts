@@ -22,6 +22,22 @@ pub enum Align {
     Justify,
 }
 
+/// Where lines may break between letters (CSS `word-break`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WordBreak {
+    /// The customary rules of each script (UAX #14): between words, and
+    /// between Chinese and Japanese characters.
+    #[default]
+    Normal,
+    /// Also between any two letters of a word, in any script, except
+    /// inside a grapheme cluster (CSS `word-break: break-all`).
+    BreakAll,
+    /// Never between letters of a word, even in Chinese, Japanese and
+    /// Korean, whose text then breaks only at spaces and punctuation (CSS
+    /// `word-break: keep-all`).
+    KeepAll,
+}
+
 /// The height of each line.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum LineHeight {
@@ -59,9 +75,13 @@ pub struct LayoutOptions {
     /// ellipsis if it is too wide (CSS `white-space: nowrap` with
     /// `text-overflow: ellipsis`).
     pub wrap: bool,
-    /// Break inside a word that is wider than the line on its own, rather
-    /// than let it overflow (CSS `overflow-wrap: break-word`).
-    pub break_words: bool,
+    /// Where lines may break between letters (CSS `word-break`).
+    pub word_break: WordBreak,
+    /// Break inside a word that is wider than the line on its own, between
+    /// grapheme clusters, rather than let it overflow (CSS `overflow-wrap:
+    /// break-word`). Separate from [`word_break`](Self::word_break), which
+    /// adds break opportunities whether or not a word fits.
+    pub overflow_wrap: bool,
     /// Distance between tab stops, in spaces of the first font.
     pub tab_size: f32,
 }
@@ -78,7 +98,8 @@ impl LayoutOptions {
             max_lines: None,
             ellipsis: None,
             wrap: true,
-            break_words: true,
+            word_break: WordBreak::Normal,
+            overflow_wrap: true,
             tab_size: 8.0,
         }
     }
@@ -119,6 +140,13 @@ impl LayoutOptions {
     pub fn no_wrap(mut self, ellipsis: impl Into<String>) -> Self {
         self.wrap = false;
         self.ellipsis = Some(ellipsis.into());
+        self
+    }
+
+    /// Sets where lines may break between letters.
+    #[must_use]
+    pub fn word_break(mut self, word_break: WordBreak) -> Self {
+        self.word_break = word_break;
         self
     }
 

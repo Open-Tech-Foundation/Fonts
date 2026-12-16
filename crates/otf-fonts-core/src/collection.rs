@@ -214,9 +214,18 @@ impl Collection {
     /// Adds every font in a font file (one, or each of a collection).
     pub fn add_data(&mut self, data: Arc<[u8]>) -> Result<Vec<FaceId>, Error> {
         let count = Font::count(&data)?;
-        (0..count)
-            .map(|index| Ok(self.add(Font::from_bytes(data.clone(), index)?)))
-            .collect()
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let first = Font::from_bytes(data, 0)?;
+        // Every face shares the file, so its fingerprint is computed once.
+        let fonts = (1..count)
+            .map(|index| first.sibling(index))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(core::iter::once(first)
+            .chain(fonts)
+            .map(|font| self.add(font))
+            .collect())
     }
 
     /// Adds a font under a family name and descriptors of the caller's
@@ -534,6 +543,63 @@ fn coverage_of(font: &Font) -> Vec<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fonts the collection hands out share their file's fingerprint
+    /// with the font it was given, and with each other.
+    #[test]
+    fn collection_fonts_share_one_fingerprint() {
+        let empty: Arc<[u8]> = Arc::from(&[0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..]);
+        let font = Font::from_bytes(empty.clone(), 0).unwrap();
+        let mut collection = Collection::new();
+        let added = collection.add(font.clone());
+        let from_data = collection.add_data(empty).unwrap();
+        assert_eq!(from_data.len(), 1);
+
+        let out = collection.font(added).unwrap();
+        assert!(out.shares_file(&font));
+        assert_eq!(out.fingerprint(), font.fingerprint());
+        // add_data loaded its own copy, which collection.font keeps sharing.
+        let a = collection.font(from_data[0]).unwrap();
+        let b = collection.font(from_data[0]).unwrap();
+        assert!(a.shares_file(&b));
+        assert!(!a.shares_file(&font));
+    }
+
+    #[derive(Debug)]
+    struct Bytes(Arc<[u8]>);
+
+    impl FontSource for Bytes {
+        fn load(&self) -> Result<Arc<[u8]>, Error> {
+            Ok(self.0.clone())
+        }
+    }
+
+    /// The faces of one collection file, and every load of a deferred
+    /// face, share one fingerprint.
+    #[test]
+    fn collection_and_deferred_faces_share_one_fingerprint() {
+        // A `ttcf` holding two fonts with no tables, at offsets 20 and 32.
+        let mut ttc = b"ttcf\0\x01\0\0\0\0\0\x02\0\0\0\x14\0\0\0\x20".to_vec();
+        for _ in 0..2 {
+            ttc.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        let ttc: Arc<[u8]> = ttc.into();
+        let mut collection = Collection::new();
+        let faces = collection.add_data(ttc.clone()).unwrap();
+        assert_eq!(faces.len(), 2);
+        let first = collection.font(faces[0]).unwrap();
+        let second = collection.font(faces[1]).unwrap();
+        assert_eq!((first.index(), second.index()), (0, 1));
+        assert!(first.shares_file(&second));
+        assert_eq!(first.fingerprint(), second.fingerprint());
+
+        let probe = Font::from_bytes(ttc.clone(), 1).unwrap();
+        let deferred = collection.add_deferred(&probe, Arc::new(Bytes(ttc)), 1);
+        let a = collection.font(deferred).unwrap();
+        let b = collection.font(deferred).unwrap();
+        assert!(a.shares_file(&b));
+        assert_eq!(a.fingerprint(), first.fingerprint());
+    }
 
     #[test]
     fn family_names_fold_case() {

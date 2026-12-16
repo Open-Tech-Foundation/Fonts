@@ -36,7 +36,10 @@ mod spans;
 
 pub use error::Error;
 pub use layout::{
-    Layout, Line, PositionedAtom, PositionedGlyph, PositionedRun, layout, layout_spans,
+    EdgeSide, Layout, Line, PositionedAtom, PositionedEdge, PositionedGlyph, PositionedRun, layout,
+    layout_spans,
 };
-pub use options::{Align, LayoutOptions, LineHeight};
-pub use spans::{Atom, OBJECT_REPLACEMENT, Span, SpanKind, SpanProblem, Style};
+pub use options::{Align, LayoutOptions, LineHeight, WordBreak};
+pub use spans::{
+    Atom, BaselineShift, InlineEdge, OBJECT_REPLACEMENT, Span, SpanKind, SpanProblem, Style,
+};

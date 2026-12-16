@@ -20,8 +20,9 @@ pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 /// shapers built at `wght` 700.
 ///
 /// Consecutive spans whose styles shape alike (same stack, size, letter
-/// spacing and features; tag and line height may differ) are shaped
-/// together, so kerning and ligatures cross the boundary between them.
+/// spacing, features and baseline shift; tag and line height may differ)
+/// and that have no inline edge between them are shaped together, so
+/// kerning and ligatures cross the boundary between them.
 ///
 /// **Stacks compare by identity, never by content.** Two stacks are the
 /// same only if they are the same slice (same address and length). Stacks
@@ -46,6 +47,70 @@ pub struct Style<'a> {
     /// text. `None`: a span takes the base style's; the base style takes
     /// [`LayoutOptions::line_height`].
     pub line_height: Option<LineHeight>,
+    /// How far the text's baseline sits from the line's (CSS
+    /// `vertical-align`). Lines grow to fit shifted text. Ignored on the
+    /// base style, as CSS ignores it on the root inline box.
+    pub baseline_shift: BaselineShift,
+}
+
+/// A text span's or atom's baseline relative to the paragraph's (CSS
+/// `vertical-align`). Spans do not nest, so the "parent" CSS measures from
+/// is the base style. `Sub` and `Super` use Chrome's offsets, so that
+/// layouts match what Chrome renders.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum BaselineShift {
+    /// On the line's baseline.
+    #[default]
+    Baseline,
+    /// Lowered by a fifth of the base size, plus one unit (CSS `sub`, as
+    /// Chrome draws it).
+    Sub,
+    /// Raised by a third of the base size, plus one unit (CSS `super`, as
+    /// Chrome draws it).
+    Super,
+    /// The middle of the text's box (its first font's ascent and descent)
+    /// on the base style's baseline raised by half its x-height (CSS
+    /// `middle`). Half an em of the base size stands in for a missing
+    /// x-height.
+    Middle,
+    /// Raised by this distance, in the units of the layout; negative
+    /// lowers (a CSS length).
+    Length(f32),
+}
+
+/// The space at one inline edge of a span (CSS's margin, border and
+/// padding on an inline box), from the outside in. The edge on the span's
+/// start sits before its first character, the one on its end after its
+/// last, and no line break separates them.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct InlineEdge {
+    /// The margin: outside the border, may be negative.
+    pub margin: f32,
+    /// The border width.
+    pub border: f32,
+    /// The padding: inside the border.
+    pub padding: f32,
+}
+
+impl InlineEdge {
+    /// An edge with these widths.
+    pub fn new(margin: f32, border: f32, padding: f32) -> Self {
+        Self {
+            margin,
+            border,
+            padding,
+        }
+    }
+
+    /// The space the edge takes on the line: margin, border and padding.
+    pub fn width(&self) -> f32 {
+        self.margin + self.border + self.padding
+    }
+
+    /// No margin, border or padding.
+    pub fn is_empty(&self) -> bool {
+        self.margin == 0.0 && self.border == 0.0 && self.padding == 0.0
+    }
 }
 
 impl<'a> Style<'a> {
@@ -58,7 +123,15 @@ impl<'a> Style<'a> {
             letter_spacing: 0.0,
             features: &[],
             line_height: None,
+            baseline_shift: BaselineShift::Baseline,
         }
+    }
+
+    /// Sets the baseline shift.
+    #[must_use]
+    pub fn baseline_shift(mut self, shift: BaselineShift) -> Self {
+        self.baseline_shift = shift;
+        self
     }
 
     /// Sets the line height.
@@ -83,19 +156,23 @@ impl<'a> Style<'a> {
     }
 
     /// The two styles shape the same: same fonts (the same slice), size,
-    /// spacing and features. Line height does not affect shaping.
+    /// spacing, features and baseline shift (a glyph cannot sit at two
+    /// heights, so no ligature joins shifted and unshifted text). Line
+    /// height does not affect shaping.
     pub(crate) fn shapes_like(&self, other: &Style<'_>) -> bool {
         self.stack.as_ptr() == other.stack.as_ptr()
             && self.stack.len() == other.stack.len()
             && self.size.to_bits() == other.size.to_bits()
             && self.letter_spacing.to_bits() == other.letter_spacing.to_bits()
             && self.features == other.features
+            && self.baseline_shift == other.baseline_shift
     }
 }
 
 /// An inline object (an image, an inline block), written as U+FFFC in the
 /// text. It is never shaped; it breaks like one unbreakable character, and
-/// sits with its baseline on the line's.
+/// sits with its baseline on the line's, moved by its
+/// [`baseline_shift`](Self::baseline_shift).
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Atom {
@@ -105,6 +182,11 @@ pub struct Atom {
     pub ascent: f32,
     /// Its depth below the baseline, as a positive distance.
     pub descent: f32,
+    /// How far its baseline sits from the line's (CSS `vertical-align`),
+    /// by the same rules as text: `Sub` and `Super` from the base size,
+    /// `Middle` centring its box on half the base font's x-height. Lines
+    /// grow to fit it.
+    pub baseline_shift: BaselineShift,
 }
 
 impl Atom {
@@ -115,7 +197,15 @@ impl Atom {
             width,
             ascent,
             descent,
+            baseline_shift: BaselineShift::Baseline,
         }
+    }
+
+    /// Sets the baseline shift.
+    #[must_use]
+    pub fn baseline_shift(mut self, shift: BaselineShift) -> Self {
+        self.baseline_shift = shift;
+        self
     }
 }
 
@@ -140,6 +230,11 @@ pub struct Span<'a> {
     pub tag: u32,
     /// The style, or the object.
     pub kind: SpanKind<'a>,
+    /// Margin, border and padding before the span's first character, on
+    /// the side of the paragraph's start (left in left-to-right text).
+    pub start: InlineEdge,
+    /// Margin, border and padding after the span's last character.
+    pub end: InlineEdge,
 }
 
 impl<'a> Span<'a> {
@@ -149,6 +244,8 @@ impl<'a> Span<'a> {
             range,
             tag: 0,
             kind: SpanKind::Text(style),
+            start: InlineEdge::default(),
+            end: InlineEdge::default(),
         }
     }
 
@@ -158,6 +255,8 @@ impl<'a> Span<'a> {
             range,
             tag: 0,
             kind: SpanKind::Atom(atom),
+            start: InlineEdge::default(),
+            end: InlineEdge::default(),
         }
     }
 
@@ -165,6 +264,14 @@ impl<'a> Span<'a> {
     #[must_use]
     pub fn tag(mut self, tag: u32) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// Sets the margin, border and padding at the span's start and end.
+    #[must_use]
+    pub fn edges(mut self, start: InlineEdge, end: InlineEdge) -> Self {
+        self.start = start;
+        self.end = end;
         self
     }
 
@@ -212,6 +319,11 @@ pub enum SpanProblem {
     InvalidAtom,
     /// The line height is negative, NaN or infinite.
     InvalidLineHeight(f32),
+    /// A baseline shift length is not finite.
+    InvalidBaselineShift(f32),
+    /// An inline edge's margin is not finite, or its border or padding is
+    /// negative or not finite.
+    InvalidEdge,
 }
 
 impl fmt::Display for SpanProblem {
@@ -228,6 +340,10 @@ impl fmt::Display for SpanProblem {
             Self::InvalidLetterSpacing(v) => write!(f, "invalid letter spacing {v}"),
             Self::InvalidAtom => f.write_str("atom width negative or a measure not finite"),
             Self::InvalidLineHeight(v) => write!(f, "invalid line height {v}"),
+            Self::InvalidBaselineShift(v) => write!(f, "invalid baseline shift {v}"),
+            Self::InvalidEdge => {
+                f.write_str("edge margin not finite, or border or padding negative")
+            }
         }
     }
 }
@@ -285,7 +401,10 @@ impl<'s, 'a> Prepared<'s, 'a> {
                 joinable = false;
                 continue;
             };
+            // An edge between spans sits between their glyphs, so nothing
+            // shapes across it.
             if joinable
+                && span.start.is_empty()
                 && let Some(last) = groups.last_mut()
                 && last.style.shapes_like(style)
             {
@@ -301,7 +420,7 @@ impl<'s, 'a> Prepared<'s, 'a> {
                 });
             }
             span_group.push(Some(groups.len() - 1));
-            joinable = true;
+            joinable = span.end.is_empty();
         }
         Ok(Self {
             spans,
@@ -343,6 +462,20 @@ impl<'s, 'a> Prepared<'s, 'a> {
         self.spans
             .partition_point(|s| s.range.end <= pos)
             .min(self.spans.len().saturating_sub(1))
+    }
+
+    /// The byte a span's end edge stays with: the start of its last
+    /// character that is not white space (white space at the end of a line
+    /// hangs, and the edge stays with the visible text), or of its first
+    /// character if all are.
+    pub fn end_anchor(&self, text: &str, index: usize) -> usize {
+        let Some(span) = self.spans.get(index) else {
+            return 0;
+        };
+        let start = span.range.start;
+        text.get(span.range.clone())
+            .and_then(|s| s.char_indices().rev().find(|(_, c)| !c.is_whitespace()))
+            .map_or(start, |(i, _)| start + i)
     }
 
     /// The index of the group holding byte `pos`, if text there is in one.
@@ -395,6 +528,15 @@ fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
             return fail(index, SpanProblem::Gap);
         }
         at = range.end;
+        let edge_ok = |e: &InlineEdge| {
+            e.margin.is_finite()
+                && [e.border, e.padding]
+                    .iter()
+                    .all(|v| v.is_finite() && *v >= 0.0)
+        };
+        if !(edge_ok(&span.start) && edge_ok(&span.end)) {
+            return fail(index, SpanProblem::InvalidEdge);
+        }
         match &span.kind {
             SpanKind::Text(style) => {
                 if let Err(problem) = validate_style(style) {
@@ -411,6 +553,11 @@ fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
                     .all(|v| v.is_finite());
                 if !finite || atom.width < 0.0 {
                     return fail(index, SpanProblem::InvalidAtom);
+                }
+                if let BaselineShift::Length(v) = atom.baseline_shift
+                    && !v.is_finite()
+                {
+                    return fail(index, SpanProblem::InvalidBaselineShift(v));
                 }
             }
         }
@@ -437,6 +584,11 @@ fn validate_style(style: &Style<'_>) -> Result<(), SpanProblem> {
         && !(v.is_finite() && v >= 0.0)
     {
         return Err(SpanProblem::InvalidLineHeight(v));
+    }
+    if let BaselineShift::Length(v) = style.baseline_shift
+        && !v.is_finite()
+    {
+        return Err(SpanProblem::InvalidBaselineShift(v));
     }
     Ok(())
 }

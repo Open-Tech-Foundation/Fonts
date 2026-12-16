@@ -91,11 +91,14 @@ for line in &block.lines {
 | --- | --- |
 | `layout` | Lay out text across a font stack, in one style |
 | `layout_spans`, `Span`, `Style`, `Atom` | Lay out a paragraph of mixed styles and inline objects; spans tile the text and carry a caller's tag |
-| `LayoutOptions` | Size and shaping, width, alignment, line height, line limit, ellipsis, wrapping, tab size |
+| `LayoutOptions` | Size and shaping, width, alignment, line height, line limit, ellipsis, wrapping, `word_break`, `overflow_wrap`, tab size |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |
 | `PositionedAtom` | An inline object's place on its line |
+| `BaselineShift` | A text span's or atom's `vertical-align`: sub, super, middle or a length |
+| `InlineEdge`, `PositionedEdge`, `EdgeSide` | A span's margin, border and padding at its start and end, and where each layer sits on its line |
+| `WordBreak` | CSS `word-break`: normal, break-all or keep-all |
 | `Error` | Shaping errors, invalid widths or spacing, and invalid spans (`SpanProblem`) |
 
 ## Behaviour
@@ -103,11 +106,12 @@ for line in &block.lines {
 | Topic | Rule |
 | --- | --- |
 | **Line breaks** | UAX #14 for Unicode 18 (ICU4X), matching every line of Unicode's `LineBreakTest.txt`; hard breaks at line feed, CR LF, U+2028, U+2029 |
-| **Wrapping** | Greedy fill; spaces at the end of a line hang outside the width; a word wider than the line breaks between grapheme clusters (`break_words`) |
+| **Wrapping** | Greedy fill; spaces at the end of a line hang outside the width; a word wider than the line breaks between grapheme clusters (`overflow_wrap`); `word_break` adds breaks between letters (`BreakAll`) or keeps CJK words whole (`KeepAll`) |
 | **Bidi** | Levels per paragraph, rules L1 and L2 per line, so trailing spaces and run order are right for each line |
 | **Alignment** | Start and end follow each paragraph's direction; justify widens word spaces on all but a paragraph's last line |
 | **Ellipsis** | With `max_lines`, or `no_wrap` and a width: text is cut at a grapheme boundary and the ellipsis placed at the line's end in its direction |
-| **Line height** | As CSS: the base style is a strut on every line; each style on the line brings its own line height, shared above and below its text (half-leading); atoms bring their ascent and descent; the line covers them all. `Normal` uses a style's fonts' ascent, descent and gap |
+| **Line height** | As CSS: the base style is a strut on every line; each style on the line brings its own line height, shared above and below its first font's ascent and descent (half-leading), so fallback fonts never make a fixed-height line taller; `Normal` also counts the fallback fonts in use; a baseline shift moves the box and the line grows to fit; atoms bring their ascent and descent; the line covers them all |
+| **Inline edges** | A span's start edge stays with its first character and its end edge with its last visible one, so no break separates them; a span over several lines has its start on the first and its end on the last; edges sit on the paragraph's start and end sides |
 | **Spans** | Bidi and line breaking over the whole paragraph; spans whose styles shape alike shape together, so kerning and ligatures survive a colour change; the ellipsis is in the base style |
 | **Tabs** | Stops every `tab_size` spaces of the first font of the tab's style |
 

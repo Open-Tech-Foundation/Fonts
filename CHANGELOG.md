@@ -8,6 +8,55 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+### Added
+- **otf-fonts-layout:** baseline shift per text span (CSS
+  `vertical-align`, D38): `Style::baseline_shift` takes `BaselineShift`
+  `Sub`, `Super` (Chrome's offsets, from the base size), `Middle` or a
+  `Length`, and lines grow to fit the shifted text. Each
+  `PositionedRun` reports its `baseline`. Spans with different shifts
+  shape apart. Atoms take the same shift by the same rules
+  (`Atom::baseline_shift`; `Middle` centres the atom on half the base
+  font's x-height), with `PositionedAtom::baseline` moved to match.
+- **otf-fonts-layout:** inline edges (D38): `Span::start` and `Span::end`
+  take an `InlineEdge` of margin, border and padding widths. No line
+  break separates an edge from the span's first or last visible
+  character; a wrapped span has its start edge on its first line and its
+  end edge on its last; edges sit on the paragraph's start and end sides.
+  `Line::edges` lists each as a `PositionedEdge`, whose `margin()`,
+  `border()` and `padding()` give where each layer sits. Text never
+  shapes across an edge.
+- **otf-fonts-layout:** `LayoutOptions::word_break` (CSS `word-break`,
+  D38): `WordBreak::Normal`, `BreakAll` or `KeepAll`, through ICU4X's
+  line segmenter.
+- **otf-fonts:** re-exports `BaselineShift`, `InlineEdge`, `EdgeSide`,
+  `PositionedEdge` and `WordBreak`.
+- **otf-fonts-core:** `Font::fingerprint() -> u64`, a fingerprint of the
+  whole font file's bytes for catching mistakes such as fonts in the
+  wrong order or the wrong collection (D37); pair it with `Font::index`
+  for a face. The algorithm is 64-bit FNV-1a, fixed within a `0.x` minor
+  version: a change comes with a minor version bump and an entry here.
+  It is not a security or integrity measure. It is computed on first
+  call and shared by clones and by the fonts a `Collection` returns, so
+  `Font::from_bytes` does no more work than before.
+
+### Changed
+- **otf-fonts-layout:** a span's line box now comes from the first font
+  of its stack, as CSS takes it from the first available font (D38). With
+  a fixed or relative line height, fallback fonts no longer make a line
+  taller: Hebrew in a Latin-first stack at `Fixed(24.0)` gives exactly 24
+  units a line, where it gave more before. `LineHeight::Normal` still
+  counts the fallback fonts in use. This applies to `layout` too.
+- **otf-fonts-layout (breaking):** `LayoutOptions::break_words` is
+  renamed `overflow_wrap`, after the CSS property it implements, next to
+  the new `word_break`. `Line` has a new `edges` field, `PositionedRun` a
+  new `baseline`, `Style` a new `baseline_shift`, and `Span` new `start`
+  and `end`; `SpanProblem` adds `InvalidBaselineShift` and `InvalidEdge`.
+- **otf-fonts-core:** `Collection::add_data` checks every font of a
+  collection before adding any, so a damaged collection adds nothing
+  where it used to add the faces before the bad one.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

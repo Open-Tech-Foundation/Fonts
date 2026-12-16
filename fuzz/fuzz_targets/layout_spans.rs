@@ -1,6 +1,7 @@
 //! Lay out hostile text in hostile spans: styles from two stacks at
 //! several sizes and spacings, atoms at every U+FFFC, and, when the input
-//! asks, spans that are not a valid tiling at all.
+//! asks, spans that are not a valid tiling at all; text spans carry
+//! baseline shifts and inline edges, and every word-break mode is tried.
 //!
 //! Byte 0 picks the width, byte 1 the options, byte 2 the number of span
 //! cuts `n` and the base style; the next `n` bytes place the cuts and choose
@@ -15,7 +16,8 @@ use std::sync::{Arc, OnceLock};
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
-    Align, Atom, LayoutOptions, LineHeight, OBJECT_REPLACEMENT, Span, Style, layout_spans,
+    Align, Atom, BaselineShift, EdgeSide, InlineEdge, LayoutOptions, LineHeight,
+    OBJECT_REPLACEMENT, Span, Style, WordBreak, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -55,6 +57,41 @@ fn style(b: u8) -> Style<'static> {
     }
 }
 
+/// A span's baseline shift (text or atom) and inline edges from a byte.
+fn decorate(span: Span<'static>, p: u8) -> Span<'static> {
+    let shift = match p % 6 {
+        0 | 1 => BaselineShift::Baseline,
+        2 => BaselineShift::Sub,
+        3 => BaselineShift::Super,
+        4 => BaselineShift::Middle,
+        _ => BaselineShift::Length(f32::from(p) / 8.0 - 16.0),
+    };
+    let edge = |b: u8| match b & 3 {
+        0 => InlineEdge::default(),
+        1 => InlineEdge::new(0.0, 1.0, 4.0),
+        2 => InlineEdge::new(-3.0, 0.0, 2.0),
+        _ => InlineEdge::new(f32::from(b), 2.0, 30.0),
+    };
+    let span = span.edges(edge(p >> 2), edge(p >> 4));
+    match span.style() {
+        Some(style) => {
+            let (range, tag, start, end) = (span.range.clone(), span.tag, span.start, span.end);
+            Span::text(range, style.baseline_shift(shift))
+                .tag(tag)
+                .edges(start, end)
+        }
+        None => match span.as_atom() {
+            Some(atom) => {
+                let (range, tag, start, end) = (span.range.clone(), span.tag, span.start, span.end);
+                Span::atom(range, atom.baseline_shift(shift))
+                    .tag(tag)
+                    .edges(start, end)
+            }
+            None => span,
+        },
+    }
+}
+
 /// Valid spans: cuts snapped to character boundaries, each U+FFFC an atom
 /// when `atoms` is set.
 fn tiling(text: &str, params: &[u8], atoms: bool) -> Vec<Span<'static>> {
@@ -81,15 +118,18 @@ fn tiling(text: &str, params: &[u8], atoms: bool) -> Vec<Span<'static>> {
             let i = at + i;
             if atoms && c == OBJECT_REPLACEMENT {
                 if i > start {
-                    spans.push(Span::text(start..i, style(style_byte)).tag(tag));
+                    let span = Span::text(start..i, style(style_byte)).tag(tag);
+                    spans.push(decorate(span, style_byte));
                 }
                 let size = f32::from(style_byte % 64);
-                spans.push(Span::atom(i..i + 3, Atom::new(size, size / 2.0, size / 4.0)).tag(tag));
+                let atom = Span::atom(i..i + 3, Atom::new(size, size / 2.0, size / 4.0)).tag(tag);
+                spans.push(decorate(atom, style_byte.rotate_left(3)));
                 start = i + 3;
             }
         }
         if cut > start {
-            spans.push(Span::text(start..cut, style(style_byte)).tag(tag));
+            let span = Span::text(start..cut, style(style_byte)).tag(tag);
+            spans.push(decorate(span, style_byte));
         }
         at = cut;
         tag += 1;
@@ -144,6 +184,12 @@ fuzz_target!(|data: &[u8]| {
     if flags & 0x20 != 0 {
         options = options.no_wrap("...");
     }
+    options.word_break = match head[0] % 3 {
+        0 => WordBreak::Normal,
+        1 => WordBreak::BreakAll,
+        _ => WordBreak::KeepAll,
+    };
+    options.overflow_wrap = head[2] & 0x40 == 0;
     let valid = flags & 0x80 == 0;
     let spans = if valid {
         tiling(&text, params, flags & 0x40 != 0)
@@ -161,6 +207,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let mut at = 0;
     let mut placed = 0;
+    let mut edges_seen = Vec::new();
     for line in &block.lines {
         assert_eq!(line.range.start, at, "lines must tile the text");
         assert!(line.content.end <= line.range.end);
@@ -171,8 +218,28 @@ fuzz_target!(|data: &[u8]| {
         }
         for run in line.runs.iter().filter_map(|r| r.span.map(|s| (r, s))) {
             let (run, span) = (run.0, &spans[run.1]);
-            assert!(span.range.contains(&run.range.start), "run outside its span");
+            assert!(
+                span.range.contains(&run.range.start),
+                "run outside its span"
+            );
             assert!(span.style().is_some());
+        }
+        for edge in &line.edges {
+            let span = &spans[edge.span];
+            let want = match edge.side {
+                EdgeSide::Start => span.start,
+                EdgeSide::End => span.end,
+            };
+            assert_eq!(edge.edge, want);
+            assert!(edge.x.is_finite());
+            assert!(
+                !edges_seen.contains(&(edge.span, edge.side)),
+                "edge placed twice"
+            );
+            edges_seen.push((edge.span, edge.side));
+        }
+        for run in &line.runs {
+            assert!(run.baseline.is_finite());
         }
         for atom in &line.atoms {
             assert_eq!(spans[atom.span].range, atom.range);
