@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "alloc-check"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "otf-fonts-core",
 ]
@@ -225,16 +225,16 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "otf-compress"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b150b7795f578ace0d3944346c442c44ccb153999c292d0dcfc283bc526a04dd"
+checksum = "4fd6ebd219587a8678e7c9bc25e2bba2c26162bdb92cbdd0e853129c9bacd965"
 dependencies = [
  "brotli-decompressor",
 ]
 
 [[package]]
 name = "otf-fonts"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "otf-fonts-bundled",
  "otf-fonts-core",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-bundled"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "otf-fonts-core",
  "otf-fonts-shape",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "read-fonts",
  "skrifa",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-layout"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "icu_properties",
  "icu_segmenter",
@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-shape"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "harfrust",
  "icu_properties",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-subset"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "otf-fonts-core",
  "read-fonts",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-system"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "otf-fonts-bundled",
  "otf-fonts-core",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-woff"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "otf-compress",
  "otf-fonts-core",
