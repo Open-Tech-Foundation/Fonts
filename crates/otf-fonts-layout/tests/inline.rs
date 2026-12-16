@@ -1,5 +1,5 @@
-//! Inline boxes as CSS sets them (D38): baseline shift, line height from a
-//! span's first font, inline edges, and `word-break`.
+//! Inline boxes as CSS sets them (D38): baseline shift (text and atoms),
+//! line height from a span's first font, inline edges, and `word-break`.
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -167,6 +167,120 @@ fn ellipsis_and_strut_are_never_shifted() {
     // The span's own shift does apply.
     let text_run = line.runs.iter().find(|r| !r.ellipsis).unwrap();
     assert!(close(line.baseline - text_run.baseline, 50.0));
+}
+
+// ----- Baseline shift on atoms -----
+
+/// "a" then an atom: the layout and its one line.
+fn with_atom(atom: Atom) -> Layout {
+    let text = "a\u{FFFC}";
+    let spans = [Span::text(0..1, base()), Span::atom(1..4, atom).tag(1)];
+    spans_layout(text, &spans, &LayoutOptions::new(16.0))
+}
+
+#[test]
+fn atoms_shift_by_the_text_rules_and_grow_the_line() {
+    // A tall atom sets the top of the line, a deep one the bottom, so a
+    // raise grows the line above and a drop below, by exactly the shift.
+    let tall = Atom::new(12.0, 30.0, 0.0);
+    let deep = Atom::new(12.0, 0.0, 30.0);
+    for (shift, raise) in [
+        (BaselineShift::Super, 16.0 / 3.0 + 1.0),
+        (BaselineShift::Sub, -(16.0 / 5.0 + 1.0)),
+        (BaselineShift::Length(10.0), 10.0),
+        (BaselineShift::Length(-4.0), -4.0),
+    ] {
+        let atom = if raise > 0.0 { tall } else { deep };
+        let flat = with_atom(atom);
+        let block = with_atom(atom.baseline_shift(shift));
+        let (flat, line) = (&flat.lines[0], &block.lines[0]);
+        let placed = &line.atoms[0];
+        assert!(close(line.baseline - placed.baseline, raise), "{shift:?}");
+        assert!(close(line.height - flat.height, raise.abs()), "{shift:?}");
+        // The atom's box stays inside the line box, which covers it.
+        assert!(placed.baseline - placed.ascent >= line.top - 1e-3);
+        assert!(placed.baseline + placed.descent <= line.top + line.height + 1e-3);
+        assert!(
+            close(line.ascent.max(line.descent), 30.0 + raise.abs()),
+            "{shift:?}"
+        );
+        // Text stays on the line's baseline.
+        assert!(close(run_of(line, 0).baseline, line.baseline));
+    }
+}
+
+#[test]
+fn middle_centres_an_atom_on_half_the_x_height_as_it_does_text() {
+    let x_height = metrics(0, 16.0).x_height.unwrap();
+    // An icon 16 high sitting on the baseline: its middle goes to half the
+    // base font's x-height.
+    let icon = Atom::new(16.0, 16.0, 0.0).baseline_shift(BaselineShift::Middle);
+    let block = with_atom(icon);
+    let (line, placed) = (&block.lines[0], &block.lines[0].atoms[0]);
+    let middle = placed.baseline - (placed.ascent - placed.descent) / 2.0;
+    assert!(close(line.baseline - middle, x_height / 2.0));
+    assert!(close(line.baseline - placed.baseline, x_height / 2.0 - 8.0));
+
+    // An atom with the ascent and descent of 32-unit text moves exactly as
+    // that text does.
+    let big = metrics(0, 32.0);
+    let (a, d) = (big.ascent, -big.descent);
+    let text = "ab cd\u{FFFC}";
+    let spans = [
+        Span::text(0..3, base()),
+        Span::text(
+            3..5,
+            Style::new(stack(), 32.0).baseline_shift(BaselineShift::Middle),
+        )
+        .tag(1),
+        Span::atom(
+            5..8,
+            Atom::new(10.0, a, d).baseline_shift(BaselineShift::Middle),
+        )
+        .tag(2),
+    ];
+    let line = &spans_layout(text, &spans, &LayoutOptions::new(16.0)).lines[0];
+    assert!(close(line.atoms[0].baseline, run_of(line, 1).baseline));
+}
+
+#[test]
+fn shifted_atoms_wrap_and_keep_their_edges() {
+    // A shifted atom still breaks as one character and keeps its edges.
+    let text = "aaa \u{FFFC} bbb";
+    let atom = Atom::new(20.0, 10.0, 2.0).baseline_shift(BaselineShift::Super);
+    let spans = [
+        Span::text(0..4, base()),
+        Span::atom(4..7, atom)
+            .tag(1)
+            .edges(edge(1.0, 1.0, 1.0), edge(1.0, 1.0, 1.0)),
+        Span::text(7..text.len(), base()).tag(2),
+    ];
+    let options = LayoutOptions::new(16.0).width(width_of("aaa") + 2.0);
+    let block = spans_layout(text, &spans, &options);
+    let line = block.lines.iter().find(|l| !l.atoms.is_empty()).unwrap();
+    let placed = &line.atoms[0];
+    assert!(close(line.baseline - placed.baseline, 16.0 / 3.0 + 1.0));
+    assert_eq!(line.edges.len(), 2);
+    assert!(close(line.edges[0].x + 3.0, placed.x));
+    assert!(close(line.edges[1].x, placed.x + 20.0));
+}
+
+#[test]
+fn bad_atom_shifts_are_errors() {
+    let text = "a\u{FFFC}";
+    for v in [f32::NAN, f32::INFINITY] {
+        let atom = Atom::new(4.0, 4.0, 0.0).baseline_shift(BaselineShift::Length(v));
+        let spans = [Span::text(0..1, base()), Span::atom(1..4, atom)];
+        let err = layout_spans(text, &base(), &spans, &LayoutOptions::new(16.0)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::InvalidSpan { index: 1, problem: SpanProblem::InvalidBaselineShift(x) }
+                    if x.is_nan() == v.is_nan()
+            ),
+            "{err:?}"
+        );
+    }
 }
 
 // ----- Line height from the first font -----

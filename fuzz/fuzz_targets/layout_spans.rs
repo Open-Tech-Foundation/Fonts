@@ -57,7 +57,7 @@ fn style(b: u8) -> Style<'static> {
     }
 }
 
-/// A span's baseline shift and inline edges from a byte.
+/// A span's baseline shift (text or atom) and inline edges from a byte.
 fn decorate(span: Span<'static>, p: u8) -> Span<'static> {
     let shift = match p % 6 {
         0 | 1 => BaselineShift::Baseline,
@@ -80,7 +80,15 @@ fn decorate(span: Span<'static>, p: u8) -> Span<'static> {
                 .tag(tag)
                 .edges(start, end)
         }
-        None => span,
+        None => match span.as_atom() {
+            Some(atom) => {
+                let (range, tag, start, end) = (span.range.clone(), span.tag, span.start, span.end);
+                Span::atom(range, atom.baseline_shift(shift))
+                    .tag(tag)
+                    .edges(start, end)
+            }
+            None => span,
+        },
     }
 }
 

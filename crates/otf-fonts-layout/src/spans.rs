@@ -53,7 +53,7 @@ pub struct Style<'a> {
     pub baseline_shift: BaselineShift,
 }
 
-/// A text span's baseline relative to the paragraph's (CSS
+/// A text span's or atom's baseline relative to the paragraph's (CSS
 /// `vertical-align`). Spans do not nest, so the "parent" CSS measures from
 /// is the base style. `Sub` and `Super` use Chrome's offsets, so that
 /// layouts match what Chrome renders.
@@ -171,7 +171,8 @@ impl<'a> Style<'a> {
 
 /// An inline object (an image, an inline block), written as U+FFFC in the
 /// text. It is never shaped; it breaks like one unbreakable character, and
-/// sits with its baseline on the line's.
+/// sits with its baseline on the line's, moved by its
+/// [`baseline_shift`](Self::baseline_shift).
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Atom {
@@ -181,6 +182,11 @@ pub struct Atom {
     pub ascent: f32,
     /// Its depth below the baseline, as a positive distance.
     pub descent: f32,
+    /// How far its baseline sits from the line's (CSS `vertical-align`),
+    /// by the same rules as text: `Sub` and `Super` from the base size,
+    /// `Middle` centring its box on half the base font's x-height. Lines
+    /// grow to fit it.
+    pub baseline_shift: BaselineShift,
 }
 
 impl Atom {
@@ -191,7 +197,15 @@ impl Atom {
             width,
             ascent,
             descent,
+            baseline_shift: BaselineShift::Baseline,
         }
+    }
+
+    /// Sets the baseline shift.
+    #[must_use]
+    pub fn baseline_shift(mut self, shift: BaselineShift) -> Self {
+        self.baseline_shift = shift;
+        self
     }
 }
 
@@ -539,6 +553,11 @@ fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
                     .all(|v| v.is_finite());
                 if !finite || atom.width < 0.0 {
                     return fail(index, SpanProblem::InvalidAtom);
+                }
+                if let BaselineShift::Length(v) = atom.baseline_shift
+                    && !v.is_finite()
+                {
+                    return fail(index, SpanProblem::InvalidBaselineShift(v));
                 }
             }
         }

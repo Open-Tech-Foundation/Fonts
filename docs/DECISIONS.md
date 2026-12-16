@@ -1172,6 +1172,15 @@ against Chrome.
   `overflow-wrap`, not `word-break`, and is renamed `overflow_wrap`: it
   breaks only a word too wide for a line, while `word_break` changes the
   break opportunities themselves.
+- **Atoms shift too.** `Atom::baseline_shift` takes the same
+  `BaselineShift`, by the same rules: `Sub` and `Super` from the base
+  size, a length as given, and `Middle` centring the atom's box (its
+  ascent and descent) on half the base font's x-height, so an icon lines
+  up as CSS `vertical-align: middle` puts an image, and an atom with
+  some text's ascent and descent moves exactly as that text does.
+  Typeset can drop its own icon alignment. The line grows to fit, and
+  `PositionedAtom::baseline` is the shifted baseline. A length that is
+  not finite is `SpanProblem::InvalidBaselineShift`.
 - **Tests** (`tests/inline.rs`, plus unit tests in `breaks.rs`): sub,
   super and lengths shift by the expected amounts from the base size,
   grow the line by exactly the shift, and put glyphs on the run's
@@ -1186,7 +1195,11 @@ against Chrome.
   line and end on the last; edges follow the paragraph's direction in
   RTL text and around an RTL span in LTR text; edges stop ligatures and
   sit around atoms; edges move with alignment and negative margins pull
-  in; bad shifts and edges are errors; `BreakAll` fills lines inside
+  in; bad shifts and edges are errors; atoms shift by the same amounts,
+  grow the line by exactly the shift and stay inside it, `Middle`
+  centres an icon on half the x-height and moves an atom with text's
+  metrics as that text, shifted atoms wrap whole with their edges, and
+  bad atom shifts are errors; `BreakAll` fills lines inside
   words, `KeepAll` keeps Japanese and Korean words whole. Both layout fuzz
   targets try every word-break mode; `layout_spans` also gives spans
-  shifts and edges, and checks that each edge is placed at most once.
+  and atoms shifts and edges, and checks that each edge is placed at most once.

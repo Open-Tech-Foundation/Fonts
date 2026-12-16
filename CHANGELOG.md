@@ -14,7 +14,9 @@ versioning: [SemVer](https://semver.org/).
   `Sub`, `Super` (Chrome's offsets, from the base size), `Middle` or a
   `Length`, and lines grow to fit the shifted text. Each
   `PositionedRun` reports its `baseline`. Spans with different shifts
-  shape apart.
+  shape apart. Atoms take the same shift by the same rules
+  (`Atom::baseline_shift`; `Middle` centres the atom on half the base
+  font's x-height), with `PositionedAtom::baseline` moved to match.
 - **otf-fonts-layout:** inline edges (D38): `Span::start` and `Span::end`
   take an `InlineEdge` of margin, border and padding widths. No line
   break separates an edge from the span's first or last visible

@@ -96,7 +96,7 @@ for line in &block.lines {
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |
 | `PositionedAtom` | An inline object's place on its line |
-| `BaselineShift` | A span's `vertical-align`: sub, super, middle or a length |
+| `BaselineShift` | A text span's or atom's `vertical-align`: sub, super, middle or a length |
 | `InlineEdge`, `PositionedEdge`, `EdgeSide` | A span's margin, border and padding at its start and end, and where each layer sits on its line |
 | `WordBreak` | CSS `word-break`: normal, break-all or keep-all |
 | `Error` | Shaping errors, invalid widths or spacing, and invalid spans (`SpanProblem`) |

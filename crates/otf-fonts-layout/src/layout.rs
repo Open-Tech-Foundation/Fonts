@@ -10,7 +10,7 @@ use otf_fonts_shape::{
 };
 
 use crate::breaks::{Break, break_opportunities};
-use crate::spans::{BaselineShift, Group, InlineEdge, Prepared, Span, Style};
+use crate::spans::{Atom, BaselineShift, Group, InlineEdge, Prepared, Span, Style};
 use crate::{Align, Error, LayoutOptions, LineHeight};
 
 /// Slack when comparing widths, so rounding never pushes a fitting word to
@@ -136,7 +136,8 @@ pub struct PositionedAtom {
     pub level: u8,
     /// Left edge.
     pub x: f32,
-    /// The baseline it sits on (its line's).
+    /// The baseline it sits on: its line's, moved by its
+    /// [`BaselineShift`](crate::BaselineShift).
     pub baseline: f32,
     /// Its width.
     pub width: f32,
@@ -1016,7 +1017,8 @@ struct LineMetrics {
     /// atoms.
     ascent: f32,
     descent: f32,
-    /// For each run, how far its baseline sits above the line's.
+    /// For each run (text or atom), how far its baseline sits above the
+    /// line's.
     raises: Vec<f32>,
 }
 
@@ -1031,7 +1033,8 @@ fn line_boxes(
     fonts: &mut FontCache<'_, '_, '_>,
 ) -> LineMetrics {
     let mut texts: Vec<TextBox> = Vec::new();
-    let mut atoms: Vec<LineBox> = Vec::new();
+    // Each atom with its run's index.
+    let mut atoms: Vec<(usize, Atom)> = Vec::new();
     // The fonts each box's text uses, for the line's ascent and descent.
     let mut used: Vec<(usize, usize, usize)> = Vec::new();
     // The text box of each run, if it has one.
@@ -1092,7 +1095,7 @@ fn line_boxes(
         BaselineShift::Baseline,
         0,
     );
-    for run in runs {
+    for (ri, run) in runs.iter().enumerate() {
         match run.kind {
             RunKind::Atom => {
                 if let Some(atom) = run
@@ -1100,10 +1103,7 @@ fn line_boxes(
                     .and_then(|i| prep.spans.get(i))
                     .and_then(Span::as_atom)
                 {
-                    atoms.push(LineBox {
-                        above: atom.ascent,
-                        below: atom.descent,
-                    });
+                    atoms.push((ri, *atom));
                 }
                 run_box.push(None);
             }
@@ -1134,14 +1134,17 @@ fn line_boxes(
         .metrics(prep.base_id(), 0)
         .and_then(|m| m.x_height)
         .unwrap_or(base_size / 2.0);
+    // How far a box `ascent` up and `descent` down rises: the same rules
+    // for text and atoms.
+    let raise_of = |shift: BaselineShift, ascent: f32, descent: f32| match shift {
+        BaselineShift::Baseline => 0.0,
+        BaselineShift::Sub => -(base_size / 5.0 + 1.0),
+        BaselineShift::Super => base_size / 3.0 + 1.0,
+        BaselineShift::Middle => x_height / 2.0 - (ascent - descent) / 2.0,
+        BaselineShift::Length(v) => v,
+    };
     for t in &mut texts {
-        t.raise = match t.shift {
-            BaselineShift::Baseline => 0.0,
-            BaselineShift::Sub => -(base_size / 5.0 + 1.0),
-            BaselineShift::Super => base_size / 3.0 + 1.0,
-            BaselineShift::Middle => x_height / 2.0 - (t.ascent - t.descent) / 2.0,
-            BaselineShift::Length(v) => v,
-        };
+        t.raise = raise_of(t.shift, t.ascent, t.descent);
     }
 
     let (mut ascent, mut descent) = (0.0f32, 0.0f32);
@@ -1173,19 +1176,31 @@ fn line_boxes(
         ascent = ascent.max(a + raise);
         descent = descent.max(d - raise);
     }
-    for b in atoms {
+    let mut atom_raises = Vec::with_capacity(atoms.len());
+    for (ri, atom) in &atoms {
+        let raise = raise_of(atom.baseline_shift, atom.ascent, atom.descent);
+        let b = LineBox {
+            above: atom.ascent + raise,
+            below: atom.descent - raise,
+        };
         include(b);
         ascent = ascent.max(b.above);
         descent = descent.max(b.below);
+        atom_raises.push((*ri, raise));
     }
     let line = line.unwrap_or(LineBox {
         above: 0.0,
         below: 0.0,
     });
-    let raises = run_box
+    let mut raises: Vec<f32> = run_box
         .iter()
         .map(|i| i.and_then(|i| texts.get(i)).map_or(0.0, |t| t.raise))
         .collect();
+    for (ri, raise) in atom_raises {
+        if let Some(slot) = raises.get_mut(ri) {
+            *slot = raise;
+        }
+    }
     LineMetrics {
         line,
         ascent,
@@ -1404,7 +1419,7 @@ fn place_line(
                     range: run.range.clone(),
                     level: run.level,
                     x: pen,
-                    baseline,
+                    baseline: baseline - metrics.raises.get(ri).copied().unwrap_or(0.0),
                     width: atom.width,
                     ascent: atom.ascent,
                     descent: atom.descent,
