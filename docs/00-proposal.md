@@ -203,7 +203,7 @@ Output shapes are chosen to fit the consumers directly:
 | `harfrust` | 0.16 | Shaping | MIT |
 | ICU4X (`icu_properties`, `icu_segmenter`) | 2.4 (Unicode 18; ES-Runtime moves to it with Fonts, D19) | Script, bidi class, line breaks | Unicode-3.0 |
 | `skera` | 0.10 (fontations repo) | Subsetting | MIT / Apache-2.0 |
-| `otf-compress` (ecosystem) | 0.2, `deflate` + `brotli` (Dropbox's `brotli-decompressor`, with `alloc-no-stdlib`) | WOFF zlib, WOFF2 Brotli (Q-04, D24) | Apache-2.0; MIT / BSD-3-Clause |
+| `otf-compress` (ecosystem) | 0.3, `deflate` + `brotli` (Dropbox's `brotli-decompressor`, with `alloc-no-stdlib`) | WOFF zlib, WOFF2 Brotli (Q-04, D24) | Apache-2.0; MIT / BSD-3-Clause |
 
 All licences are already on ES-Runtime's `deny.toml` allowlist. This table is
 the ecosystem's only Fontations pin: consumers depend on `otf-fonts-*`, not on

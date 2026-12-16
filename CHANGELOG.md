@@ -8,6 +8,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `otf-fonts-woff` now uses `otf-compress` 0.3 (was 0.2). Only its `deflate`
+  and `brotli` features are built, as before; 0.3 makes CRC-32 about 5×
+  faster and changes nothing WOFF or WOFF2 decoding relies on.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added
