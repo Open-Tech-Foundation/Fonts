@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
 ### Added
 - **otf-fonts-layout:** baseline shift per text span (CSS
   `vertical-align`, D38): `Style::baseline_shift` takes `BaselineShift`
