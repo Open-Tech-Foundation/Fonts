@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
 ### Changed
 
 - `otf-fonts-woff` now uses `otf-compress` 0.3 (was 0.2). Only its `deflate`
