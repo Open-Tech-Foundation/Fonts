@@ -9,8 +9,9 @@ use otf_fonts_shape::{
     BidiParagraphs, Direction, Glyph, Segment, Shaper, shape_segments, shape_text,
 };
 
-use crate::breaks::{Break, break_opportunities};
-use crate::spans::{Atom, BaselineShift, Group, InlineEdge, Prepared, Span, Style};
+use crate::boxes::{Boxes, InlineBox, InlineEdge, Ordered, Sweep};
+use crate::breaks::{Break, Rules, break_opportunities};
+use crate::spans::{self, Atom, BaselineShift, Group, Prepared, Span, Style};
 use crate::{Align, Error, LayoutOptions, LineHeight};
 
 /// Slack when comparing widths, so rounding never pushes a fitting word to
@@ -49,9 +50,10 @@ pub struct Line {
     pub runs: Vec<PositionedRun>,
     /// The inline objects on the line, in visual order.
     pub atoms: Vec<PositionedAtom>,
-    /// The spans' inline edges (margin, border and padding) on the line,
-    /// left to right.
-    pub edges: Vec<PositionedEdge>,
+    /// The pieces of the inline boxes on the line, outer boxes before the
+    /// ones inside them: painting backgrounds and borders in this order puts
+    /// each box over the one around it.
+    pub boxes: Vec<BoxFragment>,
     /// The paragraph's direction.
     pub direction: Direction,
     /// Left edge of the line's content.
@@ -74,7 +76,8 @@ pub struct Line {
     pub ellipsis: bool,
 }
 
-/// A run of glyphs from one font and one span, placed on its line.
+/// A run of glyphs from one font and one span, placed on its line. A span
+/// also has a run on each side of where an [`InlineBox`] starts or ends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PositionedRun {
     /// Index of the font in the stack of the run's style: its span's, or
@@ -147,41 +150,104 @@ pub struct PositionedAtom {
     pub descent: f32,
 }
 
-/// Which edge of its span an inline edge is.
+/// Which end of its box an inline edge is.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EdgeSide {
-    /// Before the span's first character: [`Span::start`].
+    /// Before the box's text: [`InlineBox::start`].
     Start,
-    /// After the span's last character: [`Span::end`].
+    /// After the box's text: [`InlineBox::end`].
     End,
 }
 
-/// A span's inline edge (margin, border and padding) placed on its line:
-/// the start edge on the line with the span's first character, the end
-/// edge on the line with its last. Spans do not set their own direction:
-/// in a left-to-right paragraph the start edge sits left of the span's
-/// leftmost piece on the line and the end edge right of its rightmost (CSS
-/// 2.1 §9.10's rule for a box in the paragraph's direction); a
-/// right-to-left paragraph mirrors this.
+/// An edge (margin, border and padding) of an [`InlineBox`], placed on its
+/// line, on one side of a [`BoxFragment`].
 ///
 /// The edge runs from `x` to `x + edge.width()`. Its margin is on the
-/// outside, away from the span's text: [`margin`](Self::margin),
+/// outside, away from the box's text: [`margin`](Self::margin),
 /// [`border`](Self::border) and [`padding`](Self::padding) give where
 /// each sits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PositionedEdge {
-    /// Index of the edge's span.
-    pub span: usize,
-    /// Which of the span's edges this is.
+    /// Which of the box's edges this is.
     pub side: EdgeSide,
     /// Left edge.
     pub x: f32,
-    /// The widths, as the span gave them.
+    /// The widths, as the box gave them.
     pub edge: InlineEdge,
-    /// The edge is on the left of the span's text, so it runs margin,
-    /// border, padding from left to right; otherwise padding, border,
-    /// margin.
+    /// The edge is on the left of the fragment, so it runs margin, border,
+    /// padding from left to right; otherwise padding, border, margin.
     pub left: bool,
+}
+
+/// A piece of an [`InlineBox`] on a line, to paint its background and
+/// borders on.
+///
+/// Boxes do not set their own direction: in a left-to-right paragraph the
+/// start edge sits left of the box's leftmost piece on the line and the end
+/// edge right of its rightmost (CSS 2.1 §9.10's rule for a box in the
+/// paragraph's direction); a right-to-left paragraph mirrors this. A box
+/// whose text bidi reordering pulls apart has a fragment for each piece.
+///
+/// The fragment gives horizontal positions. Its height is the caller's: a
+/// box has no font of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoxFragment {
+    /// Index of the box in the list given to [`layout_spans`].
+    pub index: usize,
+    /// Left end, with any edge there.
+    pub x: f32,
+    /// Width, with the edges on it.
+    pub width: f32,
+    /// The edge on the left, or `None` where the box goes on (on another
+    /// line, or in another piece) and no border is drawn. An edge without
+    /// any width is still listed, as the box ends there.
+    pub left: Option<PositionedEdge>,
+    /// The edge on the right, like [`left`](Self::left).
+    pub right: Option<PositionedEdge>,
+}
+
+impl BoxFragment {
+    /// The edges on the fragment, left to right.
+    pub fn edges(&self) -> impl Iterator<Item = &PositionedEdge> {
+        self.left.iter().chain(&self.right)
+    }
+
+    /// The horizontal extent of the whole fragment, with its margins.
+    pub fn margin_box(&self) -> Range<f32> {
+        self.x..self.x + self.width
+    }
+
+    /// The extent inside the margins, where the background is painted: to
+    /// the outside of the borders.
+    pub fn border_box(&self) -> Range<f32> {
+        self.within(|e| e.border())
+    }
+
+    /// The extent inside the borders.
+    pub fn padding_box(&self) -> Range<f32> {
+        self.within(|e| e.padding())
+    }
+
+    /// The extent of the box's text, objects and inner boxes.
+    pub fn content_box(&self) -> Range<f32> {
+        let all = self.margin_box();
+        let left = self.left.as_ref().map_or(all.start, |e| e.extent().end);
+        left..self.right.as_ref().map_or(all.end, |e| e.x)
+    }
+
+    /// From the outside of a layer on the left to its outside on the right.
+    fn within(&self, layer: impl Fn(&PositionedEdge) -> Range<f32>) -> Range<f32> {
+        let all = self.margin_box();
+        let left = self.left.as_ref().map_or(all.start, |e| layer(e).start);
+        left..self.right.as_ref().map_or(all.end, |e| layer(e).end)
+    }
+
+    fn shift(&mut self, dx: f32) {
+        self.x += dx;
+        for edge in self.left.iter_mut().chain(&mut self.right) {
+            edge.x += dx;
+        }
+    }
 }
 
 impl PositionedEdge {
@@ -306,7 +372,7 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
     } else {
         vec![Span::text(0..text.len(), style)]
     };
-    layout_spans(text, &style, &spans, options)
+    layout_spans(text, &style, &spans, &[], options)
 }
 
 /// Lays out a paragraph (or several, split at hard breaks) whose text is in
@@ -328,23 +394,32 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
 /// a colour change, and their glyphs are split back into one run per span.
 /// Stacks compare by identity: stacks built separately never join, even
 /// from the same fonts (see [`Style`]); nothing shapes across a baseline
-/// shift or an inline edge. A line is as tall as its tallest content: the
+/// shift or the edge of a box. A line is as tall as its tallest content: the
 /// strut, each span's text with its own line height shared above and below
 /// its first font's ascent and descent (CSS half-leading; fallback fonts
 /// count only under [`LineHeight::Normal`]), moved by its
 /// [`BaselineShift`], and each atom's ascent and descent.
 ///
-/// A span's [`InlineEdge`]s (margin, border and padding) sit before its
-/// first character and after its last visible one, on the paragraph's
-/// start and end sides; no line break separates an edge from its
-/// character, and [`Line::edges`] reports where each one sits.
+/// `boxes` are the paragraph's [`InlineBox`]es: margin, border and padding
+/// around ranges of the text, whatever spans are inside. They may nest but
+/// not partly overlap; a malformed or overlapping box is
+/// [`Error::InvalidBox`]. A box's start edge sits before its text and its
+/// end edge after it, on the paragraph's start and end sides, and no line
+/// break separates an edge from the box's first or last visible character.
+/// A box that wraps has its edges once, or with
+/// [`DecorationBreak::Clone`](crate::DecorationBreak::Clone) on every line
+/// that shows some of it, a line cut by the ellipsis included. A line where
+/// only the box's trailing spaces or its line break fall shows none of it.
+/// [`Line::boxes`] gives every box on each line, ready to paint.
 ///
-/// `options.shape` gives the base direction, language and length limit; its
-/// size and features are not used.
+/// `options.shape` gives the base direction, the paragraph's language
+/// (unless `base` sets it; a span's [`Style::language`] replaces it for its
+/// text) and the length limit; its size and features are not used.
 pub fn layout_spans(
     text: &str,
     base: &Style<'_>,
     spans: &[Span<'_>],
+    boxes: &[InlineBox],
     options: &LayoutOptions,
 ) -> Result<Layout, Error> {
     validate(options)?;
@@ -355,16 +430,40 @@ pub fn layout_spans(
         }
         .into());
     }
-    let prep = Prepared::new(text, base, spans, options)?;
+    spans::validate(text, base, spans)?;
+    let mut boxes = Boxes::new(text, boxes)?;
     let bidi = BidiParagraphs::new(text, options.shape.direction);
-    let breaks = break_opportunities(text, options.word_break);
+    let mut prep = Prepared::new(base, spans, &boxes, options);
+    let (mut measures, joined) = measure_all(&prep, &boxes, text, &bidi)?;
+    if !joined.is_empty() {
+        // A box starts or ends inside a ligature: shape that apart, so that
+        // each box holds exactly its own glyphs.
+        boxes.stop_shaping_at(&joined);
+        prep = Prepared::new(base, spans, &boxes, options);
+        let again;
+        (measures, again) = measure_all(&prep, &boxes, text, &bidi)?;
+        if !again.is_empty() {
+            // Shaping apart joined others; no box is shaped across then.
+            let all = boxes.cuts.clone();
+            boxes.stop_shaping_at(&all);
+            prep = Prepared::new(base, spans, &boxes, options);
+            (measures, _) = measure_all(&prep, &boxes, text, &bidi)?;
+        }
+    }
+    // Both sets of rules run only if the text needs both.
+    let cj_at = |pos| prep.cj_breaks_at(pos);
+    let first = prep.groups.first().unwrap_or(&prep.base).cj_breaks;
+    let rules = if prep.groups.iter().all(|g| g.cj_breaks == first) {
+        Rules::Uniform(first)
+    } else {
+        Rules::Mixed(&cj_at)
+    };
+    let breaks = break_opportunities(text, options.word_break, rules);
     let graphemes: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
 
     // Plan the lines of every paragraph.
-    let mut measures = Vec::new();
     let mut plans: Vec<Plan> = Vec::new();
-    for (para, direction) in bidi.paragraphs() {
-        let measure = Measure::new(&prep, text, para.clone(), &bidi)?;
+    for (index, ((para, direction), measure)) in bidi.paragraphs().zip(&measures).enumerate() {
         let max = if options.wrap { options.width } else { None };
         plan_paragraph(
             text,
@@ -372,13 +471,13 @@ pub fn layout_spans(
             direction,
             &breaks,
             &graphemes,
-            &measure,
-            measures.len(),
+            measure,
+            &boxes,
+            index,
             max,
             options.overflow_wrap,
             &mut plans,
         );
-        measures.push(measure);
     }
 
     // Cut by max_lines, or by width without wrapping.
@@ -397,9 +496,9 @@ pub fn layout_spans(
     {
         for plan in &mut plans {
             let measure = measures.get(plan.measure);
-            if measure
-                .is_some_and(|m| m.width(plan.range.start, plan.content_end) > width + EPSILON)
-            {
+            if measure.is_some_and(|m| {
+                m.width(&boxes, plan.range.start, plan.content_end) > width + EPSILON
+            }) {
                 plan.ellipsis = true;
                 truncated = true;
             }
@@ -410,6 +509,7 @@ pub fn layout_spans(
     let mut lines = Vec::with_capacity(plans.len());
     let mut missing = Vec::new();
     let mut top = 0.0;
+    let mut sweep = Sweep::new(&boxes);
     for plan in &plans {
         let mut content_end = plan.content_end;
         let mut ellipsis_runs = Vec::new();
@@ -444,6 +544,7 @@ pub fn layout_spans(
                     text,
                     &graphemes,
                     measure,
+                    &boxes,
                     plan.range.start,
                     content_end,
                     width - mark_width,
@@ -454,12 +555,22 @@ pub fn layout_spans(
         let mut runs = if content.is_empty() {
             Vec::new()
         } else {
-            shape_styled(&prep, text, content.clone(), &bidi, Some(&mut missing))?
+            shape_styled(
+                &prep,
+                &boxes,
+                text,
+                content.clone(),
+                &bidi,
+                Some(&mut missing),
+            )?
         };
         let has_ellipsis = !ellipsis_runs.is_empty();
         runs.extend(ellipsis_runs);
 
-        let mut line = place_line(text, plan, content, runs, &prep, options, &mut fonts, top);
+        let on_line = sweep.on(&content);
+        let mut line = place_line(
+            text, plan, content, runs, &prep, on_line, options, &mut fonts, top,
+        );
         line.ellipsis = has_ellipsis;
         top += line.height;
         lines.push(line);
@@ -486,8 +597,8 @@ pub fn layout_spans(
         for atom in &mut line.atoms {
             atom.x += x;
         }
-        for edge in &mut line.edges {
-            edge.x += x;
+        for fragment in &mut line.boxes {
+            fragment.shift(x);
         }
     }
 
@@ -566,10 +677,11 @@ fn letter_space(glyphs: &mut [Glyph], spacing: f32) {
 }
 
 /// Shapes `range` (inside one paragraph) as one line: each group with its
-/// own style, glyphs split back by span, letter spacing applied, and atoms
+/// own style, glyphs split back by span and box, letter spacing applied, and atoms
 /// as runs of their own. Runs come out in text order.
 fn shape_styled(
     prep: &Prepared<'_, '_>,
+    boxes: &Boxes<'_>,
     text: &str,
     range: Range<usize>,
     bidi: &BidiParagraphs,
@@ -597,7 +709,7 @@ fn shape_styled(
         let Some(id) = prep.group_index_at(run.range.start) else {
             continue;
         };
-        split_by_span(prep, id, run, &mut out);
+        split_run(prep, boxes, id, run, &mut out);
     }
 
     // Atoms, at the level bidi gives their place in the line.
@@ -642,10 +754,11 @@ fn shape_styled(
     Ok(out)
 }
 
-/// Splits a shaped run of `group` into one run per span, by the span of each
+/// Splits a shaped run of `group` at the ends of spans and boxes, by each
 /// glyph's cluster, in text order; applies the group's letter spacing.
-fn split_by_span(
+fn split_run(
     prep: &Prepared<'_, '_>,
+    boxes: &Boxes<'_>,
     id: usize,
     run: otf_fonts_shape::GlyphRun,
     out: &mut Vec<LineRun>,
@@ -654,11 +767,11 @@ fn split_by_span(
         return;
     };
     let spacing = group.style.letter_spacing;
-    let make = |span, range, mut glyphs: Vec<Glyph>| {
+    let make = |range: Range<usize>, mut glyphs: Vec<Glyph>| {
         letter_space(&mut glyphs, spacing);
         LineRun {
             kind: RunKind::Text,
-            span: Some(span),
+            span: Some(prep.span_at(range.start)),
             group: id,
             font: run.font,
             level: run.level,
@@ -666,33 +779,36 @@ fn split_by_span(
             glyphs,
         }
     };
-    if group.span_count <= 1 {
-        out.push(make(group.first_span, run.range.clone(), run.glyphs));
+    let cuts = boxes.cuts_in(&run.range);
+    let one_span = prep.span_at(run.range.start) == prep.span_at(run.range.end.saturating_sub(1));
+    if one_span && cuts.is_empty() {
+        out.push(make(run.range.clone(), run.glyphs));
         return;
     }
-    // Consecutive glyphs of one span (clusters are monotonic in a run),
-    // each with its smallest cluster.
-    let mut pieces: Vec<(usize, u32, Vec<Glyph>)> = Vec::new();
+    // Consecutive glyphs of one span and box (clusters are monotonic in a
+    // run), each with its smallest cluster.
+    let mut pieces: Vec<((usize, usize), u32, Vec<Glyph>)> = Vec::new();
     for g in &run.glyphs {
-        let span = prep.span_at(g.cluster as usize);
+        let at = g.cluster as usize;
+        let place = (prep.span_at(at), cuts.partition_point(|&c| c <= at));
         match pieces.last_mut() {
-            Some((s, min, glyphs)) if *s == span => {
+            Some((p, min, glyphs)) if *p == place => {
                 *min = (*min).min(g.cluster);
                 glyphs.push(*g);
             }
-            _ => pieces.push((span, g.cluster, vec![*g])),
+            _ => pieces.push((place, g.cluster, vec![*g])),
         }
     }
     pieces.sort_by_key(|p| p.1);
     let starts: Vec<usize> = pieces.iter().map(|p| p.1 as usize).collect();
-    for (i, (span, _, glyphs)) in pieces.into_iter().enumerate() {
+    for (i, (_, _, glyphs)) in pieces.into_iter().enumerate() {
         let start = if i == 0 {
             run.range.start
         } else {
             starts.get(i).copied().unwrap_or(run.range.start)
         };
         let end = starts.get(i + 1).copied().unwrap_or(run.range.end);
-        out.push(make(span, start..end.max(start), glyphs));
+        out.push(make(start..end.max(start), glyphs));
     }
 }
 
@@ -720,37 +836,45 @@ struct Measure {
 }
 
 impl Measure {
+    /// Adds to `joined` the places where a box starts or ends inside a
+    /// cluster that shapes across it.
     fn new(
         prep: &Prepared<'_, '_>,
+        boxes: &Boxes<'_>,
         text: &str,
         para: Range<usize>,
         bidi: &BidiParagraphs,
+        joined: &mut Vec<usize>,
     ) -> Result<Self, Error> {
         let mut by_byte = vec![0.0f32; para.len() + 1];
-        let runs = shape_styled(prep, text, para.clone(), bidi, None)?;
+        let runs = shape_styled(prep, boxes, text, para.clone(), bidi, None)?;
+        let cuts = boxes.cuts_in(&para);
+        if !cuts.is_empty() {
+            let mut clusters: Vec<usize> = runs
+                .iter()
+                .flat_map(|r| &r.glyphs)
+                .map(|g| g.cluster as usize)
+                .collect();
+            clusters.sort_unstable();
+            joined.extend(
+                cuts.iter()
+                    .filter(|&&c| !boxes.is_unshaped(c) && clusters.binary_search(&c).is_err()),
+            );
+        }
         for glyph in runs.iter().flat_map(|r| &r.glyphs) {
             let i = (glyph.cluster as usize).saturating_sub(para.start);
             if let Some(slot) = by_byte.get_mut(i) {
                 *slot += glyph.x_advance;
             }
         }
-        // Inline edges count with the character they stay with: the start
-        // edge with the span's first, the end edge with its last visible.
-        if !para.is_empty() {
-            for index in prep.span_at(para.start)..=prep.span_at(para.end - 1) {
-                let Some(span) = prep.spans.get(index) else {
-                    continue;
-                };
-                for (edge, at) in [
-                    (span.start, span.range.start),
-                    (span.end, prep.end_anchor(text, index)),
-                ] {
-                    if para.contains(&at)
-                        && let Some(slot) = by_byte.get_mut(at - para.start)
-                    {
-                        *slot += edge.width();
-                    }
-                }
+        // Edges placed once count with the character they stay with.
+        let from = boxes.sliced.partition_point(|s| s.0 < para.start);
+        for &(at, width) in boxes.sliced.get(from..).unwrap_or_default() {
+            if at >= para.end {
+                break;
+            }
+            if let Some(slot) = by_byte.get_mut(at - para.start) {
+                *slot += width;
             }
         }
         let mut prefix = Vec::with_capacity(by_byte.len() + 1);
@@ -766,16 +890,33 @@ impl Measure {
         })
     }
 
-    /// The width of the text from byte `a` to byte `b`.
-    fn width(&self, a: usize, b: usize) -> f32 {
+    /// The width of a line of the text from byte `a` to byte `b`, with the
+    /// edges on it. Those that repeat on every line are not in `prefix`.
+    fn width(&self, boxes: &Boxes<'_>, a: usize, b: usize) -> f32 {
         let at = |i: usize| {
             self.prefix
                 .get(i.saturating_sub(self.start))
                 .copied()
                 .unwrap_or(0.0)
         };
-        at(b) - at(a)
+        at(b) - at(a) + boxes.cloned_width(a, b)
     }
+}
+
+/// Measures every paragraph, and lists the places where a box starts or ends
+/// inside a cluster of glyphs that text shapes across.
+fn measure_all(
+    prep: &Prepared<'_, '_>,
+    boxes: &Boxes<'_>,
+    text: &str,
+    bidi: &BidiParagraphs,
+) -> Result<(Vec<Measure>, Vec<usize>), Error> {
+    let mut joined = Vec::new();
+    let measures = bidi
+        .paragraphs()
+        .map(|(para, _)| Measure::new(prep, boxes, text, para, bidi, &mut joined))
+        .collect::<Result<_, _>>()?;
+    Ok((measures, joined))
 }
 
 /// Where `text[start..end]` ends without trailing whitespace and breaks.
@@ -793,6 +934,7 @@ fn plan_paragraph(
     breaks: &[Break],
     graphemes: &[usize],
     measure: &Measure,
+    boxes: &Boxes<'_>,
     measure_index: usize,
     max: Option<f32>,
     overflow_wrap: bool,
@@ -812,7 +954,9 @@ fn plan_paragraph(
     let last = breaks.partition_point(|b| b.pos <= para.end);
     let candidates = breaks.get(first..last).unwrap_or_default();
     let fits = |start: usize, end: usize| {
-        max.is_none_or(|m| measure.width(start, visible_end(text, start, end)) <= m + EPSILON)
+        max.is_none_or(|m| {
+            measure.width(boxes, start, visible_end(text, start, end)) <= m + EPSILON
+        })
     };
 
     let mut start = para.start;
@@ -883,6 +1027,7 @@ fn fit_before(
     text: &str,
     graphemes: &[usize],
     measure: &Measure,
+    boxes: &Boxes<'_>,
     start: usize,
     end: usize,
     available: f32,
@@ -895,7 +1040,7 @@ fn fit_before(
         .iter()
         .rev()
         .map(|&g| visible_end(text, start, g))
-        .find(|&g| measure.width(start, g) <= available + EPSILON)
+        .find(|&g| measure.width(boxes, start, g) <= available + EPSILON)
         .unwrap_or(start)
 }
 
@@ -1209,109 +1354,108 @@ fn line_boxes(
     }
 }
 
-/// An item of a line in visual order: a run, or a span's inline edge.
+/// An item of a line in visual order: a run, or the left or right end of a
+/// box fragment, by its index.
 #[derive(Copy, Clone, Debug)]
 enum Item {
     Run(usize),
-    Edge {
-        span: usize,
-        side: EdgeSide,
-        edge: InlineEdge,
-    },
+    Open(usize),
+    Close(usize),
 }
 
-/// The line's runs and the edges of its spans, left to right. A start edge
-/// is on the line holding its span's first character, an end edge on the
-/// line holding its last visible one ([`Prepared::end_anchor`]), each next
-/// to the span's outermost piece on the side of the paragraph's start or
-/// end. Should the span have no run of its own there (its character joined
-/// a ligature), the edge goes beside the run holding the character.
+/// The line's runs and the ends of its boxes, left to right, and the
+/// fragments of `boxes` (those on the line, outer before inner), not placed
+/// yet. Each edge goes on the box's outermost piece on the side of the
+/// paragraph's start or end.
 fn visual_items(
-    text: &str,
     runs: &[LineRun],
     order: &[usize],
     content: &Range<usize>,
-    prep: &Prepared<'_, '_>,
+    boxes: &[&Ordered<'_>],
     rtl: bool,
-) -> Vec<Item> {
-    let mut before: Vec<Vec<Item>> = vec![Vec::new(); runs.len()];
-    let mut after: Vec<Vec<Item>> = vec![Vec::new(); runs.len()];
-    if !content.is_empty() {
-        let first = prep.span_at(content.start);
-        let last = prep.span_at(content.end - 1);
-        for index in first..=last {
-            let Some(span) = prep.spans.get(index) else {
-                continue;
-            };
-            for (side, edge, at) in [
-                (EdgeSide::Start, span.start, span.range.start),
-                (EdgeSide::End, span.end, prep.end_anchor(text, index)),
-            ] {
-                if edge.is_empty() || !content.contains(&at) {
-                    continue;
-                }
-                // Visual positions of the span's runs, or of the run
-                // holding the character.
-                let mut places: Vec<usize> = order
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, ri)| {
-                        runs.get(**ri)
-                            .is_some_and(|r| r.kind != RunKind::Ellipsis && r.span == Some(index))
-                    })
-                    .map(|(v, _)| v)
-                    .collect();
-                if places.is_empty() {
-                    places = order
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, ri)| runs.get(**ri).is_some_and(|r| r.range.contains(&at)))
-                        .map(|(v, _)| v)
-                        .collect();
-                }
-                // Start edges go on the paragraph's start side, end edges on
-                // its end side.
-                let on_left = (side == EdgeSide::Start) != rtl;
-                let place = if on_left {
-                    places.iter().min()
-                } else {
-                    places.iter().max()
-                };
-                let Some(&v) = place else {
-                    continue;
-                };
-                let item = Item::Edge {
-                    span: index,
-                    side,
-                    edge,
-                };
-                let slot = if on_left {
-                    before.get_mut(v)
-                } else {
-                    after.get_mut(v)
-                };
-                if let Some(slot) = slot {
-                    slot.push(item);
-                }
+) -> (Vec<Item>, Vec<BoxFragment>) {
+    if boxes.is_empty() {
+        return (order.iter().map(|&ri| Item::Run(ri)).collect(), Vec::new());
+    }
+    let mut fragments = Vec::new();
+    let mut before: Vec<Vec<usize>> = vec![Vec::new(); order.len()];
+    let mut after: Vec<Vec<usize>> = vec![Vec::new(); order.len()];
+    // The runs in the paragraph's text come first and in text order, so a
+    // box's are together.
+    let text_runs = runs
+        .iter()
+        .take_while(|r| r.kind != RunKind::Ellipsis)
+        .count();
+    let text_runs = runs.get(..text_runs).unwrap_or_default();
+    let mut visual = vec![0; runs.len()];
+    for (v, &ri) in order.iter().enumerate() {
+        if let Some(slot) = visual.get_mut(ri) {
+            *slot = v;
+        }
+    }
+    for b in boxes {
+        let range = &b.inline.range;
+        let first = text_runs.partition_point(|r| r.range.start < range.start.max(content.start));
+        let last = text_runs.partition_point(|r| r.range.start < range.end);
+        // Should its text have joined a cluster that starts before it, the
+        // run holding that stands for the box.
+        let places = if first < last {
+            first..last
+        } else {
+            first.saturating_sub(1)..first.max(1)
+        };
+        let mut places = visual.get(places).unwrap_or_default().to_vec();
+        places.sort_unstable();
+        let mut pieces: Vec<(usize, usize)> = Vec::new();
+        for v in places {
+            match pieces.last_mut() {
+                Some((_, end)) if *end + 1 == v => *end = v,
+                _ => pieces.push((v, v)),
+            }
+        }
+        let (start, end) = b.edges_on(content);
+        let start = start.then_some((EdgeSide::Start, b.inline.start));
+        let end = end.then_some((EdgeSide::End, b.inline.end));
+        let (on_left, on_right) = if rtl { (end, start) } else { (start, end) };
+        let edge = |on: Option<(EdgeSide, InlineEdge)>, left| {
+            on.map(|(side, edge)| PositionedEdge {
+                side,
+                x: 0.0,
+                edge,
+                left,
+            })
+        };
+        let count = pieces.len();
+        for (i, (from, to)) in pieces.into_iter().enumerate() {
+            let id = fragments.len();
+            fragments.push(BoxFragment {
+                index: b.index,
+                x: 0.0,
+                width: 0.0,
+                left: edge(on_left.filter(|_| i == 0), true),
+                right: edge(on_right.filter(|_| i + 1 == count), false),
+            });
+            if let (Some(b), Some(a)) = (before.get_mut(from), after.get_mut(to)) {
+                b.push(id);
+                a.push(id);
             }
         }
     }
-    let mut items = Vec::with_capacity(runs.len());
-    for (v, &ri) in order.iter().enumerate() {
-        // Outer edges (of a later span on the left) come first.
-        if let Some(b) = before.get_mut(v) {
-            b.reverse();
-            items.append(b);
-        }
+    let mut items = Vec::with_capacity(order.len() + 2 * fragments.len());
+    for ((&ri, opens), closes) in order.iter().zip(before).zip(after) {
+        // Outer boxes open first and close last.
+        items.extend(opens.into_iter().map(Item::Open));
         items.push(Item::Run(ri));
-        if let Some(a) = after.get_mut(v) {
-            items.append(a);
-        }
+        items.extend(closes.into_iter().rev().map(Item::Close));
     }
-    items
+    (items, fragments)
 }
 
-/// Places one line's runs at the left edge; alignment shifts it later.
+fn edge_width(edge: Option<&PositionedEdge>) -> f32 {
+    edge.map_or(0.0, |e| e.edge.width())
+}
+
+/// Places one line's runs and boxes at the left edge; alignment shifts it later.
 #[allow(clippy::too_many_arguments)]
 fn place_line(
     text: &str,
@@ -1319,6 +1463,7 @@ fn place_line(
     content: Range<usize>,
     runs: Vec<LineRun>,
     prep: &Prepared<'_, '_>,
+    boxes: &[&Ordered<'_>],
     options: &LayoutOptions,
     fonts: &mut FontCache<'_, '_, '_>,
     top: f32,
@@ -1336,11 +1481,11 @@ fn place_line(
     let height = metrics.line.above + metrics.line.below;
     let baseline = top + metrics.line.above;
 
-    // Runs and edges in visual order; advances, with tab stops applied.
+    // Runs and boxes in visual order; advances, with tab stops applied.
     let levels: Vec<u8> = runs.iter().map(|r| r.level).collect();
     let order = visual_order(&levels);
     let rtl = plan.direction == Direction::RightToLeft;
-    let items = visual_items(text, &runs, &order, &content, prep, rtl);
+    let (items, mut fragments) = visual_items(&runs, &order, &content, boxes, rtl);
     let mut advances: Vec<Vec<f32>> = runs
         .iter()
         .map(|r| r.glyphs.iter().map(|g| g.x_advance).collect())
@@ -1349,8 +1494,12 @@ fn place_line(
     for item in &items {
         let ri = match *item {
             Item::Run(ri) => ri,
-            Item::Edge { edge, .. } => {
-                pen += edge.width();
+            Item::Open(id) => {
+                pen += edge_width(fragments.get(id).and_then(|f| f.left.as_ref()));
+                continue;
+            }
+            Item::Close(id) => {
+                pen += edge_width(fragments.get(id).and_then(|f| f.right.as_ref()));
                 continue;
             }
         };
@@ -1389,20 +1538,28 @@ fn place_line(
 
     let mut out = Vec::with_capacity(runs.len());
     let mut atoms = Vec::new();
-    let mut edges = Vec::new();
     let mut pen = 0.0f32;
     for item in items {
         let ri = match item {
             Item::Run(ri) => ri,
-            Item::Edge { span, side, edge } => {
-                edges.push(PositionedEdge {
-                    span,
-                    side,
-                    x: pen,
-                    edge,
-                    left: (side == EdgeSide::Start) != rtl,
-                });
-                pen += edge.width();
+            Item::Open(id) => {
+                if let Some(f) = fragments.get_mut(id) {
+                    f.x = pen;
+                    if let Some(e) = &mut f.left {
+                        e.x = pen;
+                    }
+                    pen += edge_width(f.left.as_ref());
+                }
+                continue;
+            }
+            Item::Close(id) => {
+                if let Some(f) = fragments.get_mut(id) {
+                    if let Some(e) = &mut f.right {
+                        e.x = pen;
+                    }
+                    pen += edge_width(f.right.as_ref());
+                    f.width = pen - f.x;
+                }
                 continue;
             }
         };
@@ -1481,7 +1638,7 @@ fn place_line(
         content,
         runs: out,
         atoms,
-        edges,
+        boxes: fragments,
         direction: plan.direction,
         x: 0.0,
         width: pen,

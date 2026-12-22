@@ -1136,35 +1136,56 @@ against Chrome.
   `fallback_strut_fixed` now has each at exactly 10. `Line::ascent` and
   `descent` still report the fonts actually drawn, shifted, so callers
   can see glyphs that overflow the line box, as in CSS.
-- **Inline edges.** `Span::start` and `Span::end` are `InlineEdge`s:
-  margin, border and padding widths, from the outside in, as on a CSS
-  inline box. They are on `Span`, not `Style`, since they belong to one
-  element, and work on atoms too. Margins may be negative; border and
-  padding must be finite and not negative (`SpanProblem::InvalidEdge`).
-  - **Breaking.** The start edge counts with the span's first character
-    and the end edge with its last visible one (trailing white space hangs
-    at a line end, and the edge stays with the text before it), in
-    measuring and placing alike. So no line break separates an edge from
-    its character: a start edge wraps with the first word, and an end
-    edge too wide for the line pushes its last word down.
-  - **Slicing.** A span over several lines gets its start edge only on
-    its first line and its end edge only on its last (CSS's default
-    `box-decoration-break: slice`).
-  - **Direction.** Spans have no direction of their own, so an edge is on
+- **Inline boxes.** Margin, border and padding belong to an `InlineBox`: a
+  byte range of the text with an `InlineEdge` (margin, border and padding
+  widths, from the outside in) at its start and end. Boxes are a list of
+  their own beside the spans, which carry only style. In 0.7 and 0.8 the
+  edges were on `Span`; spans tile the text and cannot nest, so an element
+  with a bold word inside had no one place for its edges, and none could
+  be inside another. A box covers any range: several spans, part of one,
+  atoms. Margins may be negative; border and padding must be finite and
+  not negative (`BoxProblem::InvalidEdge`).
+  - **Nesting.** Boxes nest to any depth and never partly overlap
+    (`BoxProblem::PartialOverlap`, which names both), as elements do. They
+    may be listed in any order; layout sorts them by start, longest first,
+    and of equal ranges the earlier is the outer, so document order always
+    works. An empty box is an error, as an empty span is.
+  - **Breaking.** At every level, the start edge counts with the box's
+    first visible character and the end edge with its last (trailing white
+    space hangs at a line end, and the edge stays with the text before
+    it), in measuring and placing alike. So no line break separates an
+    edge from its character: a start edge wraps with the first word, and
+    an end edge too wide for the line pushes its last word down. A box
+    that starts with the space a line breaks at starts on the next line;
+    before 0.9 its start edge was lost.
+  - **Slicing.** A box over several lines gets its start edge only on its
+    first line and its end edge only on its last (CSS's default
+    `box-decoration-break: slice`); D39 adds `clone`.
+  - **Direction.** Boxes have no direction of their own, so an edge is on
     the paragraph's side: in left-to-right text the start edge sits left
-    of the span's leftmost piece on the line and the end edge right of its
-    rightmost (CSS 2.1 §9.10); right-to-left mirrors it. A Hebrew span in
+    of the box's leftmost piece on the line and the end edge right of its
+    rightmost (CSS 2.1 §9.10); right-to-left mirrors it. A Hebrew box in
     English text gets its start edge on its left. Edges do not take part
     in bidi, so they never reorder the text.
-  - **Shaping.** Text never shapes across an edge (Blink breaks shaping at
-    a box with margin, border or padding too).
-  - **Output.** `Line::edges` lists each edge on the line, left to right,
-    as a `PositionedEdge`: span, side, `x`, the widths, and whether it is
-    on the span's left. `margin()`, `border()` and `padding()` give where
-    each layer sits, so Typeset draws borders and backgrounds without
-    working out the direction. The vertical extent is Typeset's: the
-    span's first font's ascent and descent around the run's `baseline`,
-    plus its own vertical padding and border.
+  - **Shaping.** Text never shapes across an edge with a margin, border or
+    padding (Blink breaks shaping there too). A box end without any does
+    not stop shaping, so kerning survives a background, except inside a
+    ligature or other cluster: that is shaped apart, so the background
+    covers its own glyphs and no others. Chrome keeps the ligature and
+    cuts the background through it. Layout finds these places by shaping
+    first, so only text that has one is shaped again.
+  - **Output.** `Line::boxes` lists the line's `BoxFragment`s, outer
+    before inner and otherwise in text order, so painting in that order
+    puts each box over the one around it. A fragment has its box's index,
+    its extent, and the edge on its `left` and `right`: `None` where the
+    box goes on elsewhere, and present even without any width where the
+    box ends, since rounded corners go there. `margin_box()`,
+    `border_box()`, `padding_box()` and `content_box()` give each extent.
+    A box whose text bidi pulls apart has a fragment for each piece, with
+    the edges on the outermost, as browsers paint it. Runs are split where
+    boxes start and end. The vertical extent is Typeset's, as a box has no
+    font: its element's first font's ascent and descent around the
+    baseline, plus its own vertical padding and border.
 - **`word-break`.** `LayoutOptions::word_break` takes `WordBreak::Normal`,
   `BreakAll` or `KeepAll`, passed to ICU4X's line segmenter, which
   implements all three (`LineBreakWordOption`), so `KeepAll` needs no
@@ -1189,11 +1210,11 @@ against Chrome.
   ligatures; the base's shift and the ellipsis stay on the baseline;
   Hebrew under `Fixed(24)` and `Relative(1.5)` gives exactly 24-unit
   lines through both entry points, while `Normal` still grows with
-  Tamil; a span's box uses its first font; edges sit around their span
+  Tamil; a span's line box uses its first font; edges sit around their box
   with each layer reported; a start edge wraps with its word and an end
-  edge pushes its word down; a wrapped span has its start on the first
+  edge pushes its word down; a wrapped box has its start on the first
   line and end on the last; edges follow the paragraph's direction in
-  RTL text and around an RTL span in LTR text; edges stop ligatures and
+  RTL text and around an RTL box in LTR text; edges stop ligatures and
   sit around atoms; edges move with alignment and negative margins pull
   in; bad shifts and edges are errors; atoms shift by the same amounts,
   grow the line by exactly the shift and stay inside it, `Middle`
@@ -1202,4 +1223,87 @@ against Chrome.
   bad atom shifts are errors; `BreakAll` fills lines inside
   words, `KeepAll` keeps Japanese and Korean words whole. Both layout fuzz
   targets try every word-break mode; `layout_spans` also gives spans
-  and atoms shifts and edges, and checks that each edge is placed at most once.
+  and atoms shifts, and generates nested boxes (D39).
+
+## D39: A language per span, case by language, and cloned inline boxes
+Three gaps left between `layout_spans` and CSS for Typeset: HTML's `lang`
+on an inline element, `text-transform` in that language, and
+`box-decoration-break: clone`.
+- **Language per span.** `Style::language` is an optional BCP 47 tag. It
+  inherits as the line height does: a span without one takes the base
+  style's, and the base style takes `LayoutOptions::shape.language`. It is
+  a property of the style, not of `Span`, since it changes glyphs.
+  - **Shaping.** Each group is shaped with its language, so the font's
+    language systems apply (in Cantarell, Turkish has no `fi` ligature).
+    Languages are compared after inheriting, without regard to case, and a
+    difference starts a new group even if the font treats both alike: the
+    rule does not depend on the font.
+  - **Invalid tags** have no effect, as in `ShapeOptions`; they still
+    differ from other tags when grouping.
+- **Line breaking by language.** ICU4X tailors breaks by language only for
+  Chinese and Japanese, and only below `strict`, its default, so passing
+  the language alone would do nothing. Text in those languages therefore
+  uses `normal`, which lets a line start with small kana, `ー`, `〜` and
+  `゠`, as CSS Text 3 describes `line-break: normal` and as ICU's own
+  locale data does. Everything else stays `strict`, plain UAX #14, so the
+  conformance test and every golden are unchanged. This changes
+  paragraphs already marked Japanese or Chinese.
+  - The rules run over the whole text, once for each set in use (at most
+    twice), so context crosses spans; each place then takes the answer of
+    the set that decides it. Between text under different rules the
+    paragraph's language decides: CSS leaves this open for `line-break`,
+    and decides soft wraps at element boundaries by the nearest common
+    ancestor for `white-space`; spans do not nest, so that is the base.
+- **Case is a function, not a style.** `change_case(text, range, case,
+  language)` maps a range before layout. A transform inside layout would
+  make every range, cluster and `glyph_texts` slice point into text the
+  caller does not have, as mapping changes lengths (`ß` to `SS`).
+  - It takes the whole text and a range, not a string, so a word cut into
+    spans maps as one word: `h|ello` in title case is `H|ello`, and a
+    `Σ` before a span boundary is final only at the end of the word. The
+    context is the rest of the word, at most 32 characters a side, so
+    hostile text costs linear time. When a mapping would cross the cut
+    (`I` + combining dot in Turkish), the range is mapped alone.
+  - `Title` is CSS `capitalize`: UAX #29 words, first letter in title
+    case, the rest unchanged. Scripts whose words need a dictionary have
+    no case, so they are stepped over and no dictionary is built in. A
+    jamo stands in for Hangul syllables, for which ICU wants one too.
+  - **Dependencies.** `icu_casemap` (the mappings: Turkish, Azerbaijani,
+    Lithuanian, Greek, Dutch, Armenian) and `icu_locale_core` (the
+    language type ICU takes, already in the tree under `icu_segmenter`)
+    join the allowlist (D2), at `~2.4` with the other ICU crates (D19).
+    Both are pure Rust under Unicode-3.0. The standard library has no
+    language rules.
+- **Cloned boxes.** `InlineBox::decoration_break` is `Slice` (the default,
+  D38) or `Clone`. With `Clone`, every line that shows some of the box has
+  both of its edges, whatever spans and boxes are inside it.
+  - They take room: every place a line could end is measured with both
+    edges of each cloned box on the line, so the end edge never overflows.
+    Nested boxes add up, and a cloned box takes room only on its lines.
+  - "Shows" means visible text: a line where only the box's trailing
+    spaces hang, or an empty line inside it, has no fragment.
+  - A line cut by the ellipsis closes its cloned boxes, inner first,
+    before the ellipsis, which belongs to the block. A sliced box cut
+    there is left open, as its end is not shown.
+  - **Output** is the same for both modes: a fragment draws the edges it
+    lists (D38).
+  - **Cost.** Each line lists every box on it, so the output grows with
+    the lines times the depth; measuring a line looks boxes up by binary
+    search, whatever the depth.
+  - `decoration_break` was first added to `Span`, on the way to 0.9, and
+    moved with the edges before release: a cloned element with a bold word
+    inside would have repeated only the edges of the span that had them.
+- **Tests:** `tests/inline.rs` through layout: languages; nested boxes
+  sliced, cloned and mixed; a styled run inside a cloned box over three
+  lines; nested boxes in right-to-left text; an ellipsis inside nested
+  boxes, in both directions; a box bidi pulls apart; overlaps and other bad
+  boxes as errors. Unit tests for the break rules, case mapping, and the
+  order, nesting, visible ends and widths of boxes. The `layout_spans`
+  target gives spans and paragraphs languages, valid and not, changes the
+  case of every span, and generates nested boxes. It checks that each line
+  is as wide as what is on it; that a box is on exactly the lines that show
+  it, inside a fragment of every box around it, listed before; and that a
+  cloned box has both edges once a line and a sliced one once in all. It
+  also gives invalid boxes, which must be errors. Every golden is
+  unchanged;
+  the `layout` target gives the paragraph a language.

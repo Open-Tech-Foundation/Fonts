@@ -1,6 +1,6 @@
 //! Lay out hostile text with hostile options across the committed fonts.
-//! The first four bytes pick the width, alignment, line height and limits;
-//! the rest is the text. Lines must always tile the text in order.
+//! The first four bytes pick the width, alignment, line height, limits and
+//! language; the rest is the text. Lines must always tile the text in order.
 #![no_main]
 
 use std::sync::{Arc, OnceLock};
@@ -63,6 +63,12 @@ fuzz_target!(|data: &[u8]| {
         0 => otf_fonts_layout::WordBreak::Normal,
         1 => otf_fonts_layout::WordBreak::BreakAll,
         _ => otf_fonts_layout::WordBreak::KeepAll,
+    };
+    options.shape.language = match (head[1] / 6) % 4 {
+        0 => None,
+        1 => Some("ja".to_owned()),
+        2 => Some("tr".to_owned()),
+        _ => Some("not a language!".to_owned()),
     };
     let Ok(block) = layout(stack(), &text, &options) else {
         return;
