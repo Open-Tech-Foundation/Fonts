@@ -54,7 +54,9 @@ pub enum LineHeight {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct LayoutOptions {
-    /// Size, features, base direction and language for shaping.
+    /// Size, features and base direction for shaping, and the paragraph's
+    /// language, which picks language-specific glyphs and line breaks (see
+    /// [`Style::language`](crate::Style::language)).
     pub shape: ShapeOptions,
     /// The width to wrap at, in the units of the size. `None` never wraps:
     /// each paragraph is one line.

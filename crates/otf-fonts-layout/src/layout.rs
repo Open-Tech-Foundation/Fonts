@@ -9,8 +9,11 @@ use otf_fonts_shape::{
     BidiParagraphs, Direction, Glyph, Segment, Shaper, shape_segments, shape_text,
 };
 
-use crate::breaks::{Break, break_opportunities};
-use crate::spans::{Atom, BaselineShift, Group, InlineEdge, Prepared, Span, Style};
+use crate::breaks::{Break, Rules, break_opportunities};
+use crate::spans::{
+    Atom, BaselineShift, DecorationBreak, Group, InlineEdge, Prepared, Span, Style, edges_on,
+    end_anchor,
+};
 use crate::{Align, Error, LayoutOptions, LineHeight};
 
 /// Slack when comparing widths, so rounding never pushes a fitting word to
@@ -50,7 +53,9 @@ pub struct Line {
     /// The inline objects on the line, in visual order.
     pub atoms: Vec<PositionedAtom>,
     /// The spans' inline edges (margin, border and padding) on the line,
-    /// left to right.
+    /// left to right. Each says which edge of its span it is
+    /// ([`PositionedEdge::side`]); a piece of a span draws the edges listed
+    /// here and no others.
     pub edges: Vec<PositionedEdge>,
     /// The paragraph's direction.
     pub direction: Direction,
@@ -158,7 +163,9 @@ pub enum EdgeSide {
 
 /// A span's inline edge (margin, border and padding) placed on its line:
 /// the start edge on the line with the span's first character, the end
-/// edge on the line with its last. Spans do not set their own direction:
+/// edge on the line with its last. With
+/// [`DecorationBreak::Clone`](crate::DecorationBreak::Clone), both are on
+/// every line that shows some of the span. Spans do not set their own direction:
 /// in a left-to-right paragraph the start edge sits left of the span's
 /// leftmost piece on the line and the end edge right of its rightmost (CSS
 /// 2.1 §9.10's rule for a box in the paragraph's direction); a
@@ -337,10 +344,14 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
 /// A span's [`InlineEdge`]s (margin, border and padding) sit before its
 /// first character and after its last visible one, on the paragraph's
 /// start and end sides; no line break separates an edge from its
-/// character, and [`Line::edges`] reports where each one sits.
+/// character, and [`Line::edges`] reports where each one sits. A span that
+/// wraps has them once, or with [`DecorationBreak::Clone`] on every line
+/// that shows some of it, a line cut by the ellipsis included. A line where
+/// only the span's trailing spaces or its line break fall shows none of it.
 ///
-/// `options.shape` gives the base direction, language and length limit; its
-/// size and features are not used.
+/// `options.shape` gives the base direction, the paragraph's language
+/// (unless `base` sets it; a span's [`Style::language`] replaces it for its
+/// text) and the length limit; its size and features are not used.
 pub fn layout_spans(
     text: &str,
     base: &Style<'_>,
@@ -357,7 +368,15 @@ pub fn layout_spans(
     }
     let prep = Prepared::new(text, base, spans, options)?;
     let bidi = BidiParagraphs::new(text, options.shape.direction);
-    let breaks = break_opportunities(text, options.word_break);
+    // Both sets of rules run only if the text needs both.
+    let cj_at = |pos| prep.cj_breaks_at(pos);
+    let first = prep.groups.first().unwrap_or(&prep.base).cj_breaks;
+    let rules = if prep.groups.iter().all(|g| g.cj_breaks == first) {
+        Rules::Uniform(first)
+    } else {
+        Rules::Mixed(&cj_at)
+    };
+    let breaks = break_opportunities(text, options.word_break, rules);
     let graphemes: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
 
     // Plan the lines of every paragraph.
@@ -717,6 +736,12 @@ struct Measure {
     /// `prefix[i]`: advances of glyphs whose cluster is before byte
     /// `start + i`.
     prefix: Vec<f32>,
+    /// The spans that repeat their edges on every line, in order. Their
+    /// edges are not in `prefix`: each line with some of a span has both.
+    repeated: Vec<Range<usize>>,
+    /// `repeated_prefix[i]`: the width of both edges of the spans before
+    /// `repeated[i]`.
+    repeated_prefix: Vec<f32>,
 }
 
 impl Measure {
@@ -736,14 +761,26 @@ impl Measure {
         }
         // Inline edges count with the character they stay with: the start
         // edge with the span's first, the end edge with its last visible.
+        let mut repeated = Vec::new();
+        let mut repeated_prefix = vec![0.0];
+        let mut repeated_sum = 0.0;
         if !para.is_empty() {
             for index in prep.span_at(para.start)..=prep.span_at(para.end - 1) {
                 let Some(span) = prep.spans.get(index) else {
                     continue;
                 };
+                if span.decoration_break == DecorationBreak::Clone {
+                    let width = span.start.width() + span.end.width();
+                    if width != 0.0 {
+                        repeated.push(span.range.clone());
+                        repeated_sum += width;
+                        repeated_prefix.push(repeated_sum);
+                    }
+                    continue;
+                }
                 for (edge, at) in [
                     (span.start, span.range.start),
-                    (span.end, prep.end_anchor(text, index)),
+                    (span.end, end_anchor(text, &span.range)),
                 ] {
                     if para.contains(&at)
                         && let Some(slot) = by_byte.get_mut(at - para.start)
@@ -763,10 +800,13 @@ impl Measure {
         Ok(Self {
             start: para.start,
             prefix,
+            repeated,
+            repeated_prefix,
         })
     }
 
-    /// The width of the text from byte `a` to byte `b`.
+    /// The width of a line of the text from byte `a` to byte `b`, with the
+    /// edges on it.
     fn width(&self, a: usize, b: usize) -> f32 {
         let at = |i: usize| {
             self.prefix
@@ -774,7 +814,14 @@ impl Measure {
                 .copied()
                 .unwrap_or(0.0)
         };
-        at(b) - at(a)
+        let text = at(b) - at(a);
+        if a >= b || self.repeated.is_empty() {
+            return text;
+        }
+        let edges_before = |i: usize| self.repeated_prefix.get(i).copied().unwrap_or(0.0);
+        let first = self.repeated.partition_point(|r| r.end <= a);
+        let last = self.repeated.partition_point(|r| r.start < b);
+        text + edges_before(last) - edges_before(first)
     }
 }
 
@@ -1222,7 +1269,8 @@ enum Item {
 
 /// The line's runs and the edges of its spans, left to right. A start edge
 /// is on the line holding its span's first character, an end edge on the
-/// line holding its last visible one ([`Prepared::end_anchor`]), each next
+/// line holding its last visible one, or both on every line of the span
+/// ([`edges_on`]), each next
 /// to the span's outermost piece on the side of the paragraph's start or
 /// end. Should the span have no run of its own there (its character joined
 /// a ligature), the edge goes beside the run holding the character.
@@ -1243,13 +1291,7 @@ fn visual_items(
             let Some(span) = prep.spans.get(index) else {
                 continue;
             };
-            for (side, edge, at) in [
-                (EdgeSide::Start, span.start, span.range.start),
-                (EdgeSide::End, span.end, prep.end_anchor(text, index)),
-            ] {
-                if edge.is_empty() || !content.contains(&at) {
-                    continue;
-                }
+            for (side, edge, at) in edges_on(text, span, content) {
                 // Visual positions of the span's runs, or of the run
                 // holding the character.
                 let mut places: Vec<usize> = order

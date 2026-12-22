@@ -1,5 +1,6 @@
 //! Inline boxes as CSS sets them (D38): baseline shift (text and atoms),
-//! line height from a span's first font, inline edges, and `word-break`.
+//! line height from a span's first font, inline edges, and `word-break`;
+//! and a language per span and edges repeated on every line (D39).
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -7,8 +8,9 @@ use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Metrics, Variations};
 use otf_fonts_layout::{
-    Align, Atom, BaselineShift, EdgeSide, Error, InlineEdge, Layout, LayoutOptions, Line,
-    LineHeight, Span, SpanProblem, Style, WordBreak, layout, layout_spans,
+    Align, Atom, BaselineShift, Case, DecorationBreak, EdgeSide, Error, InlineEdge, Layout,
+    LayoutOptions, Line, LineHeight, Span, SpanProblem, Style, WordBreak, change_case, layout,
+    layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -634,4 +636,397 @@ fn break_all_breaks_inside_words_and_keep_all_keeps_them() {
         .map(|l| &text[l.content.clone()])
         .collect();
     assert_eq!(contents, ["日本語日本語", "日本語"]);
+}
+
+// ----- Language per span -----
+
+/// The glyph ids of each span's runs, in drawing order.
+fn ids_by_span(block: &Layout, spans: usize) -> Vec<Vec<u32>> {
+    (0..spans)
+        .map(|i| {
+            block
+                .lines
+                .iter()
+                .flat_map(|l| &l.runs)
+                .filter(|r| r.span == Some(i))
+                .flat_map(|r| r.glyphs.iter().map(|g| g.id.0))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_span_shapes_in_its_own_language() {
+    // Cantarell's Turkish forms: no `fi` ligature, which would hide the dot,
+    // and an `i` with its dot marked.
+    let text = "fi fi fi";
+    let mut options = LayoutOptions::new(16.0);
+    let ids = |spans: &[Span<'_>], options: &LayoutOptions| {
+        ids_by_span(&spans_layout(text, spans, options), spans.len())
+    };
+    let plain = |r| Span::text(r, base());
+    let in_language = |r, l| Span::text(r, base().language(l));
+    let got = ids(
+        &[
+            plain(0..2),
+            plain(2..3),
+            in_language(3..5, "tr"),
+            plain(5..8),
+        ],
+        &options,
+    );
+    assert_eq!(got[0].len(), 1, "ligature");
+    assert_eq!(got[2].len(), 2, "no ligature in Turkish");
+    assert_eq!(got[3].last(), got[0].first());
+
+    // The paragraph's language is the default, and a span can leave it.
+    options.shape.language = Some("tr".to_owned());
+    let turkish = ids(
+        &[
+            plain(0..2),
+            plain(2..3),
+            in_language(3..5, "en"),
+            plain(5..8),
+        ],
+        &options,
+    );
+    assert_eq!(turkish[0], got[2]);
+    assert_eq!(turkish[2], got[0]);
+
+    // The base style's language comes before the options', for the text
+    // and for the ellipsis.
+    let count = |base: Style<'_>, options: &LayoutOptions| {
+        let spans = [plain(0..text.len())];
+        let block = layout_spans(text, &base, &spans, options).unwrap();
+        block.lines[0]
+            .runs
+            .iter()
+            .map(|r| r.glyphs.len())
+            .sum::<usize>()
+    };
+    let cut = |language| {
+        let mut o = options.clone().max_lines(1, "fi").width(5.0);
+        o.shape.language = language;
+        o
+    };
+    assert_eq!(count(base(), &options), 8);
+    assert_eq!(count(base().language("en"), &options), 5);
+    let english = count(base().language("en"), &cut(Some("tr".to_owned())));
+    let turkish = count(base().language("tr"), &cut(None));
+    assert_eq!((english, turkish), (1, 2), "only the ellipsis fits");
+}
+
+#[test]
+fn different_languages_never_shape_together() {
+    let text = "fi";
+    let options = LayoutOptions::new(16.0);
+    let glyphs = |a: Option<&'static str>, b: Option<&'static str>, options: &LayoutOptions| {
+        let style = |language| {
+            let mut s = base();
+            s.language = language;
+            s
+        };
+        let spans = [
+            Span::text(0..1, style(a)),
+            Span::text(1..2, style(b)).tag(1),
+        ];
+        let block = spans_layout(text, &spans, options);
+        block.lines[0]
+            .runs
+            .iter()
+            .map(|r| r.glyphs.len())
+            .sum::<usize>()
+    };
+    // Cantarell sets these alike, so only the language keeps them apart.
+    assert_eq!(glyphs(Some("en"), Some("de"), &options), 2);
+    assert_eq!(glyphs(None, Some("de"), &options), 2);
+    assert_eq!(glyphs(Some("de"), None, &options), 2);
+    // The same language joins, however it is written or inherited.
+    assert_eq!(glyphs(Some("de"), Some("de"), &options), 1);
+    assert_eq!(glyphs(Some("de-AT"), Some("DE-at"), &options), 1);
+    let mut german = options.clone();
+    german.shape.language = Some("de".to_owned());
+    assert_eq!(glyphs(None, Some("de"), &german), 1);
+    assert_eq!(glyphs(Some("en"), None, &german), 2);
+}
+
+#[test]
+fn a_bad_language_tag_has_no_effect() {
+    let text = "fi っっ";
+    let options = LayoutOptions::new(16.0).width(20.0);
+    let want = spans_layout(text, &[Span::text(0..text.len(), base())], &options);
+    for bad in ["", "not a language!", "\u{0}", "日本語"] {
+        let spans = [Span::text(0..text.len(), base().language(bad))];
+        assert_eq!(spans_layout(text, &spans, &options), want, "{bad:?}");
+    }
+}
+
+#[test]
+fn a_span_breaks_lines_by_its_own_language() {
+    let stack = [Shaper::new(&font("NotoSansJP-Subset.otf"), &Variations::new()).unwrap()];
+    // Two words of kana, each with a small one, which may start a line only
+    // in Japanese and Chinese.
+    let text = "あっあっ";
+    let style = |language: Option<&'static str>| {
+        let mut s = Style::new(&stack, 16.0);
+        s.language = language;
+        s
+    };
+    let contents = |paragraph: Option<&str>, a, b| {
+        // Too narrow for two characters, so every opportunity is taken.
+        let mut options = LayoutOptions::new(16.0).width(1.0);
+        options.overflow_wrap = false;
+        options.shape.language = paragraph.map(str::to_owned);
+        let spans = [Span::text(0..6, style(a)), Span::text(6..12, style(b))];
+        let block = layout_spans(text, &style(None), &spans, &options).unwrap();
+        block
+            .lines
+            .iter()
+            .map(|l| &text[l.content.clone()])
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(contents(None, None, None), ["あっ", "あっ"]);
+    assert_eq!(contents(None, Some("ja"), None), ["あ", "っ", "あっ"]);
+    assert_eq!(contents(None, None, Some("zh-Hant")), ["あっ", "あ", "っ"]);
+    assert_eq!(contents(Some("ja"), None, None), ["あ", "っ", "あ", "っ"]);
+    assert_eq!(contents(Some("ja"), Some("ko"), None), ["あっ", "あ", "っ"]);
+
+    // `layout` takes the paragraph's language too.
+    let mut options = LayoutOptions::new(16.0).width(1.0);
+    options.overflow_wrap = false;
+    assert_eq!(layout(&stack, text, &options).unwrap().lines.len(), 2);
+    options.shape.language = Some("ja".to_owned());
+    assert_eq!(layout(&stack, text, &options).unwrap().lines.len(), 4);
+}
+
+#[test]
+fn between_languages_the_paragraph_decides_the_break() {
+    let stack = [Shaper::new(&font("NotoSansJP-Subset.otf"), &Variations::new()).unwrap()];
+    let text = "あっ";
+    let lines = |paragraph, a, b| {
+        let mut options = LayoutOptions::new(16.0).width(1.0);
+        options.overflow_wrap = false;
+        let style = Style::new(&stack, 16.0);
+        let spans = [
+            Span::text(0..3, style.language(a)),
+            Span::text(3..6, style.language(b)),
+        ];
+        let base = style.language(paragraph);
+        layout_spans(text, &base, &spans, &options)
+            .unwrap()
+            .lines
+            .len()
+    };
+    assert_eq!(lines("en", "ja", "en"), 1);
+    assert_eq!(lines("en", "en", "ja"), 1);
+    assert_eq!(lines("ja", "ja", "en"), 2);
+    // Chinese and Japanese share their rules.
+    assert_eq!(lines("en", "ja", "zh"), 2);
+}
+
+#[test]
+fn case_changes_by_span_language_then_lays_out() {
+    let source = "izin izin";
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    for (range, language) in [(0..5, "tr"), (5..9, "en")] {
+        let start = text.len();
+        text += &change_case(source, range, Case::Upper, Some(language)).unwrap();
+        spans.push(Span::text(start..text.len(), base().language(language)));
+    }
+    assert_eq!(text, "İZİN IZIN");
+    let block = spans_layout(&text, &spans, &LayoutOptions::new(16.0));
+    assert!(block.missing.is_empty());
+    let ids = ids_by_span(&block, 2);
+    assert_ne!(ids[0][0], ids[1][0], "dotted and dotless capitals");
+    assert_eq!(ids[0][1], ids[1][1]);
+}
+
+// ----- Edges repeated on every line -----
+
+/// The sides of each line's edges, left to right, after checking that every
+/// line is as wide as its glyphs, atoms and edges.
+fn sides(block: &Layout) -> Vec<Vec<EdgeSide>> {
+    use EdgeSide::{End, Start};
+    for line in &block.lines {
+        let glyphs: f32 = line
+            .runs
+            .iter()
+            .flat_map(|r| &r.glyphs)
+            .map(|g| g.advance)
+            .sum();
+        let atoms: f32 = line.atoms.iter().map(|a| a.width).sum();
+        let edges: f32 = line.edges.iter().map(|e| e.edge.width()).sum();
+        assert!(close(line.width, glyphs + atoms + edges), "{line:?}");
+        for e in &line.edges {
+            let rtl = line.direction == otf_fonts_shape::Direction::RightToLeft;
+            assert_eq!(e.left, (e.side == Start) != rtl);
+            assert!(matches!(e.side, Start | End));
+        }
+    }
+    block
+        .lines
+        .iter()
+        .map(|l| l.edges.iter().map(|e| e.side).collect())
+        .collect()
+}
+
+/// `range` in the base style, with 5 units at the start and 7 at the end on
+/// every line.
+fn cloned(range: std::ops::Range<usize>) -> Span<'static> {
+    Span::text(range, base())
+        .edges(edge(1.0, 1.0, 3.0), edge(2.0, 1.0, 4.0))
+        .decoration_break(DecorationBreak::Clone)
+}
+
+const BOTH: [EdgeSide; 2] = [EdgeSide::Start, EdgeSide::End];
+
+#[test]
+fn a_cloned_span_has_both_edges_on_every_line() {
+    let text = "aaa bbb ccc";
+    let max = width_of("bbb") + 12.5;
+    let block = spans_layout(text, &[cloned(0..11)], &LayoutOptions::new(16.0).width(max));
+    assert_eq!(sides(&block), [BOTH, BOTH, BOTH]);
+    for line in &block.lines {
+        assert!(line.width <= max + 1e-3);
+        let glyphs = &line.runs[0].glyphs;
+        let last = glyphs.last().unwrap();
+        assert!(close(line.edges[0].x, line.x));
+        assert!(close(line.edges[0].padding().end, glyphs[0].x));
+        assert!(close(line.edges[1].padding().start, last.x + last.advance));
+        assert_eq!(line.edges[0].edge, edge(1.0, 1.0, 3.0));
+        assert_eq!(line.edges[1].edge, edge(2.0, 1.0, 4.0));
+    }
+}
+
+#[test]
+fn a_cloned_end_edge_takes_room_where_the_span_wraps() {
+    // "aa bb" and the start edge fit; the end edge as well does not.
+    let text = "aa bb cc";
+    let options = LayoutOptions::new(16.0).width(width_of("aa bb") + 6.0);
+    let first = |span: Span<'_>| {
+        let block = spans_layout(text, &[span], &options);
+        sides(&block);
+        text[block.lines[0].content.clone()].to_owned()
+    };
+    let slice = first(cloned(0..8).decoration_break(DecorationBreak::Slice));
+    assert_eq!(slice, "aa bb");
+    assert_eq!(first(cloned(0..8)), "aa");
+    // The start edge of a later line takes room too.
+    let text = "a bb cc";
+    let options = LayoutOptions::new(16.0).width(width_of("bb cc") + 8.0);
+    let block = spans_layout(text, &[cloned(0..7)], &options);
+    let contents: Vec<&str> = block
+        .lines
+        .iter()
+        .map(|l| &text[l.content.clone()])
+        .collect();
+    assert_eq!(contents.last(), Some(&"cc"));
+    assert_eq!(*sides(&block).last().unwrap(), BOTH);
+}
+
+#[test]
+fn slice_is_the_default_and_clone_on_one_line_is_the_same() {
+    let text = "aa bb cc";
+    let make = |mode| {
+        [
+            Span::text(0..3, base()),
+            cloned(3..5).decoration_break(mode),
+            Span::text(5..8, base()),
+        ]
+    };
+    let options = LayoutOptions::new(16.0).width(500.0);
+    let slice = spans_layout(text, &make(DecorationBreak::Slice), &options);
+    assert_eq!(
+        slice,
+        spans_layout(text, &make(DecorationBreak::Clone), &options)
+    );
+    assert_eq!(
+        Span::text(0..1, base()).decoration_break,
+        DecorationBreak::Slice
+    );
+}
+
+#[test]
+fn only_lines_that_show_the_span_have_its_edges() {
+    // The cloned span's trailing space hangs on the first line, and "dd" is
+    // another span.
+    let text = "aa bb cc dd";
+    let spans = [
+        Span::text(0..3, base()),
+        cloned(3..9),
+        Span::text(9..11, base()),
+    ];
+    let options = LayoutOptions::new(16.0).width(width_of("bb") + 13.0);
+    let block = spans_layout(text, &spans, &options);
+    let none: Vec<EdgeSide> = Vec::new();
+    assert_eq!(
+        sides(&block),
+        [none.clone(), BOTH.into(), BOTH.into(), none.clone()]
+    );
+
+    // An empty line inside the span shows none of it.
+    let text = "a\n\nb";
+    let block = spans_layout(text, &[cloned(0..4)], &LayoutOptions::new(16.0));
+    assert_eq!(sides(&block), [BOTH.to_vec(), none, BOTH.into()]);
+
+    // Spaces that start a line are shown, so they are in the box.
+    let text = "a\n  bb";
+    let spans = [cloned(0..4), Span::text(4..6, base())];
+    let block = spans_layout(text, &spans, &LayoutOptions::new(16.0));
+    assert_eq!(sides(&block), [BOTH, BOTH]);
+}
+
+#[test]
+fn cloned_edges_in_rtl_text_and_around_broken_words() {
+    let text = "שלום עולם";
+    let options = LayoutOptions::new(16.0).width(width_of("שלום").max(width_of("עולם")) + 14.0);
+    let block = spans_layout(text, &[cloned(0..text.len())], &options);
+    assert_eq!(sides(&block), [[EdgeSide::End, EdgeSide::Start]; 2]);
+
+    // A long word cut between letters: each piece is a whole box.
+    let text = "aaaaaaaaaa";
+    let max = width_of("aaa") + 12.5;
+    let block = spans_layout(text, &[cloned(0..10)], &LayoutOptions::new(16.0).width(max));
+    assert_eq!(block.lines.len(), 4);
+    assert_eq!(sides(&block), [BOTH; 4]);
+    assert!(block.lines.iter().all(|l| l.width <= max + 1e-3));
+}
+
+#[test]
+fn a_line_cut_by_the_ellipsis_keeps_both_cloned_edges() {
+    let text = "aaaa bbbb cccc";
+    let max = width_of("aaaa bb") + 12.0;
+    for options in [
+        LayoutOptions::new(16.0).width(max).max_lines(1, "…"),
+        LayoutOptions::new(16.0).width(max).no_wrap("…"),
+    ] {
+        let block = spans_layout(text, &[cloned(0..14)], &options);
+        assert!(block.truncated && block.lines[0].ellipsis);
+        assert_eq!(sides(&block), [BOTH]);
+        assert!(block.lines[0].width <= max + 1e-3);
+        // The box closes before the ellipsis, which is not in the span.
+        let line = &block.lines[0];
+        let mark = line.runs.iter().find(|r| r.ellipsis).unwrap();
+        assert!(line.edges[1].extent().end <= mark.glyphs[0].x + 1e-3);
+    }
+}
+
+#[test]
+fn cloned_atoms_and_neighbours() {
+    // Two cloned spans side by side wrap apart, each with its own edges.
+    let text = "aa \u{FFFC} bb";
+    let spans = [
+        cloned(0..3),
+        Span::atom(3..6, Atom::new(20.0, 10.0, 0.0))
+            .edges(edge(0.0, 1.0, 1.0), edge(0.0, 1.0, 1.0))
+            .decoration_break(DecorationBreak::Clone),
+        cloned(6..9),
+    ];
+    let one = spans_layout(text, &spans, &LayoutOptions::new(16.0));
+    assert_eq!(sides(&one), [[BOTH, BOTH, BOTH].concat()]);
+    let many = spans_layout(text, &spans, &LayoutOptions::new(16.0).width(36.0));
+    assert_eq!(sides(&many), [BOTH, BOTH, BOTH]);
+    let owners: Vec<usize> = many.lines.iter().map(|l| l.edges[0].span).collect();
+    assert_eq!(owners, [0, 1, 2]);
 }

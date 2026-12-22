@@ -74,6 +74,10 @@ icu_properties = { version = "~2.4", default-features = false }
 # Exact: layout uses its `unstable` Unicode 18 line breaker, which may change
 # in any release. ES-Runtime does not use icu_segmenter, so this cannot clash.
 icu_segmenter = { version = "=2.4.0", default-features = false }
+# Case mapping by language (`change_case`), and the language identifiers ICU
+# takes. On the same ICU minor as the rest (D39).
+icu_casemap = { version = "~2.4", default-features = false }
+icu_locale_core = { version = "~2.4", default-features = false }
 # The Unicode Bidirectional Algorithm (UAX #9), fed ICU's bidi classes (D12).
 unicode-bidi = { version = "=0.3.18", default-features = false }
 

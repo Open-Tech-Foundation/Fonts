@@ -1,10 +1,23 @@
 //! Line break opportunities (UAX #14), from ICU4X.
 
+use icu_locale_core::{LanguageIdentifier, langid};
 use icu_properties::{CodePointMapData, props::LineBreak};
 use icu_segmenter::LineSegmenter;
-use icu_segmenter::options::{LineBreakOptions, LineBreakWordOption};
+use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
 
 use crate::WordBreak;
+
+/// The locale for ICU's Chinese and Japanese rules, which are the same.
+static JAPANESE: LanguageIdentifier = langid!("ja");
+
+/// Which rules decide the breaks of a text, by its languages.
+pub(crate) enum Rules<'f> {
+    /// One set for the whole text: the Chinese and Japanese rules, or not.
+    Uniform(bool),
+    /// Both sets are in use: whether the Chinese and Japanese rules decide
+    /// the break at a byte offset.
+    Mixed(&'f dyn Fn(usize) -> bool),
+}
 
 /// A place a line may (or must) end: after byte `pos`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -19,15 +32,46 @@ pub(crate) struct Break {
 /// Every break opportunity in `text`, in order, excluding the start and
 /// including the end. Unicode 18 rules; Thai, Lao, Khmer and Myanmar by
 /// dictionary with the `complex-scripts` feature; `word_break` tailors
-/// breaks between letters as CSS `word-break` does.
-pub(crate) fn break_opportunities(text: &str, word_break: WordBreak) -> Vec<Break> {
-    break_opportunities_with(text, cfg!(feature = "complex-scripts"), word_break)
+/// breaks between letters as CSS `word-break` does, and `rules` says where
+/// the Chinese and Japanese rules apply.
+///
+/// Those rules are CSS's `line-break: normal`: lines may also start with
+/// small kana, `ー`, `〜` and `゠`. Everything else keeps UAX #14's default,
+/// which is CSS's `strict` (D39).
+pub(crate) fn break_opportunities(
+    text: &str,
+    word_break: WordBreak,
+    rules: Rules<'_>,
+) -> Vec<Break> {
+    let breaks =
+        |cj| break_opportunities_with(text, cfg!(feature = "complex-scripts"), word_break, cj);
+    match rules {
+        Rules::Uniform(cj) => breaks(cj),
+        Rules::Mixed(cj_at) => {
+            // Each set over the whole text, so context crosses spans, then
+            // each place from the set that decides it.
+            let mut out = breaks(false);
+            out.retain(|b| !cj_at(b.pos));
+            out.extend(breaks(true).into_iter().filter(|b| cj_at(b.pos)));
+            out.sort_unstable_by_key(|b| b.pos);
+            out
+        }
+    }
 }
 
 /// [`break_opportunities`] with the dictionary for complex scripts on or
 /// off (off is plain UAX #14, which the conformance test checks exactly).
-fn break_opportunities_with(text: &str, dictionary: bool, word_break: WordBreak) -> Vec<Break> {
+fn break_opportunities_with(
+    text: &str,
+    dictionary: bool,
+    word_break: WordBreak,
+    chinese_or_japanese: bool,
+) -> Vec<Break> {
     let mut options = LineBreakOptions::default();
+    if chinese_or_japanese {
+        options.strictness = Some(LineBreakStrictness::Normal);
+        options.content_locale = Some(&JAPANESE);
+    }
     options.word_option = Some(match word_break {
         WordBreak::Normal => LineBreakWordOption::Normal,
         WordBreak::BreakAll => LineBreakWordOption::BreakAll,
@@ -106,7 +150,7 @@ mod tests {
             want.retain(|&p| p > 0);
             checked += 1;
             let positions = |dictionary| -> Vec<usize> {
-                break_opportunities_with(&text, dictionary, WordBreak::Normal)
+                break_opportunities_with(&text, dictionary, WordBreak::Normal, false)
                     .iter()
                     .map(|b| b.pos)
                     .collect()
@@ -141,7 +185,11 @@ mod tests {
 
     #[test]
     fn mandatory_breaks() {
-        let b = break_opportunities("ab cd\nef\r\ngh\u{2029}i", WordBreak::Normal);
+        let b = break_opportunities(
+            "ab cd\nef\r\ngh\u{2029}i",
+            WordBreak::Normal,
+            Rules::Uniform(false),
+        );
         let mandatory: Vec<usize> = b.iter().filter(|b| b.mandatory).map(|b| b.pos).collect();
         // After "\n" (6), after "\r\n" (10), after U+2029 (15); the end is not
         // a hard break.
@@ -151,7 +199,7 @@ mod tests {
     }
 
     fn positions(text: &str, word_break: WordBreak) -> Vec<usize> {
-        break_opportunities_with(text, false, word_break)
+        break_opportunities_with(text, false, word_break, false)
             .iter()
             .map(|b| b.pos)
             .collect()
@@ -176,5 +224,37 @@ mod tests {
         assert_eq!(positions(chinese, WordBreak::Normal), [3, 9, 12, 15]);
         // Break-all never splits a grapheme cluster: e + combining acute.
         assert_eq!(positions("e\u{301}x", WordBreak::BreakAll), [3, 4]);
+    }
+
+    fn by(text: &str, rules: Rules<'_>) -> Vec<usize> {
+        break_opportunities(text, WordBreak::Normal, rules)
+            .iter()
+            .map(|b| b.pos)
+            .collect()
+    }
+
+    #[test]
+    fn chinese_and_japanese_break_before_small_kana() {
+        // あ っ ー 〜 あ, three bytes each.
+        let text = "あっー〜あ";
+        assert_eq!(by(text, Rules::Uniform(false)), [12, 15]);
+        assert_eq!(by(text, Rules::Uniform(true)), [3, 6, 9, 12, 15]);
+        // Never before closing punctuation.
+        assert_eq!(by("あ、。」", Rules::Uniform(true)), [12]);
+    }
+
+    #[test]
+    fn mixed_rules_decide_each_place() {
+        let text = "あっあっ\nあっ";
+        let cj_at = |pos: usize| (4..=9).contains(&pos);
+        assert_eq!(by(text, Rules::Mixed(&cj_at)), [6, 9, 13, 19]);
+        let mandatory: Vec<usize> =
+            break_opportunities(text, WordBreak::Normal, Rules::Mixed(&|p| p > 9))
+                .iter()
+                .filter(|b| b.mandatory)
+                .map(|b| b.pos)
+                .collect();
+        assert_eq!(mandatory, [13]);
+        assert!(by("", Rules::Mixed(&|_| true)).is_empty());
     }
 }

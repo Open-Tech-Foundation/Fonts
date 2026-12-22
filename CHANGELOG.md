@@ -8,6 +8,38 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **otf-fonts-layout:** a language per span (D39): `Style::language`, a
+  BCP 47 tag, picks the font's language-specific glyphs and the line
+  breaking rules for its text. A span without one takes the base style's,
+  and the base style takes `LayoutOptions::shape`'s, so the paragraph's
+  language stays the default. Spans in different languages never shape
+  together. Where two languages with different rules meet, the
+  paragraph's decides the break.
+- **otf-fonts-layout:** `change_case(text, range, case, language)` maps
+  text to `Case::Upper`, `Lower` or `Title` (CSS `text-transform`) by the
+  rules of a language, such as Turkish `i` to `İ`. Call it for each span
+  before layout; a word cut into spans maps as one word (D39).
+- **otf-fonts-layout:** `Span::decoration_break` (CSS
+  `box-decoration-break`, D39): `DecorationBreak::Clone` repeats the
+  span's start and end edges on every line that shows some of it, and
+  they take room there. `Slice`, the default, is as before.
+- **otf-fonts:** re-exports `Case`, `DecorationBreak` and `change_case`.
+
+### Changed
+- **otf-fonts-layout (breaking):** a paragraph whose language is Japanese
+  or Chinese now breaks lines by CSS's `line-break: normal`, so a line may
+  start with small kana, `ー`, `〜` or `゠`. The language had no effect on
+  line breaking before. Other languages, and text with none, break as they
+  did.
+- **otf-fonts-layout (breaking):** `Line::edges` can hold the same span's
+  edge on several lines when the span asks for `DecorationBreak::Clone`;
+  code that assumed one of each per span must read `PositionedEdge::side`
+  on each line. `Style` has a new `language` field and `Span` a new
+  `decoration_break`.
+- **otf-fonts-layout:** depends on `icu_casemap` and `icu_locale_core`
+  2.4, on the same ICU4X minor as the rest.
+
 ## [0.8.0] - 2026-12-16
 
 ### Changed

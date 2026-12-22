@@ -6,13 +6,15 @@ use core::ops::Range;
 use otf_fonts_core::Tag;
 use otf_fonts_shape::{Feature, ShapeOptions, Shaper};
 
-use crate::{Error, LayoutOptions, LineHeight};
+use crate::case::is_chinese_or_japanese;
+use crate::{EdgeSide, Error, LayoutOptions, LineHeight};
 
 /// The object replacement character, which stands for an [`Atom`] in the
 /// text.
 pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 
-/// How text is set: fonts, size, letter spacing, features and line height.
+/// How text is set: fonts, size, letter spacing, features, language and
+/// line height.
 /// A span's style, or the paragraph's base style (CSS's root inline box).
 ///
 /// Variations such as weight belong to the stack: each [`Shaper`] is a font
@@ -20,7 +22,8 @@ pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 /// shapers built at `wght` 700.
 ///
 /// Consecutive spans whose styles shape alike (same stack, size, letter
-/// spacing, features and baseline shift; tag and line height may differ)
+/// spacing, features, language and baseline shift; tag and line height may
+/// differ)
 /// and that have no inline edge between them are shaped together, so
 /// kerning and ligatures cross the boundary between them.
 ///
@@ -51,6 +54,18 @@ pub struct Style<'a> {
     /// `vertical-align`). Lines grow to fit shifted text. Ignored on the
     /// base style, as CSS ignores it on the root inline box.
     pub baseline_shift: BaselineShift,
+    /// The text's language, a BCP 47 tag (`tr`, `sr-Latn`). `None`: a span
+    /// takes the base style's, the paragraph's language; the base style
+    /// takes the one in [`LayoutOptions::shape`].
+    ///
+    /// It picks the font's language-specific glyphs, and the line breaking
+    /// rules: Chinese and Japanese text may also break before small kana,
+    /// `ー`, `〜` and `゠` (CSS `line-break: normal`). Between text under
+    /// different rules, the paragraph's language decides. Spans in
+    /// different languages never shape together; tags compare without
+    /// regard to case. A tag that is not valid has no effect. To change
+    /// case by language, see [`change_case`](crate::change_case).
+    pub language: Option<&'a str>,
 }
 
 /// A text span's or atom's baseline relative to the paragraph's (CSS
@@ -81,7 +96,8 @@ pub enum BaselineShift {
 /// The space at one inline edge of a span (CSS's margin, border and
 /// padding on an inline box), from the outside in. The edge on the span's
 /// start sits before its first character, the one on its end after its
-/// last, and no line break separates them.
+/// last, and no line break separates them. [`DecorationBreak`] says what
+/// happens where the span wraps.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct InlineEdge {
     /// The margin: outside the border, may be negative.
@@ -90,6 +106,19 @@ pub struct InlineEdge {
     pub border: f32,
     /// The padding: inside the border.
     pub padding: f32,
+}
+
+/// What a span's inline edges do where it wraps onto several lines (CSS
+/// `box-decoration-break`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DecorationBreak {
+    /// The span is one box cut into pieces: its start edge is on its first
+    /// line only, and its end edge on its last.
+    #[default]
+    Slice,
+    /// Each line's piece is a box of its own: both edges are on every line
+    /// that shows some of the span, and take room there.
+    Clone,
 }
 
 impl InlineEdge {
@@ -115,7 +144,7 @@ impl InlineEdge {
 
 impl<'a> Style<'a> {
     /// `stack` at `size`, with no letter spacing, default features and the
-    /// inherited line height.
+    /// inherited line height and language.
     pub fn new(stack: &'a [Shaper], size: f32) -> Self {
         Self {
             stack,
@@ -124,7 +153,15 @@ impl<'a> Style<'a> {
             features: &[],
             line_height: None,
             baseline_shift: BaselineShift::Baseline,
+            language: None,
         }
+    }
+
+    /// Sets the language, a BCP 47 tag.
+    #[must_use]
+    pub fn language(mut self, language: &'a str) -> Self {
+        self.language = Some(language);
+        self
     }
 
     /// Sets the baseline shift.
@@ -158,7 +195,8 @@ impl<'a> Style<'a> {
     /// The two styles shape the same: same fonts (the same slice), size,
     /// spacing, features and baseline shift (a glyph cannot sit at two
     /// heights, so no ligature joins shifted and unshifted text). Line
-    /// height does not affect shaping.
+    /// height does not affect shaping. Languages are compared once
+    /// inherited, by [`Prepared::new`].
     pub(crate) fn shapes_like(&self, other: &Style<'_>) -> bool {
         self.stack.as_ptr() == other.stack.as_ptr()
             && self.stack.len() == other.stack.len()
@@ -235,6 +273,8 @@ pub struct Span<'a> {
     pub start: InlineEdge,
     /// Margin, border and padding after the span's last character.
     pub end: InlineEdge,
+    /// Whether every line the span wraps onto repeats both edges.
+    pub decoration_break: DecorationBreak,
 }
 
 impl<'a> Span<'a> {
@@ -246,6 +286,7 @@ impl<'a> Span<'a> {
             kind: SpanKind::Text(style),
             start: InlineEdge::default(),
             end: InlineEdge::default(),
+            decoration_break: DecorationBreak::Slice,
         }
     }
 
@@ -257,6 +298,7 @@ impl<'a> Span<'a> {
             kind: SpanKind::Atom(atom),
             start: InlineEdge::default(),
             end: InlineEdge::default(),
+            decoration_break: DecorationBreak::Slice,
         }
     }
 
@@ -272,6 +314,13 @@ impl<'a> Span<'a> {
     pub fn edges(mut self, start: InlineEdge, end: InlineEdge) -> Self {
         self.start = start;
         self.end = end;
+        self
+    }
+
+    /// Sets what the edges do where the span wraps.
+    #[must_use]
+    pub fn decoration_break(mut self, decoration_break: DecorationBreak) -> Self {
+        self.decoration_break = decoration_break;
         self
     }
 
@@ -361,6 +410,8 @@ pub(crate) struct Group<'a> {
     pub first_span: usize,
     /// The number of spans in the group.
     pub span_count: usize,
+    /// Its language breaks lines by the Chinese and Japanese rules.
+    pub cj_breaks: bool,
 }
 
 /// Validated spans with their shaping groups, and the base style.
@@ -392,6 +443,7 @@ impl<'s, 'a> Prepared<'s, 'a> {
     ) -> Result<Self, Error> {
         validate_style(base).map_err(Error::InvalidBase)?;
         validate_spans(text, spans)?;
+        let paragraph = base.language.or(options.shape.language.as_deref());
         let mut groups: Vec<Group<'a>> = Vec::new();
         let mut span_group = Vec::with_capacity(spans.len());
         let mut joinable = false;
@@ -401,22 +453,25 @@ impl<'s, 'a> Prepared<'s, 'a> {
                 joinable = false;
                 continue;
             };
+            let language = style.language.or(paragraph);
             // An edge between spans sits between their glyphs, so nothing
             // shapes across it.
             if joinable
                 && span.start.is_empty()
                 && let Some(last) = groups.last_mut()
                 && last.style.shapes_like(style)
+                && same_language(last.shape.language.as_deref(), language)
             {
                 last.range.end = span.range.end;
                 last.span_count += 1;
             } else {
                 groups.push(Group {
                     style: *style,
-                    shape: shape_options(style, options),
+                    shape: shape_options(style, language, options),
                     range: span.range.clone(),
                     first_span: i,
                     span_count: 1,
+                    cj_breaks: is_chinese_or_japanese(language),
                 });
             }
             span_group.push(Some(groups.len() - 1));
@@ -428,10 +483,11 @@ impl<'s, 'a> Prepared<'s, 'a> {
             span_group,
             base: Group {
                 style: *base,
-                shape: shape_options(base, options),
+                shape: shape_options(base, paragraph, options),
                 range: 0..0,
                 first_span: 0,
                 span_count: 0,
+                cj_breaks: is_chinese_or_japanese(paragraph),
             },
             line_height: base.line_height.unwrap_or(options.line_height),
         })
@@ -464,18 +520,21 @@ impl<'s, 'a> Prepared<'s, 'a> {
             .min(self.spans.len().saturating_sub(1))
     }
 
-    /// The byte a span's end edge stays with: the start of its last
-    /// character that is not white space (white space at the end of a line
-    /// hangs, and the edge stays with the visible text), or of its first
-    /// character if all are.
-    pub fn end_anchor(&self, text: &str, index: usize) -> usize {
-        let Some(span) = self.spans.get(index) else {
-            return 0;
+    /// The Chinese and Japanese rules decide a line break at `pos`: the
+    /// text on both sides is under them, or the sides differ and the
+    /// paragraph's language is. Inline objects have the paragraph's.
+    pub fn cj_breaks_at(&self, pos: usize) -> bool {
+        let of = |pos| {
+            self.group_index_at(pos)
+                .and_then(|i| self.groups.get(i))
+                .map_or(self.base.cj_breaks, |g| g.cj_breaks)
         };
-        let start = span.range.start;
-        text.get(span.range.clone())
-            .and_then(|s| s.char_indices().rev().find(|(_, c)| !c.is_whitespace()))
-            .map_or(start, |(i, _)| start + i)
+        let (before, after) = (of(pos.saturating_sub(1)), of(pos));
+        if before == after {
+            before
+        } else {
+            self.base.cj_breaks
+        }
     }
 
     /// The index of the group holding byte `pos`, if text there is in one.
@@ -488,11 +547,60 @@ impl<'s, 'a> Prepared<'s, 'a> {
     }
 }
 
-/// The shaping options for a style: the layout's direction, script and
-/// language, the style's size and features, with the optional ligatures off
-/// under letter spacing.
-fn shape_options(style: &Style<'_>, options: &LayoutOptions) -> ShapeOptions {
+/// The edges of `span` on a line whose visible text is `content`, each
+/// with the byte of the character it stays with. An edge that is empty
+/// is left out.
+pub(crate) fn edges_on(
+    text: &str,
+    span: &Span<'_>,
+    content: &Range<usize>,
+) -> impl Iterator<Item = (EdgeSide, InlineEdge, usize)> {
+    // The piece of the span whose ends have the edges: all of it, or
+    // with `Clone` what is on the line.
+    let piece = match span.decoration_break {
+        DecorationBreak::Slice => span.range.clone(),
+        DecorationBreak::Clone => {
+            span.range.start.max(content.start)..span.range.end.min(content.end)
+        }
+    };
+    let content = content.clone();
+    [
+        (EdgeSide::Start, span.start, piece.start),
+        (EdgeSide::End, span.end, end_anchor(text, &piece)),
+    ]
+    .into_iter()
+    .filter(move |(_, edge, at)| !piece.is_empty() && !edge.is_empty() && content.contains(at))
+}
+
+/// The byte an end edge stays with in `piece` of a span: the start of its
+/// last character that is not white space (white space at the end of a line
+/// hangs, and the edge stays with the visible text), or of its first
+/// character if all are.
+pub(crate) fn end_anchor(text: &str, piece: &Range<usize>) -> usize {
+    text.get(piece.clone())
+        .and_then(|s| s.char_indices().rev().find(|(_, c)| !c.is_whitespace()))
+        .map_or(piece.start, |(i, _)| piece.start + i)
+}
+
+/// Two language tags are the same; BCP 47 ignores case.
+fn same_language(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The shaping options for a style in `language`: the layout's direction
+/// and script, the style's size and features, with the optional ligatures
+/// off under letter spacing.
+fn shape_options(
+    style: &Style<'_>,
+    language: Option<&str>,
+    options: &LayoutOptions,
+) -> ShapeOptions {
     let mut shape = options.shape.clone();
+    shape.language = language.map(str::to_owned);
     shape.size = style.size;
     shape.features.clear();
     if style.letter_spacing != 0.0 {

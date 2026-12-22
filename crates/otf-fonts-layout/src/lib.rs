@@ -5,7 +5,8 @@
 //! This is plain styled text, not HTML or CSS: what PDF creation, text
 //! boxes and canvas `fillText` with wrapping need. [`layout`] sets a
 //! paragraph in one style; [`layout_spans`] in several, with inline objects
-//! ([`Atom`]), for rich text.
+//! ([`Atom`]), for rich text. [`change_case`] maps text to another case by
+//! its language, before layout.
 //!
 //! ```no_run
 //! use otf_fonts_core::{Font, Variations};
@@ -29,11 +30,13 @@
 //! ```
 
 mod breaks;
+mod case;
 mod error;
 mod layout;
 mod options;
 mod spans;
 
+pub use case::{Case, change_case};
 pub use error::Error;
 pub use layout::{
     EdgeSide, Layout, Line, PositionedAtom, PositionedEdge, PositionedGlyph, PositionedRun, layout,
@@ -41,5 +44,6 @@ pub use layout::{
 };
 pub use options::{Align, LayoutOptions, LineHeight, WordBreak};
 pub use spans::{
-    Atom, BaselineShift, InlineEdge, OBJECT_REPLACEMENT, Span, SpanKind, SpanProblem, Style,
+    Atom, BaselineShift, DecorationBreak, InlineEdge, OBJECT_REPLACEMENT, Span, SpanKind,
+    SpanProblem, Style,
 };

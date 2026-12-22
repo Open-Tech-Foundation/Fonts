@@ -54,7 +54,7 @@ each glyph's `y` is on its line's baseline.
 ### Mixed styles and inline objects
 
 `layout_spans` lays out one paragraph whose spans differ in fonts, size,
-letter spacing, features and line height, with inline objects (images,
+letter spacing, features, language and line height, with inline objects (images,
 inline blocks) written as U+FFFC, following CSS's line box rules. Each span
 carries a `tag` of your own (a colour, a link) that comes back as the run's
 `span` index. Stacks compare by identity: build one stack per style and
@@ -85,6 +85,27 @@ for line in &block.lines {
 }
 ```
 
+### Language and case
+
+A style's `language` picks the font's glyphs and the line breaking rules for
+its text; without one it takes the paragraph's. `change_case` maps text to
+upper, lower or title case by a language's rules. The length can change, so
+do it before building the spans:
+
+```rust
+use otf_fonts_layout::{Case, Span, Style, change_case};
+
+let source = "izmir, invoice";
+let turkish = change_case(source, 0..5, Case::Upper, Some("tr"))?; // "İZMİR"
+let english = change_case(source, 5..source.len(), Case::Upper, Some("en"))?;
+let text = format!("{turkish}{english}");
+let style = Style::new(&regular, 12.0);
+let spans = [
+    Span::text(0..turkish.len(), style.language("tr")),
+    Span::text(turkish.len()..text.len(), style.language("en")),
+];
+```
+
 ## API
 
 | Item | Purpose |
@@ -98,6 +119,8 @@ for line in &block.lines {
 | `PositionedAtom` | An inline object's place on its line |
 | `BaselineShift` | A text span's or atom's `vertical-align`: sub, super, middle or a length |
 | `InlineEdge`, `PositionedEdge`, `EdgeSide` | A span's margin, border and padding at its start and end, and where each layer sits on its line |
+| `DecorationBreak` | CSS `box-decoration-break`: a wrapped span's edges once (`Slice`) or on every line (`Clone`) |
+| `change_case`, `Case` | Upper, lower or title case by language, before layout |
 | `WordBreak` | CSS `word-break`: normal, break-all or keep-all |
 | `Error` | Shaping errors, invalid widths or spacing, and invalid spans (`SpanProblem`) |
 
@@ -111,8 +134,9 @@ for line in &block.lines {
 | **Alignment** | Start and end follow each paragraph's direction; justify widens word spaces on all but a paragraph's last line |
 | **Ellipsis** | With `max_lines`, or `no_wrap` and a width: text is cut at a grapheme boundary and the ellipsis placed at the line's end in its direction |
 | **Line height** | As CSS: the base style is a strut on every line; each style on the line brings its own line height, shared above and below its first font's ascent and descent (half-leading), so fallback fonts never make a fixed-height line taller; `Normal` also counts the fallback fonts in use; a baseline shift moves the box and the line grows to fit; atoms bring their ascent and descent; the line covers them all |
-| **Inline edges** | A span's start edge stays with its first character and its end edge with its last visible one, so no break separates them; a span over several lines has its start on the first and its end on the last; edges sit on the paragraph's start and end sides |
+| **Inline edges** | A span's start edge stays with its first character and its end edge with its last visible one, so no break separates them; a span over several lines has its start on the first and its end on the last, or both on every line that shows some of it (`DecorationBreak::Clone`); edges sit on the paragraph's start and end sides |
 | **Spans** | Bidi and line breaking over the whole paragraph; spans whose styles shape alike shape together, so kerning and ligatures survive a colour change; the ellipsis is in the base style |
+| **Language** | Per span, else the paragraph's: language-specific glyphs, and for Chinese and Japanese the breaks of CSS `line-break: normal` (before small kana, `ー`, `〜`, `゠`); spans in different languages never shape together |
 | **Tabs** | Stops every `tab_size` spaces of the first font of the tab's style |
 
 ## Features

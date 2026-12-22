@@ -1203,3 +1203,75 @@ against Chrome.
   words, `KeepAll` keeps Japanese and Korean words whole. Both layout fuzz
   targets try every word-break mode; `layout_spans` also gives spans
   and atoms shifts and edges, and checks that each edge is placed at most once.
+
+## D39: A language per span, case by language, and repeated inline edges
+Three gaps left between `layout_spans` and CSS for Typeset: HTML's `lang`
+on an inline element, `text-transform` in that language, and
+`box-decoration-break: clone`.
+- **Language per span.** `Style::language` is an optional BCP 47 tag. It
+  inherits as the line height does: a span without one takes the base
+  style's, and the base style takes `LayoutOptions::shape.language`. It is
+  a property of the style, not of `Span`, since it changes glyphs.
+  - **Shaping.** Each group is shaped with its language, so the font's
+    language systems apply (in Cantarell, Turkish has no `fi` ligature).
+    Languages are compared after inheriting, without regard to case, and a
+    difference starts a new group even if the font treats both alike: the
+    rule does not depend on the font.
+  - **Invalid tags** have no effect, as in `ShapeOptions`; they still
+    differ from other tags when grouping.
+- **Line breaking by language.** ICU4X tailors breaks by language only for
+  Chinese and Japanese, and only below `strict`, its default, so passing
+  the language alone would do nothing. Text in those languages therefore
+  uses `normal`, which lets a line start with small kana, `ー`, `〜` and
+  `゠`, as CSS Text 3 describes `line-break: normal` and as ICU's own
+  locale data does. Everything else stays `strict`, plain UAX #14, so the
+  conformance test and every golden are unchanged. This changes
+  paragraphs already marked Japanese or Chinese.
+  - The rules run over the whole text, once for each set in use (at most
+    twice), so context crosses spans; each place then takes the answer of
+    the set that decides it. Between text under different rules the
+    paragraph's language decides: CSS leaves this open for `line-break`,
+    and decides soft wraps at element boundaries by the nearest common
+    ancestor for `white-space`; spans do not nest, so that is the base.
+- **Case is a function, not a style.** `change_case(text, range, case,
+  language)` maps a range before layout. A transform inside layout would
+  make every range, cluster and `glyph_texts` slice point into text the
+  caller does not have, as mapping changes lengths (`ß` to `SS`).
+  - It takes the whole text and a range, not a string, so a word cut into
+    spans maps as one word: `h|ello` in title case is `H|ello`, and a
+    `Σ` before a span boundary is final only at the end of the word. The
+    context is the rest of the word, at most 32 characters a side, so
+    hostile text costs linear time. When a mapping would cross the cut
+    (`I` + combining dot in Turkish), the range is mapped alone.
+  - `Title` is CSS `capitalize`: UAX #29 words, first letter in title
+    case, the rest unchanged. Scripts whose words need a dictionary have
+    no case, so they are stepped over and no dictionary is built in. A
+    jamo stands in for Hangul syllables, for which ICU wants one too.
+  - **Dependencies.** `icu_casemap` (the mappings: Turkish, Azerbaijani,
+    Lithuanian, Greek, Dutch, Armenian) and `icu_locale_core` (the
+    language type ICU takes, already in the tree under `icu_segmenter`)
+    join the allowlist (D2), at `~2.4` with the other ICU crates (D19).
+    Both are pure Rust under Unicode-3.0. The standard library has no
+    language rules.
+- **Repeated edges.** `Span::decoration_break` is `Slice` (the default,
+  D38) or `Clone`. With `Clone`, every line that shows some of the span
+  has both of its edges.
+  - They take room: every place a line could end is measured with both
+    edges of each such span on the line, so the end edge never overflows.
+  - "Shows" means visible text: a line where only the span's trailing
+    spaces hang, or an empty line inside it, has no edges. This is D38's
+    rule for the end edge.
+  - A line cut by the ellipsis closes its box before the ellipsis, which
+    belongs to the block.
+  - **Output.** Each line's `edges` lists what is drawn there, and
+    `PositionedEdge::side` says which edge it is, so a caller draws a
+    piece's left or right border only if its edge is listed, the same way
+    for both modes.
+  - Spans do not nest, so a caller that splits one element into several
+    spans gets the element's start edge on the first and its end edge on
+    the last, and only those spans repeat them.
+- **Tests:** `tests/inline.rs` for both, through layout; unit tests for
+  the break rules and case mapping. The `layout_spans` target gives spans
+  and paragraphs languages, valid and not, changes the case of every
+  span, and checks that a cloned span has both edges once on exactly the
+  lines that show it; the `layout` target gives the paragraph a language.

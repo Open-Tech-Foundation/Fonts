@@ -1,7 +1,9 @@
 //! Lay out hostile text in hostile spans: styles from two stacks at
 //! several sizes and spacings, atoms at every U+FFFC, and, when the input
 //! asks, spans that are not a valid tiling at all; text spans carry
-//! baseline shifts and inline edges, and every word-break mode is tried.
+//! baseline shifts, inline edges (once or on every line) and languages, and
+//! every word-break mode is tried. Each span's text also changes case in its
+//! language.
 //!
 //! Byte 0 picks the width, byte 1 the options, byte 2 the number of span
 //! cuts `n` and the base style; the next `n` bytes place the cuts and choose
@@ -16,8 +18,8 @@ use std::sync::{Arc, OnceLock};
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
-    Align, Atom, BaselineShift, EdgeSide, InlineEdge, LayoutOptions, LineHeight,
-    OBJECT_REPLACEMENT, Span, Style, WordBreak, layout_spans,
+    Align, Atom, BaselineShift, Case, DecorationBreak, EdgeSide, InlineEdge, LayoutOptions,
+    LineHeight, OBJECT_REPLACEMENT, Span, Style, WordBreak, change_case, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -43,12 +45,28 @@ fn stacks() -> &'static [Vec<Shaper>; 2] {
     STACKS.get_or_init(|| [load(400.0), load(700.0)])
 }
 
-/// A style from a byte: stack, size, letter spacing and line height.
+/// A language from a byte: inherited, with its own glyphs (Turkish, Urdu),
+/// line breaks (Japanese, Chinese) or case rules, or not a language.
+fn language(b: u8) -> Option<&'static str> {
+    match b % 9 {
+        0..=2 => None,
+        3 => Some("tr"),
+        4 => Some("ja"),
+        5 => Some("zh-Hant"),
+        6 => Some("ur"),
+        7 => Some("el"),
+        _ => Some("not a language!"),
+    }
+}
+
+/// A style from a byte: stack, size, letter spacing, line height and
+/// language.
 fn style(b: u8) -> Style<'static> {
     let stack = &stacks()[usize::from(b & 1)];
     let size = [6.0, 12.0, 16.0, 40.0][usize::from((b >> 1) & 3)];
     let spacing = [0.0, 0.0, 1.5, -1.0][usize::from((b >> 3) & 3)];
-    let style = Style::new(stack, size).letter_spacing(spacing);
+    let mut style = Style::new(stack, size).letter_spacing(spacing);
+    style.language = language(b);
     match (b >> 5) & 3 {
         0 => style,
         1 => style.line_height(LineHeight::Fixed(f32::from(b))),
@@ -57,7 +75,8 @@ fn style(b: u8) -> Style<'static> {
     }
 }
 
-/// A span's baseline shift (text or atom) and inline edges from a byte.
+/// A span's baseline shift (text or atom), inline edges and whether they
+/// repeat, from a byte.
 fn decorate(span: Span<'static>, p: u8) -> Span<'static> {
     let shift = match p % 6 {
         0 | 1 => BaselineShift::Baseline,
@@ -73,7 +92,12 @@ fn decorate(span: Span<'static>, p: u8) -> Span<'static> {
         _ => InlineEdge::new(f32::from(b), 2.0, 30.0),
     };
     let span = span.edges(edge(p >> 2), edge(p >> 4));
-    match span.style() {
+    let repeat = if p & 0x80 == 0 {
+        DecorationBreak::Slice
+    } else {
+        DecorationBreak::Clone
+    };
+    let span = match span.style() {
         Some(style) => {
             let (range, tag, start, end) = (span.range.clone(), span.tag, span.start, span.end);
             Span::text(range, style.baseline_shift(shift))
@@ -89,7 +113,8 @@ fn decorate(span: Span<'static>, p: u8) -> Span<'static> {
             }
             None => span,
         },
-    }
+    };
+    span.decoration_break(repeat)
 }
 
 /// Valid spans: cuts snapped to character boundaries, each U+FFFC an atom
@@ -190,12 +215,20 @@ fuzz_target!(|data: &[u8]| {
         _ => WordBreak::KeepAll,
     };
     options.overflow_wrap = head[2] & 0x40 == 0;
+    options.shape.language = language(head[1] ^ head[2]).map(str::to_owned);
     let valid = flags & 0x80 == 0;
     let spans = if valid {
         tiling(&text, params, flags & 0x40 != 0)
     } else {
         raw(&text, params)
     };
+    for span in &spans {
+        let language = span.style().and_then(|s| s.language);
+        for case in [Case::Upper, Case::Lower, Case::Title] {
+            let mapped = change_case(&text, span.range.clone(), case, language);
+            assert_eq!(mapped.is_ok(), text.get(span.range.clone()).is_some());
+        }
+    }
     let base = style(head[2] >> 3 | head[0] << 5);
     let block = match layout_spans(&text, &base, &spans, &options) {
         Ok(block) => block,
@@ -232,11 +265,27 @@ fuzz_target!(|data: &[u8]| {
             };
             assert_eq!(edge.edge, want);
             assert!(edge.x.is_finite());
-            assert!(
-                !edges_seen.contains(&(edge.span, edge.side)),
-                "edge placed twice"
-            );
-            edges_seen.push((edge.span, edge.side));
+            if span.decoration_break == DecorationBreak::Slice {
+                assert!(
+                    !edges_seen.contains(&(edge.span, edge.side)),
+                    "edge placed twice"
+                );
+                edges_seen.push((edge.span, edge.side));
+            }
+        }
+        // A cloned span has both edges, once each, on exactly the lines
+        // that show some of it.
+        for (i, span) in spans.iter().enumerate() {
+            if span.decoration_break == DecorationBreak::Slice {
+                continue;
+            }
+            let shown =
+                span.range.start.max(line.content.start) < span.range.end.min(line.content.end);
+            for (side, edge) in [(EdgeSide::Start, span.start), (EdgeSide::End, span.end)] {
+                let placed = line.edges.iter().filter(|e| (e.span, e.side) == (i, side));
+                let want = usize::from(shown && !edge.is_empty());
+                assert_eq!(placed.count(), want, "{side:?} edge of span {i}");
+            }
         }
         for run in &line.runs {
             assert!(run.baseline.is_finite());
