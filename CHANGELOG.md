@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 ### Added
 - **otf-fonts-layout:** a language per span (D39): `Style::language`, a
   BCP 47 tag, picks the font's language-specific glyphs and the line
