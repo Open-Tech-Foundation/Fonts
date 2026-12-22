@@ -6,8 +6,9 @@ use core::ops::Range;
 use otf_fonts_core::Tag;
 use otf_fonts_shape::{Feature, ShapeOptions, Shaper};
 
+use crate::boxes::Boxes;
 use crate::case::is_chinese_or_japanese;
-use crate::{EdgeSide, Error, LayoutOptions, LineHeight};
+use crate::{Error, LayoutOptions, LineHeight};
 
 /// The object replacement character, which stands for an [`Atom`] in the
 /// text.
@@ -24,8 +25,9 @@ pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 /// Consecutive spans whose styles shape alike (same stack, size, letter
 /// spacing, features, language and baseline shift; tag and line height may
 /// differ)
-/// and that have no inline edge between them are shaped together, so
-/// kerning and ligatures cross the boundary between them.
+/// and that have no edge of an [`InlineBox`](crate::InlineBox) between them
+/// are shaped together, so kerning and ligatures cross the boundary between
+/// them.
 ///
 /// **Stacks compare by identity, never by content.** Two stacks are the
 /// same only if they are the same slice (same address and length). Stacks
@@ -91,55 +93,6 @@ pub enum BaselineShift {
     /// Raised by this distance, in the units of the layout; negative
     /// lowers (a CSS length).
     Length(f32),
-}
-
-/// The space at one inline edge of a span (CSS's margin, border and
-/// padding on an inline box), from the outside in. The edge on the span's
-/// start sits before its first character, the one on its end after its
-/// last, and no line break separates them. [`DecorationBreak`] says what
-/// happens where the span wraps.
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub struct InlineEdge {
-    /// The margin: outside the border, may be negative.
-    pub margin: f32,
-    /// The border width.
-    pub border: f32,
-    /// The padding: inside the border.
-    pub padding: f32,
-}
-
-/// What a span's inline edges do where it wraps onto several lines (CSS
-/// `box-decoration-break`).
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum DecorationBreak {
-    /// The span is one box cut into pieces: its start edge is on its first
-    /// line only, and its end edge on its last.
-    #[default]
-    Slice,
-    /// Each line's piece is a box of its own: both edges are on every line
-    /// that shows some of the span, and take room there.
-    Clone,
-}
-
-impl InlineEdge {
-    /// An edge with these widths.
-    pub fn new(margin: f32, border: f32, padding: f32) -> Self {
-        Self {
-            margin,
-            border,
-            padding,
-        }
-    }
-
-    /// The space the edge takes on the line: margin, border and padding.
-    pub fn width(&self) -> f32 {
-        self.margin + self.border + self.padding
-    }
-
-    /// No margin, border or padding.
-    pub fn is_empty(&self) -> bool {
-        self.margin == 0.0 && self.border == 0.0 && self.padding == 0.0
-    }
 }
 
 impl<'a> Style<'a> {
@@ -268,13 +221,6 @@ pub struct Span<'a> {
     pub tag: u32,
     /// The style, or the object.
     pub kind: SpanKind<'a>,
-    /// Margin, border and padding before the span's first character, on
-    /// the side of the paragraph's start (left in left-to-right text).
-    pub start: InlineEdge,
-    /// Margin, border and padding after the span's last character.
-    pub end: InlineEdge,
-    /// Whether every line the span wraps onto repeats both edges.
-    pub decoration_break: DecorationBreak,
 }
 
 impl<'a> Span<'a> {
@@ -284,9 +230,6 @@ impl<'a> Span<'a> {
             range,
             tag: 0,
             kind: SpanKind::Text(style),
-            start: InlineEdge::default(),
-            end: InlineEdge::default(),
-            decoration_break: DecorationBreak::Slice,
         }
     }
 
@@ -296,9 +239,6 @@ impl<'a> Span<'a> {
             range,
             tag: 0,
             kind: SpanKind::Atom(atom),
-            start: InlineEdge::default(),
-            end: InlineEdge::default(),
-            decoration_break: DecorationBreak::Slice,
         }
     }
 
@@ -306,21 +246,6 @@ impl<'a> Span<'a> {
     #[must_use]
     pub fn tag(mut self, tag: u32) -> Self {
         self.tag = tag;
-        self
-    }
-
-    /// Sets the margin, border and padding at the span's start and end.
-    #[must_use]
-    pub fn edges(mut self, start: InlineEdge, end: InlineEdge) -> Self {
-        self.start = start;
-        self.end = end;
-        self
-    }
-
-    /// Sets what the edges do where the span wraps.
-    #[must_use]
-    pub fn decoration_break(mut self, decoration_break: DecorationBreak) -> Self {
-        self.decoration_break = decoration_break;
         self
     }
 
@@ -370,9 +295,6 @@ pub enum SpanProblem {
     InvalidLineHeight(f32),
     /// A baseline shift length is not finite.
     InvalidBaselineShift(f32),
-    /// An inline edge's margin is not finite, or its border or padding is
-    /// negative or not finite.
-    InvalidEdge,
 }
 
 impl fmt::Display for SpanProblem {
@@ -390,15 +312,12 @@ impl fmt::Display for SpanProblem {
             Self::InvalidAtom => f.write_str("atom width negative or a measure not finite"),
             Self::InvalidLineHeight(v) => write!(f, "invalid line height {v}"),
             Self::InvalidBaselineShift(v) => write!(f, "invalid baseline shift {v}"),
-            Self::InvalidEdge => {
-                f.write_str("edge margin not finite, or border or padding negative")
-            }
         }
     }
 }
 
-/// Consecutive text spans that shape together: their styles differ at most
-/// in tag.
+/// Text that shapes together: consecutive spans, or parts of them between
+/// inline edges, whose styles differ at most in tag and line height.
 #[derive(Clone, Debug)]
 pub(crate) struct Group<'a> {
     pub style: Style<'a>,
@@ -406,10 +325,6 @@ pub(crate) struct Group<'a> {
     pub shape: ShapeOptions,
     /// The byte range of the text.
     pub range: Range<usize>,
-    /// The index of the first span in the group.
-    pub first_span: usize,
-    /// The number of spans in the group.
-    pub span_count: usize,
     /// Its language breaks lines by the Chinese and Japanese rules.
     pub cj_breaks: bool,
 }
@@ -418,7 +333,7 @@ pub(crate) struct Group<'a> {
 pub(crate) struct Prepared<'s, 'a> {
     pub spans: &'s [Span<'a>],
     pub groups: Vec<Group<'a>>,
-    /// The group of each span; `None` for atoms.
+    /// The first group of each span; `None` for atoms.
     pub span_group: Vec<Option<usize>>,
     /// The base style, as a group of no spans. Its id is `groups.len()`.
     pub base: Group<'a>,
@@ -435,49 +350,53 @@ const OPTIONAL_LIGATURES: [Tag; 4] = [
 ];
 
 impl<'s, 'a> Prepared<'s, 'a> {
+    /// Groups `spans`, which with `base` must be valid ([`validate`]).
     pub fn new(
-        text: &str,
         base: &Style<'a>,
         spans: &'s [Span<'a>],
+        boxes: &Boxes<'_>,
         options: &LayoutOptions,
-    ) -> Result<Self, Error> {
-        validate_style(base).map_err(Error::InvalidBase)?;
-        validate_spans(text, spans)?;
+    ) -> Self {
         let paragraph = base.language.or(options.shape.language.as_deref());
         let mut groups: Vec<Group<'a>> = Vec::new();
         let mut span_group = Vec::with_capacity(spans.len());
         let mut joinable = false;
-        for (i, span) in spans.iter().enumerate() {
+        for span in spans {
             let Some(style) = span.style() else {
                 span_group.push(None);
                 joinable = false;
                 continue;
             };
             let language = style.language.or(paragraph);
-            // An edge between spans sits between their glyphs, so nothing
-            // shapes across it.
-            if joinable
-                && span.start.is_empty()
-                && let Some(last) = groups.last_mut()
-                && last.style.shapes_like(style)
-                && same_language(last.shape.language.as_deref(), language)
-            {
-                last.range.end = span.range.end;
-                last.span_count += 1;
-            } else {
-                groups.push(Group {
-                    style: *style,
-                    shape: shape_options(style, language, options),
-                    range: span.range.clone(),
-                    first_span: i,
-                    span_count: 1,
-                    cj_breaks: is_chinese_or_japanese(language),
-                });
+            // An inline edge sits between glyphs, so nothing shapes across
+            // it, inside a span or between two.
+            let stops = boxes.unshaped_in(&span.range);
+            let first = span.range.start;
+            let starts = core::iter::once(first).chain(stops.iter().copied());
+            let ends = stops.iter().copied().chain([span.range.end]);
+            let mut span_first = None;
+            for (start, end) in starts.zip(ends) {
+                if joinable
+                    && !boxes.is_unshaped(start)
+                    && let Some(last) = groups.last_mut()
+                    && last.style.shapes_like(style)
+                    && same_language(last.shape.language.as_deref(), language)
+                {
+                    last.range.end = end;
+                } else {
+                    groups.push(Group {
+                        style: *style,
+                        shape: shape_options(style, language, options),
+                        range: start..end,
+                        cj_breaks: is_chinese_or_japanese(language),
+                    });
+                }
+                joinable = true;
+                span_first.get_or_insert(groups.len() - 1);
             }
-            span_group.push(Some(groups.len() - 1));
-            joinable = span.end.is_empty();
+            span_group.push(span_first);
         }
-        Ok(Self {
+        Self {
             spans,
             groups,
             span_group,
@@ -485,12 +404,10 @@ impl<'s, 'a> Prepared<'s, 'a> {
                 style: *base,
                 shape: shape_options(base, paragraph, options),
                 range: 0..0,
-                first_span: 0,
-                span_count: 0,
                 cj_breaks: is_chinese_or_japanese(paragraph),
             },
             line_height: base.line_height.unwrap_or(options.line_height),
-        })
+        }
     }
 
     /// The id of the base style's group.
@@ -547,41 +464,6 @@ impl<'s, 'a> Prepared<'s, 'a> {
     }
 }
 
-/// The edges of `span` on a line whose visible text is `content`, each
-/// with the byte of the character it stays with. An edge that is empty
-/// is left out.
-pub(crate) fn edges_on(
-    text: &str,
-    span: &Span<'_>,
-    content: &Range<usize>,
-) -> impl Iterator<Item = (EdgeSide, InlineEdge, usize)> {
-    // The piece of the span whose ends have the edges: all of it, or
-    // with `Clone` what is on the line.
-    let piece = match span.decoration_break {
-        DecorationBreak::Slice => span.range.clone(),
-        DecorationBreak::Clone => {
-            span.range.start.max(content.start)..span.range.end.min(content.end)
-        }
-    };
-    let content = content.clone();
-    [
-        (EdgeSide::Start, span.start, piece.start),
-        (EdgeSide::End, span.end, end_anchor(text, &piece)),
-    ]
-    .into_iter()
-    .filter(move |(_, edge, at)| !piece.is_empty() && !edge.is_empty() && content.contains(at))
-}
-
-/// The byte an end edge stays with in `piece` of a span: the start of its
-/// last character that is not white space (white space at the end of a line
-/// hangs, and the edge stays with the visible text), or of its first
-/// character if all are.
-pub(crate) fn end_anchor(text: &str, piece: &Range<usize>) -> usize {
-    text.get(piece.clone())
-        .and_then(|s| s.char_indices().rev().find(|(_, c)| !c.is_whitespace()))
-        .map_or(piece.start, |(i, _)| piece.start + i)
-}
-
 /// Two language tags are the same; BCP 47 ignores case.
 fn same_language(a: Option<&str>, b: Option<&str>) -> bool {
     match (a, b) {
@@ -615,6 +497,12 @@ fn shape_options(
     shape
 }
 
+/// The base style is usable and the spans tile the text.
+pub(crate) fn validate(text: &str, base: &Style<'_>, spans: &[Span<'_>]) -> Result<(), Error> {
+    validate_style(base).map_err(Error::InvalidBase)?;
+    validate_spans(text, spans)
+}
+
 fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
     let fail = |index, problem| Err(Error::InvalidSpan { index, problem });
     let mut at = 0;
@@ -636,15 +524,6 @@ fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
             return fail(index, SpanProblem::Gap);
         }
         at = range.end;
-        let edge_ok = |e: &InlineEdge| {
-            e.margin.is_finite()
-                && [e.border, e.padding]
-                    .iter()
-                    .all(|v| v.is_finite() && *v >= 0.0)
-        };
-        if !(edge_ok(&span.start) && edge_ok(&span.end)) {
-            return fail(index, SpanProblem::InvalidEdge);
-        }
         match &span.kind {
             SpanKind::Text(style) => {
                 if let Err(problem) = validate_style(style) {

@@ -20,11 +20,22 @@ versioning: [SemVer](https://semver.org/).
   text to `Case::Upper`, `Lower` or `Title` (CSS `text-transform`) by the
   rules of a language, such as Turkish `i` to `İ`. Call it for each span
   before layout; a word cut into spans maps as one word (D39).
-- **otf-fonts-layout:** `Span::decoration_break` (CSS
-  `box-decoration-break`, D39): `DecorationBreak::Clone` repeats the
-  span's start and end edges on every line that shows some of it, and
-  they take room there. `Slice`, the default, is as before.
-- **otf-fonts:** re-exports `Case`, `DecorationBreak` and `change_case`.
+- **otf-fonts-layout:** nested inline boxes (D38, D39). `layout_spans`
+  takes a list of `InlineBox`es: margin, border and padding around any
+  range of the text, whatever spans and atoms are inside. Boxes nest to
+  any depth; two that partly overlap are an error
+  (`Error::InvalidBox`, with a `BoxProblem`).
+- **otf-fonts-layout:** `InlineBox::decoration_break` (CSS
+  `box-decoration-break`, D39): `DecorationBreak::Clone` gives a box both
+  its edges on every line that shows some of it, and they take room there.
+  `Slice`, the default, has each edge once.
+- **otf-fonts-layout:** `Line::boxes` lists a line's `BoxFragment`s, outer
+  before inner, each with its edges and its `margin_box()`,
+  `border_box()`, `padding_box()` and `content_box()`, to paint
+  backgrounds and borders from. A box that bidi reordering pulls apart has
+  a fragment for each piece.
+- **otf-fonts:** re-exports `Case`, `change_case`, `InlineBox`,
+  `BoxFragment`, `BoxProblem` and `DecorationBreak`.
 
 ### Changed
 - **otf-fonts-layout (breaking):** a paragraph whose language is Japanese
@@ -32,13 +43,24 @@ versioning: [SemVer](https://semver.org/).
   start with small kana, `ー`, `〜` or `゠`. The language had no effect on
   line breaking before. Other languages, and text with none, break as they
   did.
-- **otf-fonts-layout (breaking):** `Line::edges` can hold the same span's
-  edge on several lines when the span asks for `DecorationBreak::Clone`;
-  code that assumed one of each per span must read `PositionedEdge::side`
-  on each line. `Style` has a new `language` field and `Span` a new
-  `decoration_break`.
+- **otf-fonts-layout (breaking):** inline edges moved from spans to boxes.
+  `layout_spans` has a new `boxes` argument before `options` (`&[]` for
+  none); `Span::start`, `Span::end` and `Span::edges` are now
+  `InlineBox`'s; `Line::edges` is replaced by `Line::boxes`;
+  `PositionedEdge` has no `span`, as its fragment has the box's `index`;
+  and `SpanProblem::InvalidEdge` is `BoxProblem::InvalidEdge`. For the old
+  behaviour, give each span with edges a box of the same range.
+- **otf-fonts-layout (breaking):** an edge without any width is listed
+  too, so that a fragment says where its box ends. A span has a run on
+  each side of where a box starts or ends. `Style` has a new `language`
+  field.
 - **otf-fonts-layout:** depends on `icu_casemap` and `icu_locale_core`
   2.4, on the same ICU4X minor as the rest.
+
+### Fixed
+- **otf-fonts-layout:** a start edge before a space that hangs at the end
+  of a line is no longer lost: it goes to the next line, with the box's
+  first visible character.
 
 ## [0.8.0] - 2026-12-16
 

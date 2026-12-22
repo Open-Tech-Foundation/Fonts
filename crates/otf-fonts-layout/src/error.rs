@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use crate::SpanProblem;
+use crate::{BoxProblem, SpanProblem};
 
 /// Why a paragraph could not be laid out.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,13 @@ pub enum Error {
         /// What is wrong.
         problem: SpanProblem,
     },
+    /// An inline box is malformed, or partly overlaps another.
+    InvalidBox {
+        /// The box at fault.
+        index: usize,
+        /// What is wrong.
+        problem: BoxProblem,
+    },
     /// The base style of [`layout_spans`](crate::layout_spans) is unusable.
     InvalidBase(SpanProblem),
 }
@@ -34,6 +41,7 @@ impl fmt::Display for Error {
             Self::InvalidWidth(w) => write!(f, "invalid layout width {w}"),
             Self::InvalidSpacing(v) => write!(f, "invalid line height or tab size {v}"),
             Self::InvalidSpan { index, problem } => write!(f, "span {index}: {problem}"),
+            Self::InvalidBox { index, problem } => write!(f, "inline box {index}: {problem}"),
             Self::InvalidBase(problem) => write!(f, "base style: {problem}"),
         }
     }
