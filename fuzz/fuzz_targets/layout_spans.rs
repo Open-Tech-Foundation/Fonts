@@ -2,8 +2,7 @@
 //! several sizes and spacings, atoms at every U+FFFC, and, when the input
 //! asks, spans that are not a valid tiling at all; text spans carry
 //! baseline shifts and languages, nested inline boxes (sliced and cloned)
-//! hold any part of the text, and every word-break mode is tried. Each span's text also changes case in its
-//! language.
+//! hold any part of the text, and every word-break mode is tried.
 //!
 //! Byte 0 picks the width, byte 1 the options, byte 2 the number of span
 //! cuts `n` and the base style; the next `n` bytes place the cuts and choose
@@ -19,9 +18,8 @@ use std::sync::{Arc, OnceLock};
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
-    Align, Atom, BaselineShift, BoxFragment, Case, DecorationBreak, EdgeSide, InlineBox,
-    InlineEdge, LayoutOptions, LineHeight, OBJECT_REPLACEMENT, Span, Style, WordBreak, change_case,
-    layout_spans,
+    Align, Atom, BaselineShift, BoxFragment, DecorationBreak, EdgeSide, InlineBox, InlineEdge,
+    LayoutOptions, LineHeight, OBJECT_REPLACEMENT, Span, Style, WordBreak, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -48,7 +46,7 @@ fn stacks() -> &'static [Vec<Shaper>; 2] {
 }
 
 /// A language from a byte: inherited, with its own glyphs (Turkish, Urdu),
-/// line breaks (Japanese, Chinese) or case rules, or not a language.
+/// line breaks (Japanese, Chinese) or neither (Greek), or not a language.
 fn language(b: u8) -> Option<&'static str> {
     match b % 9 {
         0..=2 => None,
@@ -248,13 +246,6 @@ fuzz_target!(|data: &[u8]| {
         raw(&text, params)
     };
     let boxes = boxes(&text, params, valid);
-    for span in &spans {
-        let language = span.style().and_then(|s| s.language);
-        for case in [Case::Upper, Case::Lower, Case::Title] {
-            let mapped = change_case(&text, span.range.clone(), case, language);
-            assert_eq!(mapped.is_ok(), text.get(span.range.clone()).is_some());
-        }
-    }
     let base = style(head[2] >> 3 | head[0] << 5);
     let block = match layout_spans(&text, &base, &spans, &boxes, &options) {
         Ok(block) => block,

@@ -108,6 +108,19 @@ fn break_opportunities_with(
         .collect()
 }
 
+/// A BCP 47 tag's language, script and region; an unknown language if it
+/// does not parse.
+fn language_id(language: Option<&str>) -> LanguageIdentifier {
+    language
+        .and_then(|l| LanguageIdentifier::try_from_locale_bytes(l.as_bytes()).ok())
+        .unwrap_or(LanguageIdentifier::UNKNOWN)
+}
+
+/// The language is Chinese or Japanese, whose line breaking is less strict.
+pub(crate) fn is_chinese_or_japanese(language: Option<&str>) -> bool {
+    matches!(language_id(language).language.as_str(), "zh" | "ja")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +269,16 @@ mod tests {
                 .collect();
         assert_eq!(mandatory, [13]);
         assert!(by("", Rules::Mixed(&|_| true)).is_empty());
+    }
+
+    #[test]
+    fn chinese_and_japanese_tags() {
+        for yes in ["ja", "JA-JP", "zh", "zh-Hant-TW", "ja-u-ca-japanese"] {
+            assert!(is_chinese_or_japanese(Some(yes)), "{yes}");
+        }
+        for no in ["ko", "en", "", "zhx", "not a language!"] {
+            assert!(!is_chinese_or_japanese(Some(no)), "{no}");
+        }
+        assert!(!is_chinese_or_japanese(None));
     }
 }

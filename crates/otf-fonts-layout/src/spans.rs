@@ -7,7 +7,7 @@ use otf_fonts_core::Tag;
 use otf_fonts_shape::{Feature, ShapeOptions, Shaper};
 
 use crate::boxes::Boxes;
-use crate::case::is_chinese_or_japanese;
+use crate::breaks::is_chinese_or_japanese;
 use crate::{Error, LayoutOptions, LineHeight};
 
 /// The object replacement character, which stands for an [`Atom`] in the
@@ -65,8 +65,7 @@ pub struct Style<'a> {
     /// `ー`, `〜` and `゠` (CSS `line-break: normal`). Between text under
     /// different rules, the paragraph's language decides. Spans in
     /// different languages never shape together; tags compare without
-    /// regard to case. A tag that is not valid has no effect. To change
-    /// case by language, see [`change_case`](crate::change_case).
+    /// regard to case. A tag that is not valid has no effect.
     pub language: Option<&'a str>,
 }
 

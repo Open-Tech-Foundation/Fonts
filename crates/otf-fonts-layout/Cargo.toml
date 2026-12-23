@@ -26,8 +26,7 @@ otf-fonts-shape.workspace = true
 icu_properties = { workspace = true, features = ["compiled_data"] }
 # `unstable`: the Unicode 18 line breaker (D19).
 icu_segmenter = { workspace = true, features = ["compiled_data", "unstable"] }
-# Case mapping by language, and ICU language identifiers (D39).
-icu_casemap = { workspace = true, features = ["compiled_data"] }
+# ICU language identifiers, for line breaking by language (D39).
 icu_locale_core.workspace = true
 
 [lints]

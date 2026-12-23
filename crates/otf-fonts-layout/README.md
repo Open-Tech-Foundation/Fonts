@@ -112,24 +112,19 @@ for line in &block.lines {
 
 The positions are horizontal; the height comes from the box's own font.
 
-### Language and case
+### Language
 
 A style's `language` picks the font's glyphs and the line breaking rules for
-its text; without one it takes the paragraph's. `change_case` maps text to
-upper, lower or title case by a language's rules. The length can change, so
-do it before building the spans:
+its text; without one it takes the paragraph's:
 
 ```rust
-use otf_fonts_layout::{Case, Span, Style, change_case};
+use otf_fonts_layout::{Span, Style};
 
-let source = "izmir, invoice";
-let turkish = change_case(source, 0..5, Case::Upper, Some("tr"))?; // "İZMİR"
-let english = change_case(source, 5..source.len(), Case::Upper, Some("en"))?;
-let text = format!("{turkish}{english}");
+let text = "fişek, office";
 let style = Style::new(&regular, 12.0);
 let spans = [
-    Span::text(0..turkish.len(), style.language("tr")),
-    Span::text(turkish.len()..text.len(), style.language("en")),
+    Span::text(0..6, style.language("tr")), // keeps the dot: no `fi` ligature, if the font knows Turkish
+    Span::text(6..text.len(), style.language("en")),
 ];
 ```
 
@@ -148,7 +143,6 @@ let spans = [
 | `InlineBox`, `InlineEdge` | Margin, border and padding around a range of the text; boxes nest |
 | `BoxFragment`, `PositionedEdge`, `EdgeSide` | A box's piece on a line: its margin, border, padding and content extents, and the edges it draws |
 | `DecorationBreak` | CSS `box-decoration-break`: a wrapped box's edges once (`Slice`) or on every line (`Clone`) |
-| `change_case`, `Case` | Upper, lower or title case by language, before layout |
 | `WordBreak` | CSS `word-break`: normal, break-all or keep-all |
 | `Error` | Shaping errors, invalid widths or spacing, invalid spans (`SpanProblem`) and invalid boxes (`BoxProblem`) |
 

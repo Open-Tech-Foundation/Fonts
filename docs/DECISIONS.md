@@ -1225,10 +1225,9 @@ against Chrome.
   targets try every word-break mode; `layout_spans` also gives spans
   and atoms shifts, and generates nested boxes (D39).
 
-## D39: A language per span, case by language, and cloned inline boxes
-Three gaps left between `layout_spans` and CSS for Typeset: HTML's `lang`
-on an inline element, `text-transform` in that language, and
-`box-decoration-break: clone`.
+## D39: A language per span, and cloned inline boxes
+Two gaps left between `layout_spans` and CSS for Typeset: HTML's `lang`
+on an inline element, and `box-decoration-break: clone`.
 - **Language per span.** `Style::language` is an optional BCP 47 tag. It
   inherits as the line height does: a span without one takes the base
   style's, and the base style takes `LayoutOptions::shape.language`. It is
@@ -1254,26 +1253,16 @@ on an inline element, `text-transform` in that language, and
     paragraph's language decides: CSS leaves this open for `line-break`,
     and decides soft wraps at element boundaries by the nearest common
     ancestor for `white-space`; spans do not nest, so that is the base.
-- **Case is a function, not a style.** `change_case(text, range, case,
-  language)` maps a range before layout. A transform inside layout would
-  make every range, cluster and `glyph_texts` slice point into text the
-  caller does not have, as mapping changes lengths (`ß` to `SS`).
-  - It takes the whole text and a range, not a string, so a word cut into
-    spans maps as one word: `h|ello` in title case is `H|ello`, and a
-    `Σ` before a span boundary is final only at the end of the word. The
-    context is the rest of the word, at most 32 characters a side, so
-    hostile text costs linear time. When a mapping would cross the cut
-    (`I` + combining dot in Turkish), the range is mapped alone.
-  - `Title` is CSS `capitalize`: UAX #29 words, first letter in title
-    case, the rest unchanged. Scripts whose words need a dictionary have
-    no case, so they are stepped over and no dictionary is built in. A
-    jamo stands in for Hangul syllables, for which ICU wants one too.
-  - **Dependencies.** `icu_casemap` (the mappings: Turkish, Azerbaijani,
-    Lithuanian, Greek, Dutch, Armenian) and `icu_locale_core` (the
-    language type ICU takes, already in the tree under `icu_segmenter`)
-    join the allowlist (D2), at `~2.4` with the other ICU crates (D19).
-    Both are pure Rust under Unicode-3.0. The standard library has no
-    language rules.
+  - `icu_locale_core` (the language type ICU takes) joins the allowlist
+    (D2), at `~2.4` with the other ICU crates (D19). It is pure Rust under
+    Unicode-3.0, and already in the tree under `icu_segmenter`.
+- **No case mapping.** 0.9.0 had `change_case`, a function that mapped a
+  range of the text to upper, lower or title case by a language's rules,
+  on `icu_casemap`. 0.9.1 removed both: it ran before layout and shared
+  nothing with it, and had no users. A caller changes case before layout,
+  by each span's language, and gives layout the result. A transform inside
+  layout stays out: mapping changes lengths (`ß` to `SS`), so ranges and
+  clusters would point into text the caller does not have.
 - **Cloned boxes.** `InlineBox::decoration_break` is `Slice` (the default,
   D38) or `Clone`. With `Clone`, every line that shows some of the box has
   both of its edges, whatever spans and boxes are inside it.
@@ -1297,10 +1286,9 @@ on an inline element, `text-transform` in that language, and
   sliced, cloned and mixed; a styled run inside a cloned box over three
   lines; nested boxes in right-to-left text; an ellipsis inside nested
   boxes, in both directions; a box bidi pulls apart; overlaps and other bad
-  boxes as errors. Unit tests for the break rules, case mapping, and the
+  boxes as errors. Unit tests for the break rules, language tags, and the
   order, nesting, visible ends and widths of boxes. The `layout_spans`
-  target gives spans and paragraphs languages, valid and not, changes the
-  case of every span, and generates nested boxes. It checks that each line
+  target gives spans and paragraphs languages, valid and not, and generates nested boxes. It checks that each line
   is as wide as what is on it; that a box is on exactly the lines that show
   it, inside a fragment of every box around it, listed before; and that a
   cloned box has both edges once a line and a sliced one once in all. It
