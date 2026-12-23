@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-23
+
 ### Removed
 - **otf-fonts-layout, otf-fonts (breaking):** `change_case` and `Case`,
   added in 0.9.0, and the `icu_casemap` dependency (D39). To change case
