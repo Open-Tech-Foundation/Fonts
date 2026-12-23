@@ -9,9 +9,9 @@ use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Metrics, Variations};
 use otf_fonts_layout::{
-    Align, Atom, BaselineShift, BoxFragment, BoxProblem, Case, DecorationBreak, EdgeSide, Error,
+    Align, Atom, BaselineShift, BoxFragment, BoxProblem, DecorationBreak, EdgeSide, Error,
     InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight, OBJECT_REPLACEMENT, Span,
-    SpanProblem, Style, WordBreak, change_case, layout, layout_spans,
+    SpanProblem, Style, WordBreak, layout, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -973,24 +973,6 @@ fn between_languages_the_paragraph_decides_the_break() {
     assert_eq!(lines("ja", "ja", "en"), 2);
     // Chinese and Japanese share their rules.
     assert_eq!(lines("en", "ja", "zh"), 2);
-}
-
-#[test]
-fn case_changes_by_span_language_then_lays_out() {
-    let source = "izin izin";
-    let mut text = String::new();
-    let mut spans = Vec::new();
-    for (range, language) in [(0..5, "tr"), (5..9, "en")] {
-        let start = text.len();
-        text += &change_case(source, range, Case::Upper, Some(language)).unwrap();
-        spans.push(Span::text(start..text.len(), base().language(language)));
-    }
-    assert_eq!(text, "İZİN IZIN");
-    let block = spans_layout(&text, &spans, &LayoutOptions::new(16.0));
-    assert!(block.missing.is_empty());
-    let ids = ids_by_span(&block, 2);
-    assert_ne!(ids[0][0], ids[1][0], "dotted and dotless capitals");
-    assert_eq!(ids[0][1], ids[1][1]);
 }
 
 // ----- Wrapped and nested boxes -----

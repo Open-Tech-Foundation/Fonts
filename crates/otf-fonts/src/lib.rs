@@ -7,8 +7,7 @@
 //! [`otf-fonts-core`](otf_fonts_core) is at the top level. Shaping (feature
 //! `shape`) adds [`Shaper`], [`shape_text`] and their types, with its error
 //! as [`ShapeError`]; paragraph layout (feature `layout`) adds [`layout()`],
-//! [`layout_spans`] for mixed styles, inline objects and nested boxes, [`change_case`] for
-//! upper, lower and title case by language, [`LayoutOptions`]
+//! [`layout_spans`] for mixed styles, inline objects and nested boxes, [`LayoutOptions`]
 //! and their types (its `Style` as [`SpanStyle`], since core has a font
 //! `Style`), with its error as [`LayoutError`];
 //! subsetting for embedding (feature `subset`) adds [`subset()`],
@@ -40,10 +39,10 @@ pub use otf_fonts_core::*;
 pub use otf_fonts_bundled::add_to as add_bundled_fonts;
 #[cfg(feature = "layout")]
 pub use otf_fonts_layout::{
-    Align, Atom, BaselineShift, BoxFragment, BoxProblem, Case, DecorationBreak, EdgeSide,
+    Align, Atom, BaselineShift, BoxFragment, BoxProblem, DecorationBreak, EdgeSide,
     Error as LayoutError, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight,
     OBJECT_REPLACEMENT, PositionedAtom, PositionedEdge, PositionedGlyph, PositionedRun, Span,
-    SpanKind, SpanProblem, Style as SpanStyle, WordBreak, change_case, layout, layout_spans,
+    SpanKind, SpanProblem, Style as SpanStyle, WordBreak, layout, layout_spans,
 };
 #[cfg(feature = "shape")]
 pub use otf_fonts_shape::{

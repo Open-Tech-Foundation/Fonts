@@ -8,6 +8,14 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-23
+
+### Removed
+- **otf-fonts-layout, otf-fonts (breaking):** `change_case` and `Case`,
+  added in 0.9.0, and the `icu_casemap` dependency (D39). To change case
+  by language, map the text before layout, for example with `icu_casemap`
+  itself. A language per span (`Style::language`) stays.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

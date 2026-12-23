@@ -6,8 +6,7 @@
 //! boxes and canvas `fillText` with wrapping need. [`layout`] sets a
 //! paragraph in one style; [`layout_spans`] in several, with inline objects
 //! ([`Atom`]) and nested boxes with margins, borders and padding
-//! ([`InlineBox`]), for rich text. [`change_case`] maps text to another case by
-//! its language, before layout.
+//! ([`InlineBox`]), for rich text.
 //!
 //! ```no_run
 //! use otf_fonts_core::{Font, Variations};
@@ -32,14 +31,12 @@
 
 mod boxes;
 mod breaks;
-mod case;
 mod error;
 mod layout;
 mod options;
 mod spans;
 
 pub use boxes::{BoxProblem, DecorationBreak, InlineBox, InlineEdge};
-pub use case::{Case, change_case};
 pub use error::Error;
 pub use layout::{
     BoxFragment, EdgeSide, Layout, Line, PositionedAtom, PositionedEdge, PositionedGlyph,

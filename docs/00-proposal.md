@@ -201,7 +201,7 @@ Output shapes are chosen to fit the consumers directly:
 | `read-fonts` | 0.47 | Table parsing | MIT / Apache-2.0 |
 | `skrifa` | 0.50 | Metrics, outlines, colour data | MIT / Apache-2.0 |
 | `harfrust` | 0.16 | Shaping | MIT |
-| ICU4X (`icu_properties`, `icu_segmenter`, `icu_casemap`, `icu_locale_core`) | 2.4 (Unicode 18; ES-Runtime moves to it with Fonts, D19) | Script, bidi class, line breaks, case mapping by language (D39) | Unicode-3.0 |
+| ICU4X (`icu_properties`, `icu_segmenter`, `icu_locale_core`) | 2.4 (Unicode 18; ES-Runtime moves to it with Fonts, D19) | Script, bidi class, line breaks, language tags (D39) | Unicode-3.0 |
 | `skera` | 0.10 (fontations repo) | Subsetting | MIT / Apache-2.0 |
 | `otf-compress` (ecosystem) | 0.3, `deflate` + `brotli` (Dropbox's `brotli-decompressor`, with `alloc-no-stdlib`) | WOFF zlib, WOFF2 Brotli (Q-04, D24) | Apache-2.0; MIT / BSD-3-Clause |
 
