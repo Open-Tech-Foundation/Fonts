@@ -9,7 +9,7 @@ use otf_fonts_shape::{
     BidiParagraphs, Direction, Glyph, GlyphRun, Segment, ShapedParagraph, shape_text,
 };
 
-use crate::boxes::{Boxes, InlineBox};
+use crate::boxes::{Boxes, InlineBox, Ordered};
 use crate::breaks::{Break, Rules, break_opportunities};
 use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line,
@@ -208,7 +208,7 @@ impl<'a> Paragraph<'a> {
             (parts, again) = shape_parts(&prep, &boxes, text, &bidi)?;
             if !again.is_empty() {
                 // Shaping apart joined others; no box is shaped across then.
-                let all = boxes.cuts.clone();
+                let all = boxes.apart.clone();
                 boxes.stop_shaping_at(&all);
                 prep = Prepared::new(base, prep.spans, &boxes, options);
                 (parts, _) = shape_parts(&prep, &boxes, text, &bidi)?;
@@ -260,6 +260,11 @@ impl<'a> Paragraph<'a> {
     /// for the first word breaks it between grapheme clusters, or lets it
     /// overflow, by [`LayoutOptions::overflow_wrap`]; a line always takes
     /// some text.
+    ///
+    /// Text that is empty or ends in a hard break has one line more if an empty
+    /// box with edges comes after it, as a browser gives it. It starts at the
+    /// end of the text, and its `next` is one past that, where there is no
+    /// line.
     ///
     /// `at` can be any other byte that starts a character, as to go on from
     /// a place kept from another width.
@@ -384,6 +389,14 @@ impl<'a> Paragraph<'a> {
         break_words: bool,
     ) -> Result<Option<LineLayout>, Error> {
         let text = self.text;
+        // A line after the text has only empty boxes. The next is past it.
+        if self.boxes.line_after_text && at >= text.len() {
+            return match at - text.len() {
+                0 => Ok(Some(self.set_after_text(options))),
+                1 => Ok(None),
+                _ => Err(Error::InvalidPosition(at)),
+            };
+        }
         if !text.is_char_boundary(at) {
             return Err(Error::InvalidPosition(at));
         }
@@ -395,12 +408,17 @@ impl<'a> Paragraph<'a> {
         let room = self.room(at, options);
         // Cut as the last line, or by the width without wrapping.
         let end = set.laid.next;
-        if (options.last && end < self.text.len())
+        if (options.last && self.goes_on(end))
             || (!self.options.wrap && room.is_some_and(|room| !set.fits(room)))
         {
             set = self.cut(part, at, end, options)?;
         }
         Ok(Some(set.laid))
+    }
+
+    /// There are lines after one that ends at `end`.
+    fn goes_on(&self, end: usize) -> bool {
+        end < self.text.len() || self.boxes.line_after_text
     }
 
     /// The width there is for the text of the line that starts at `at`.
@@ -430,7 +448,7 @@ impl<'a> Paragraph<'a> {
             })
         };
         let set = |end: usize| {
-            let cut = options.last && end < self.text.len();
+            let cut = options.last && self.goes_on(end);
             let content_end = visible_end(self.text, at, end);
             self.set(part, at..end, content_end, Vec::new(), cut, options)
         };
@@ -580,25 +598,9 @@ impl<'a> Paragraph<'a> {
         let has_ellipsis = !ellipsis.is_empty();
         let shown = at..if has_ellipsis { content_end } else { end };
         let on_line = self.boxes.on(&shown);
-        for (i, b) in on_line.iter().enumerate() {
-            let range = &b.inline.range;
-            if range.start >= content_end || content.is_empty() {
-                runs.push(LineRun::of_box(i, content_end, part.direction));
-            }
-        }
+        let mut runs = self.with_boxes(runs, &on_line, &content, part.direction);
         runs.extend(ellipsis);
-        let justify = self.options.align == Align::Justify;
-        let (mut line, natural) = place_line(
-            text,
-            &plan,
-            content,
-            &shown,
-            runs,
-            &self.prep,
-            &on_line,
-            justify,
-            &self.fonts,
-        );
+        let (mut line, natural) = self.place(&plan, content, &shown, runs, &on_line);
         line.ellipsis = has_ellipsis;
         Ok(Set {
             laid: LineLayout {
@@ -609,6 +611,96 @@ impl<'a> Paragraph<'a> {
             },
             natural,
         })
+    }
+
+    /// The line after the text, which has only empty boxes.
+    fn set_after_text(&self, options: &LineOptions) -> LineLayout {
+        let end = self.text.len();
+        let direction = self.options.shape.direction;
+        let direction = direction.unwrap_or(Direction::LeftToRight);
+        let plan = Plan {
+            range: end..end,
+            direction,
+            last_in_paragraph: true,
+            cut: false,
+            room: self.room(end, options),
+            tab_origin: 0.0,
+            top: options.top,
+        };
+        let shown = end..end + 1;
+        let on_line = self.boxes.on(&shown);
+        let runs = self.with_boxes(Vec::new(), &on_line, &(end..end), direction);
+        let (line, _) = self.place(&plan, end..end, &shown, runs, &on_line);
+        LineLayout {
+            line,
+            next: end + 1,
+            truncated: false,
+            missing: Vec::new(),
+        }
+    }
+
+    /// `runs`, the text of a line that shows `content`, with a place among
+    /// them for each box on the line that has no text there.
+    fn with_boxes(
+        &self,
+        runs: Vec<LineRun>,
+        on_line: &[&Ordered],
+        content: &Range<usize>,
+        direction: Direction,
+    ) -> Vec<LineRun> {
+        let base = u8::from(direction == Direction::RightToLeft);
+        let mut levels = None;
+        let mut places = Vec::new();
+        for (i, b) in on_line.iter().enumerate() {
+            let range = &b.inline.range;
+            let at = range.start.max(content.start);
+            if at >= content.end {
+                // After the text, in the paragraph's direction.
+                places.push(LineRun::of_box(i, content.end, base));
+            } else if range.is_empty() {
+                // With the text that follows, as in Chrome.
+                let levels =
+                    levels.get_or_insert_with(|| self.bidi.line_levels(self.text, content.clone()));
+                let level = levels.get(at - content.start).copied().unwrap_or(base);
+                places.push(LineRun::of_box(i, at, level));
+            }
+        }
+        if places.is_empty() {
+            return runs;
+        }
+        // Both are in text order. A box comes before the text it is at.
+        let mut out = Vec::with_capacity(runs.len() + places.len());
+        let mut places = places.into_iter().peekable();
+        for run in runs {
+            while let Some(place) = places.next_if(|p| p.range.start <= run.range.start) {
+                out.push(place);
+            }
+            out.push(run);
+        }
+        out.extend(places);
+        out
+    }
+
+    /// Places a line's runs and boxes. See [`place_line`].
+    fn place(
+        &self,
+        plan: &Plan,
+        content: Range<usize>,
+        shown: &Range<usize>,
+        runs: Vec<LineRun>,
+        on_line: &[&Ordered],
+    ) -> (Line, f32) {
+        place_line(
+            self.text,
+            plan,
+            content,
+            shown,
+            runs,
+            &self.prep,
+            on_line,
+            self.options.align == Align::Justify,
+            &self.fonts,
+        )
     }
 
     /// The ellipsis, if there is one, in the base style, as CSS sets it in
@@ -860,7 +952,7 @@ impl Measure {
         let mut by_byte = vec![0.0f64; para.len() + 1];
         let shaped = shaped.shaped().runs.clone();
         let runs = styled_runs(prep, boxes, text, para.clone(), bidi, shaped);
-        let cuts = boxes.cuts_in(&para);
+        let cuts = boxes.apart_in(&para);
         if !cuts.is_empty() {
             let mut clusters: Vec<usize> = runs
                 .iter()

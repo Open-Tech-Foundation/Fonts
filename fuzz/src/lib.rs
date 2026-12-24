@@ -122,8 +122,9 @@ fn snap(text: &str, mut i: usize) -> usize {
 }
 
 /// Boxes from every two bytes that follow each other, so that they nest,
-/// share ends and repeat. With `valid`, on character boundaries and without
-/// those that would partly overlap; otherwise as they come.
+/// share ends and repeat. Some are empty, and of those some say that they are
+/// in a box that starts or ends there. With `valid`, on character boundaries
+/// and without those that would partly overlap; otherwise as they come.
 pub fn boxes(text: &str, params: &[u8], valid: bool) -> Vec<InlineBox> {
     let edge = |b: u8| match b & 3 {
         0 => InlineEdge::default(),
@@ -140,30 +141,50 @@ pub fn boxes(text: &str, params: &[u8], valid: bool) -> Vec<InlineBox> {
         );
         if valid {
             (a, b) = (snap(text, a.min(b)), snap(text, a.max(b)));
+            // One in eight is empty.
+            if p & 7 == 0 {
+                b = a;
+            }
             let crosses = |r: &std::ops::Range<usize>| {
                 (r.start < a && a < r.end && r.end < b) || (a < r.start && r.start < b && b < r.end)
             };
-            if a == b || out.iter().any(|o| crosses(&o.range)) {
+            if out.iter().any(|o| crosses(&o.range)) {
                 continue;
             }
         }
+        // The first or the last box that it touches.
+        let mut touching = (0..out.len()).filter(|&i| {
+            let o = &out[i].range;
+            o.start == a || o.end == a
+        });
+        let inside = match (a == b, valid, q & 3) {
+            (true, false, 0) => Some(usize::from(p)),
+            (true, _, 1) => touching.next(),
+            (true, _, 2) => touching.next_back(),
+            _ => None,
+        };
         let mode = if (p ^ q) & 0x10 == 0 {
             DecorationBreak::Slice
         } else {
             DecorationBreak::Clone
         };
-        out.push(
-            InlineBox::new(a..b)
-                .edges(edge(p >> 1), edge(q >> 1))
-                .decoration_break(mode),
-        );
+        let mut inline = InlineBox::new(a..b)
+            .edges(edge(p >> 1), edge(q >> 1))
+            .decoration_break(mode);
+        inline.inside = inside;
+        out.push(inline);
     }
     out
 }
 
-/// `inner` is inside `outer`: of equal ranges, the later box.
+/// `inner` is inside `outer`: of equal ranges, the later box, and an empty one
+/// at an end of a box only if it says so.
 pub fn is_inside(boxes: &[InlineBox], inner: usize, outer: usize) -> bool {
     let (i, o) = (&boxes[inner].range, &boxes[outer].range);
+    if i.is_empty() {
+        let says = |p: usize| p == outer || is_inside(boxes, p, outer);
+        return (o.start < i.start && i.end < o.end) || boxes[inner].inside.is_some_and(says);
+    }
     inner != outer && o.start <= i.start && i.end <= o.end && (i != o || outer < inner)
 }
 

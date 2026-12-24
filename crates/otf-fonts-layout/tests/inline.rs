@@ -650,7 +650,8 @@ fn bad_boxes_are_errors() {
     };
     #[allow(clippy::reversed_empty_ranges)]
     let ranges = [
-        (1..1, BoxProblem::Empty),
+        (2..2, BoxProblem::NotCharBoundary),
+        (5..5, BoxProblem::OutOfRange),
         (0..9, BoxProblem::OutOfRange),
         (2..1, BoxProblem::OutOfRange),
         (0..2, BoxProblem::NotCharBoundary),
@@ -675,7 +676,26 @@ fn bad_boxes_are_errors() {
             );
         }
     }
-    // Empty text has room for no box.
+    // An empty box that says it is in one that it is not in: too far away,
+    // itself, not there, later though empty, or around another box.
+    let at = |i: usize| InlineBox::new(i..i);
+    for (boxes, index, other) in [
+        (vec![InlineBox::new(0..1), at(2).inside(0)], 1, 0),
+        (vec![at(1).inside(0)], 0, 0),
+        (vec![at(1).inside(7)], 0, 7),
+        (vec![at(1).inside(1), at(1)], 0, 1),
+        (
+            vec![InlineBox::new(0..4), InlineBox::new(1..4), at(2).inside(0)],
+            2,
+            0,
+        ),
+    ] {
+        let problem = BoxProblem::NotInside { other };
+        let err = fail("abcd", &boxes);
+        assert_eq!(err, Error::InvalidBox { index, problem });
+        assert!(err.to_string().contains(&format!("inline box {other}")));
+    }
+    // Empty text has room only for an empty box.
     assert!(matches!(
         fail("", &[InlineBox::new(0..1)]),
         Error::InvalidBox {

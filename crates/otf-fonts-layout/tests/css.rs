@@ -14,8 +14,8 @@ use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_layout::{
-    Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, OverflowWrap, Span,
-    Style, layout, layout_spans,
+    Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineOptions,
+    OverflowWrap, Paragraph, Span, Style, layout, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -283,4 +283,175 @@ fn an_edge_before_a_line_break_takes_room() {
     };
     assert_eq!(of(36.0), "bb x|a");
     assert_eq!(of(33.0), "bb|x|a");
+}
+
+// ----- Empty inline boxes: CSS 2.1 §9.4.2, Text 3 §5.1 -----
+
+/// `<i style="padding: 0 5px"></i>` at `at`.
+fn empty(at: usize) -> InlineBox {
+    padded(at..at)
+}
+
+fn glyphs_at(line: &Line) -> Vec<i32> {
+    let glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
+    let mut at: Vec<i32> = glyphs.map(|g| g.x.round() as i32).collect();
+    at.sort_unstable();
+    at
+}
+
+/// An empty `<i style="padding: 0 5px"></i>` takes the room of its edges
+/// between its neighbours. Positions as in Chrome.
+#[test]
+fn an_empty_box_takes_the_room_of_its_edges() {
+    let options = LayoutOptions::new(20.0);
+    let of = |text: &str, at| laid(text, &[empty(at)], &options);
+    // `ab<i></i>b`
+    let block = of("abb", 2);
+    assert_eq!(rects(&block), [["0[18..28]"]]);
+    assert_eq!(glyphs_at(&block.lines[0]), [0, 10, 28]);
+    assert!(close(block.width, 36.0));
+    // `x<i></i>a`: `xa` does not join across the edges.
+    assert_eq!(glyphs_at(&of("xa", 1).lines[0]), [0, 19]);
+    // `ab <i></i>`: the space before it still goes.
+    assert_eq!(rects(&of("ab ", 3)), [["0[18..28]"]]);
+    // `<b>ab<i></i></b>b`: inside the box at its end.
+    let boxes = [padded(0..2), empty(2).inside(0)];
+    let block = laid("abb", &boxes, &options);
+    assert_eq!(rects(&block), [["0[0..38]", "1[23..33]"]]);
+    // `<b>ab</b><i></i>b`: the same ranges, outside.
+    let boxes = [padded(0..2), empty(2)];
+    let block = laid("abb", &boxes, &options);
+    assert_eq!(rects(&block), [["0[0..28]", "1[28..38]"]]);
+    // `<b><i></i>ab</b>`
+    let boxes = [padded(0..2), empty(0).inside(0)];
+    let block = laid("ab", &boxes, &options);
+    assert_eq!(rects(&block), [["0[0..38]", "1[5..15]"]]);
+}
+
+/// Without edges it has a place, and the text is shaped as without it.
+#[test]
+fn an_empty_box_without_edges_has_a_place() {
+    let options = LayoutOptions::new(20.0);
+    // `x<i></i>a`
+    let block = laid("xa", &[InlineBox::new(1..1)], &options);
+    let plain = laid("xa", &[], &options);
+    let ids = |b: &Layout| -> Vec<_> {
+        let runs = b.lines[0].runs.iter();
+        runs.flat_map(|r| &r.glyphs).map(|g| g.id).collect()
+    };
+    assert_eq!(ids(&block), ids(&plain));
+    assert_eq!(block.lines[0].boxes.len(), 1);
+    assert!(close(block.lines[0].boxes[0].width, 0.0));
+    assert!(close(block.width, plain.width));
+    // `ab<br><i></i>`, and `<i></i>` alone: it makes no line (CSS 2.1
+    // §9.4.2).
+    let one = laid("ab\n", &[InlineBox::new(3..3)], &options);
+    assert_eq!(one.lines.len(), 1);
+    assert!(one.lines[0].boxes.is_empty());
+    assert!(laid("", &[InlineBox::new(0..0)], &options).lines.is_empty());
+}
+
+/// No line breaks between an empty box and its neighbours: the boundary of a
+/// box is no break opportunity (CSS Text 3 §5.1). Lines as in Chrome.
+#[test]
+fn an_empty_box_stays_with_its_neighbours() {
+    let of = |text: &str, at: usize, width: f32, wrap: OverflowWrap| {
+        let options = LayoutOptions::new(20.0).width(width).overflow_wrap(wrap);
+        let block = laid(text, &[empty(at)], &options);
+        (contents(text, &block).join("|"), rects(&block))
+    };
+    let none: Vec<String> = vec![];
+    let first = |rect: &str| vec![vec![rect.to_owned()], none.clone()];
+    let normal = OverflowWrap::Normal;
+    // `ab <i></i>bb` in 30 and 36 pixels: the break is after the box.
+    for width in [30.0, 36.0] {
+        let lines = ("ab |bb".to_owned(), first("0[18..28]"));
+        let got = of("ab bb", 3, width, normal);
+        assert_eq!((got.0.replace("ab|", "ab |"), got.1), lines);
+    }
+    // `ab<i></i> bb` in 30 and 24 pixels.
+    for width in [30.0, 24.0] {
+        assert_eq!(of("ab bb", 2, width, normal).1, first("0[18..28]"));
+    }
+    // `ab-<i></i>bb`
+    assert_eq!(of("ab-bb", 3, 30.0, normal).1, first("0[26..36]"));
+    // `ab<i></i>bb` with `overflow-wrap: anywhere`: the box moves down with
+    // the letter before it.
+    let (lines, boxes) = of("abbb", 2, 17.0, OverflowWrap::Anywhere);
+    assert_eq!(lines, "a|b|bb");
+    assert_eq!(
+        boxes,
+        [none.clone(), vec!["0[8..18]".to_owned()], none.clone()]
+    );
+    // `bb ab<i></i>` in 42 pixels: "bb ab" is 40 wide, and the box makes it
+    // 50. The line must wrap at the space (§5); Chrome 159 lets it overflow.
+    assert_eq!(of("bb ab", 5, 42.0, normal).0, "bb|ab");
+}
+
+/// `white-space: pre`: after a line feed, an empty box with edges has a line,
+/// at the end of the text and alone in the block as well. As in Chrome.
+#[test]
+fn an_empty_box_after_a_line_break() {
+    let options = LayoutOptions::new(20.0);
+    let of = |text: &str, at| rects(&laid(text, &[empty(at)], &options));
+    let none: Vec<String> = vec![];
+    let own = vec!["0[0..10]".to_owned()];
+    // `ab⏎<i></i>`, `ab⏎<i></i>b`, `ab⏎<i></i>⏎b` and `ab<i></i>⏎b`
+    assert_eq!(of("ab\n", 3), [none.clone(), own.clone()]);
+    assert_eq!(of("ab\nb", 3), [none.clone(), own.clone()]);
+    assert_eq!(of("ab\n\nb", 3), [none.clone(), own.clone(), none.clone()]);
+    assert_eq!(of("ab\nb", 2), [vec!["0[18..28]".to_owned()], none]);
+
+    // `<i></i>` alone has the height of a line.
+    let block = laid("", &[empty(0)], &options);
+    assert_eq!(rects(&block), [own]);
+    assert!(close(block.width, 10.0));
+    let height = laid("a", &[], &options).height;
+    assert!(close(block.height, height));
+
+    // One line at a time: the next of the last is past the text.
+    let base = Style::new(stack(), 20.0);
+    let paragraph = Paragraph::new("", &base, &[], &[empty(0)], &options).unwrap();
+    let line = paragraph.line(0, &LineOptions::new(5.0)).unwrap().unwrap();
+    assert_eq!((line.line.range, line.next), (0..0, 1));
+    assert!(paragraph.line(1, &LineOptions::new(5.0)).unwrap().is_none());
+    assert!(paragraph.line(2, &LineOptions::new(5.0)).is_err());
+    assert!(close(paragraph.min_content_width().unwrap(), 10.0));
+    assert!(close(paragraph.max_content_width().unwrap(), 10.0));
+
+    // `<b>ab⏎<i></i></b>`: the box around it goes on to its line.
+    let boxes = [padded(0..3), empty(3).inside(0)];
+    let block = laid("ab\n", &boxes, &options);
+    assert_eq!(
+        rects(&block),
+        [vec!["0[0..23"], vec!["0 0..15]", "1[0..10]"]]
+    );
+}
+
+/// An empty box is at the bidi level of the text after it. As in Chrome.
+#[test]
+fn an_empty_box_among_right_to_left_text() {
+    let of = |text: &str, at: usize, rtl: bool| {
+        let mut options = LayoutOptions::new(20.0);
+        let direction = match rtl {
+            true => otf_fonts_shape::Direction::RightToLeft,
+            false => otf_fonts_shape::Direction::LeftToRight,
+        };
+        options.shape.direction = Some(direction);
+        let block = laid(text, &[empty(at)], &options.width(100.0));
+        let ends = block.lines[0].boxes[0].margin_box();
+        (ends.start, ends.end)
+    };
+    for (text, at, rtl, from, to) in [
+        ("אב", 4, false, 24.09, 34.09),
+        ("אב", 0, false, 24.09, 34.09),
+        ("אבג", 4, false, 7.48, 17.48),
+        ("אבab", 4, false, 24.09, 34.09),
+        ("abאב", 2, false, 42.09, 52.09),
+        ("אבג", 4, true, 65.91, 75.91),
+        ("ab", 2, true, 72.0, 82.0),
+    ] {
+        let got = of(text, at, rtl);
+        assert!(close(got.0, from) && close(got.1, to), "{text}: {got:?}");
+    }
 }

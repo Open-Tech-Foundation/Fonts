@@ -152,8 +152,10 @@ fn run(data: &[u8]) -> bool {
             break;
         };
         let line = &laid.line;
-        assert_eq!(line.range, at..laid.next, "lines must tile the text");
-        assert!(laid.next > at && text.is_char_boundary(laid.next));
+        // The next of a line with only empty boxes, after the text, is past it.
+        let end = laid.next.min(text.len());
+        assert_eq!(line.range, at..end, "lines must tile the text");
+        assert!(laid.next > at && text.is_char_boundary(end));
         assert!(line.content.end <= line.range.end);
         assert!(!laid.truncated || !options.wrap);
         assert!(line.width.is_finite() && line.height.is_finite());
@@ -192,7 +194,7 @@ fn run(data: &[u8]) -> bool {
             );
         }
     }
-    assert_eq!(at, text.len());
+    assert_eq!(at.min(text.len()), text.len());
 
     // The content widths are those of the block at no width and at any.
     let block_width = |options: LayoutOptions| {

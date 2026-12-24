@@ -97,6 +97,7 @@ fuzz_target!(|data: &[u8]| {
     let mut placed = 0;
     // How often each sliced box's start and end edge is placed.
     let mut seen = vec![[0; 2]; boxes.len()];
+    let mut pieces = vec![0; boxes.len()];
     let tame = boxes
         .iter()
         .all(|b| b.start.margin >= 0.0 && b.end.margin >= 0.0)
@@ -142,8 +143,17 @@ fuzz_target!(|data: &[u8]| {
                 .enumerate()
                 .filter(|(_, f)| f.index == i)
                 .collect();
+            // It is where some of its text shows, and not off its lines. Its
+            // spaces, its breaks and empty boxes can put it on others.
             let shown = b.range.start.max(line.content.start) < b.range.end.min(line.content.end);
-            assert_eq!(!on.is_empty(), shown, "box {i} on {:?}", line.content);
+            let touches = b.range.start <= line.range.end && b.range.end >= line.range.start;
+            assert!(
+                !on.is_empty() || !shown,
+                "box {i} not on {:?}",
+                line.content
+            );
+            assert!(on.is_empty() || touches, "box {i} on {:?}", line.content);
+            pieces[i] += on.len();
             let mut count = [0; 2];
             for edge in on.iter().flat_map(|(_, f)| f.edges()) {
                 let (n, want) = match edge.side {
@@ -155,7 +165,7 @@ fuzz_target!(|data: &[u8]| {
                 count[n] += 1;
             }
             match b.decoration_break {
-                DecorationBreak::Clone => assert_eq!(count, [usize::from(shown); 2]),
+                DecorationBreak::Clone => assert_eq!(count, [usize::from(!on.is_empty()); 2]),
                 DecorationBreak::Slice => {
                     seen[i][0] += count[0];
                     seen[i][1] += count[1];
@@ -188,8 +198,13 @@ fuzz_target!(|data: &[u8]| {
     }
     for (i, b) in boxes.iter().enumerate() {
         assert!(seen[i].iter().all(|&n| n <= 1), "edge placed twice");
-        let visible = text[b.range.clone()].contains(|c: char| !c.is_whitespace());
-        if b.decoration_break == DecorationBreak::Slice && visible && !block.truncated {
+        if block.truncated {
+            continue;
+        }
+        // Only an empty box without edges can have no line: after the text.
+        let bare = b.range.is_empty() && b.start.width() == 0.0 && b.end.width() == 0.0;
+        assert!(pieces[i] > 0 || bare, "box {i} is nowhere");
+        if b.decoration_break == DecorationBreak::Slice && pieces[i] > 0 {
             assert_eq!(seen[i], [1; 2], "edges of box {i} placed once");
         }
     }

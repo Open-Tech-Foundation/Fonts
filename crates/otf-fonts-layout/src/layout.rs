@@ -407,7 +407,9 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
 /// that shows some of it, a line cut by the ellipsis included. An empty line
 /// inside a box shows a piece of it, too; a line where only spaces at the
 /// start or end of the box fall does not. [`Line::boxes`] gives every box on
-/// each line, ready to paint.
+/// each line, ready to paint. An empty box with edges has a line even where
+/// there is no text for one: in empty text, and after a hard break that ends
+/// the text. That line's range is empty.
 ///
 /// For lines that differ in width, such as beside a float, take them one at a
 /// time from a [`Paragraph`], which this is a loop over.
@@ -452,15 +454,14 @@ pub(crate) struct LineRun {
 }
 
 impl LineRun {
-    /// The place, at byte `at`, of the line's box `index`, at the level of the
-    /// paragraph.
-    pub fn of_box(index: usize, at: usize, direction: Direction) -> Self {
+    /// The place, at byte `at` and a bidi level, of the line's box `index`.
+    pub fn of_box(index: usize, at: usize, level: u8) -> Self {
         Self {
             kind: RunKind::Box(index),
             span: None,
             group: usize::MAX,
             font: 0,
-            level: u8::from(direction == Direction::RightToLeft),
+            level,
             range: at..at,
             glyphs: Vec::new(),
         }
@@ -971,8 +972,11 @@ pub(crate) fn place_line(
     };
 
     // Vertical metrics: an empty line takes the style of the span it
-    // starts in.
-    let empty_span = prep.span_at(plan.range.start);
+    // starts in, and one after the text only the base style.
+    let empty_span = match plan.range.is_empty() {
+        true => usize::MAX,
+        false => prep.span_at(plan.range.start),
+    };
     let metrics = line_boxes(&runs, empty_span, prep, fonts);
     let height = metrics.line.above + metrics.line.below;
     let baseline = plan.top + metrics.line.above;

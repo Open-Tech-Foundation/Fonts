@@ -112,6 +112,10 @@ for line in &block.lines {
 
 The positions are horizontal; the height comes from the box's own font.
 
+A box may be empty, such as a padded `<span></span>`: `InlineBox::new(4..4)`
+takes the room of its edges there. At the edge of another box it is outside
+it, unless `.inside(index)` puts it in the box at that index of the list.
+
 ### One line at a time
 
 `Paragraph` prepares a text once and lays out each line in a width of its

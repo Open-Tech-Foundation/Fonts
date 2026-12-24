@@ -27,6 +27,12 @@ versioning: [SemVer](https://semver.org/).
   `BreakWord`.
 - **otf-fonts-layout:** `LayoutOptions::indent` (CSS `text-indent`) puts
   space before the first line of the text.
+- **otf-fonts-layout:** an `InlineBox` may have an empty range, for a padded
+  `<span></span>`: it takes the room of its edges, and no line breaks between
+  it and the text before it (CSS 2.1 §9.4.2, CSS Text 3 §5.1, D40).
+  `InlineBox::inside` puts one at the start or the end of another box inside
+  that box. After a hard break at the end of the text, and in empty text, an
+  empty box with edges has a line of its own.
 - **otf-fonts-layout:** `Error::InvalidPosition`, for a line asked for past
   the end of the text or inside a character.
 - **otf-fonts-shape:** `ShapedParagraph` shapes a paragraph once and gives
@@ -36,6 +42,9 @@ versioning: [SemVer](https://semver.org/).
   `OverflowWrap` and `ShapedParagraph`.
 
 ### Changed
+- **otf-fonts-layout (breaking):** `BoxProblem::Empty` is gone, as empty boxes
+  are laid out. `BoxProblem::NotInside` is new, for a box that says it is
+  inside one that it is not in.
 - **otf-fonts-layout, otf-fonts (breaking):** `LayoutOptions::overflow_wrap`
   is an `OverflowWrap` instead of a `bool`, with the values of CSS Text 3:
   `Normal`, `Anywhere` and `BreakWord` (D40). Write `Normal` for `false`,

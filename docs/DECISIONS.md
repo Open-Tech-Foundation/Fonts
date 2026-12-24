@@ -1379,6 +1379,16 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   at the paragraph's level. This gives the pieces of Chrome's
   `getClientRects`, on empty lines too. `tsr compare` puts no boxes where
   this moves them.
+- **Empty boxes** stay with the character before them, or, after a hard break
+  or at the start of the text or of the box around them, with what follows.
+  A box boundary is no place to break (CSS Text 3 §5.1), and this puts each on
+  the line where Chrome has it, at the bidi level of the text that follows. A
+  range does not say on which side of another box's edge an empty box is, so
+  `inside` does, and it is outside by default. One with edges makes a line
+  where there is no text for one, and one without does not (CSS 2.1 §9.4.2);
+  that line starts at the end of the text, and its `next` is one past it. In
+  one case Chrome 159 differs: in `bb ab<i></i>` where only the box does not
+  fit, it lets the line overflow, though §5 has it wrap at the space, as here.
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as
