@@ -478,3 +478,177 @@ fn a_paragraph_is_shared_across_threads() {
         }
     });
 }
+
+// ----- Content widths -----
+
+/// The min- and max-content widths, checked against the block laid out at
+/// width 0 and without a width.
+fn content_widths(
+    text: &str,
+    base: &Style<'_>,
+    spans: &[Span<'_>],
+    boxes: &[InlineBox],
+    options: &LayoutOptions,
+) -> (f32, f32) {
+    let p = Paragraph::new(text, base, spans, boxes, options).unwrap();
+    let (min, max) = (
+        p.min_content_width().unwrap(),
+        p.max_content_width().unwrap(),
+    );
+    let block = |options: &LayoutOptions| layout_spans(text, base, spans, boxes, options).unwrap();
+    assert_eq!(min, block(&options.clone().width(0.0)).width, "{text:?}");
+    let widest = block(options);
+    assert_eq!(max, widest.width, "{text:?}");
+    // In them nothing overflows, and nothing wraps.
+    let narrow = block(&options.clone().width(min));
+    assert!(narrow.width <= min + 0.01, "{text:?}");
+    let wide = block(&options.clone().width(max));
+    assert_eq!(wide.lines.len(), widest.lines.len(), "{text:?}");
+    (min, max)
+}
+
+/// [`content_widths`] of text in the base style.
+fn plain_widths(text: &str, boxes: &[InlineBox], options: &LayoutOptions) -> (f32, f32) {
+    let spans = [Span::text(0..text.len(), base())];
+    content_widths(text, &base(), &spans, boxes, options)
+}
+
+/// The width of `text` alone on a line.
+fn width_of(text: &str) -> f32 {
+    let p = paragraph(text, &[], &LayoutOptions::new(16.0));
+    let laid = p.line(0, &LineOptions::default()).unwrap();
+    laid.unwrap().line.width
+}
+
+/// Breaks only where `word_break` says.
+fn whole_words() -> LayoutOptions {
+    let mut options = LayoutOptions::new(16.0);
+    options.overflow_wrap = false;
+    options
+}
+
+#[test]
+fn content_widths_are_the_widest_word_and_line() {
+    let text = "The office waffled\nover fjords, slowly ";
+    let (min, max) = plain_widths(text, &[], &whole_words());
+    assert!(close(min, width_of("waffled")));
+    // The space at the end hangs.
+    assert!(close(max, width_of("over fjords, slowly")));
+    // Where a word may break anywhere, the widest letter is enough.
+    let (min, _) = plain_widths(text, &[], &LayoutOptions::new(16.0));
+    assert!(close(min, width_of("w")));
+    for text in [LATIN, MIXED, "مستشفيات السلام", "שלום עולם", "a\u{a0}b c"] {
+        plain_widths(text, &[], &whole_words());
+        plain_widths(text, &[], &LayoutOptions::new(16.0));
+    }
+    let empty = Paragraph::new("", &base(), &[], &[], &LayoutOptions::new(16.0)).unwrap();
+    assert_eq!(empty.min_content_width(), Ok(0.0));
+    assert_eq!(empty.max_content_width(), Ok(0.0));
+}
+
+#[test]
+fn content_widths_without_wrapping_are_the_same() {
+    let text = "one two three";
+    let p = paragraph(text, &[], &LayoutOptions::new(16.0).no_wrap("…"));
+    assert!(close(p.min_content_width().unwrap(), width_of(text)));
+    assert_eq!(p.min_content_width(), p.max_content_width());
+    // The most lines are for `layout`.
+    let options = whole_words().max_lines(1, "…");
+    let p = paragraph("a waffled", &[], &options);
+    assert!(close(p.min_content_width().unwrap(), width_of("waffled")));
+}
+
+#[test]
+fn content_widths_follow_word_break() {
+    let path = format!(
+        "{}/../../corpus/fonts/NotoSansJP-Subset.otf",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let font = Font::from_bytes(std::fs::read(path).unwrap().into(), 0).unwrap();
+    let japanese = [Shaper::new(&font, &Variations::new()).unwrap()];
+    let base = Style::new(&japanese, 20.0);
+    // Every character is an em wide.
+    let text = "日本語の漢字、かな";
+    let spans = [Span::text(0..text.len(), base)];
+    let em = |word_break, overflow_wrap| {
+        let mut options = whole_words().word_break(word_break);
+        options.overflow_wrap = overflow_wrap;
+        let (min, max) = content_widths(text, &base, &spans, &[], &options);
+        assert!(close(max, 9.0 * 20.0));
+        min / 20.0
+    };
+    // Between any two, but not before the comma.
+    assert!(close(em(WordBreak::Normal, false), 2.0));
+    // Only after it.
+    assert!(close(em(WordBreak::KeepAll, false), 7.0));
+    assert!(close(em(WordBreak::KeepAll, true), 1.0));
+
+    let words = |b| plain_widths("waffled on", &[], &whole_words().word_break(b)).0;
+    assert!(close(words(WordBreak::BreakAll), width_of("w")));
+    assert!(close(words(WordBreak::KeepAll), width_of("waffled")));
+    assert!(close(words(WordBreak::Normal), width_of("waffled")));
+}
+
+#[test]
+fn content_widths_count_the_edges_on_each_line() {
+    let text = "aa bbbb cc";
+    let side = |padding| InlineEdge::new(0.0, 1.0, padding);
+    let boxed = |mode| {
+        let outer = InlineBox::new(0..text.len()).edges(side(4.0), side(9.0));
+        let inner = InlineBox::new(3..10).edges(side(2.0), side(2.0));
+        [outer.decoration_break(mode), inner]
+    };
+    let edges = 5.0 + 10.0;
+    // Both edges of the clone on every line, with the inner box's first.
+    let (min, max) = plain_widths(text, &boxed(DecorationBreak::Clone), &whole_words());
+    assert!(close(min, width_of("bbbb") + edges + 3.0));
+    assert!(close(max, width_of(text) + edges + 6.0));
+    // Once: the widest word has one edge of the inner box.
+    let (min, same) = plain_widths(text, &boxed(DecorationBreak::Slice), &whole_words());
+    let first = width_of("aa") + 5.0;
+    let last = width_of("cc") + 10.0 + 3.0;
+    assert!(close(min, first.max(width_of("bbbb") + 3.0).max(last)));
+    assert_eq!(same, max);
+}
+
+#[test]
+fn content_widths_count_the_indent_on_the_first_line() {
+    let text = "ab waffled";
+    let widths = |indent| plain_widths(text, &[], &whole_words().indent(indent));
+    let (min, max) = widths(0.0);
+    assert!(close(min, width_of("waffled")));
+    // Too small to matter to the short first word, then not.
+    assert_eq!(widths(5.0).0, min);
+    let (wide, wide_max) = widths(100.0);
+    assert!(close(wide, width_of("ab") + 100.0));
+    assert!(close(wide_max, max + 100.0));
+    // Room for the first word before the edge.
+    let (hanging, hanging_max) = widths(-40.0);
+    assert_eq!(hanging, min);
+    assert!(close(hanging_max, max - 40.0));
+    // Right to left the same.
+    let hebrew = "של עולמות";
+    let (min, max) = plain_widths(hebrew, &[], &whole_words().indent(100.0));
+    assert!(close(min, width_of("של") + 100.0));
+    assert!(close(max, width_of(hebrew) + 100.0));
+}
+
+#[test]
+fn content_widths_count_objects_and_styles() {
+    let text = "a \u{fffc} big";
+    let big = Style::new(stack(), 40.0);
+    let spans = [
+        Span::text(0..2, base()),
+        Span::atom(2..5, Atom::new(33.0, 10.0, 0.0)),
+        Span::text(5..6, base()),
+        Span::text(6..9, big),
+    ];
+    let widths = |options: &LayoutOptions| content_widths(text, &base(), &spans, &[], options);
+    let (min, max) = widths(&whole_words());
+    let word = width_of("big") * 2.5;
+    assert!(close(min, word));
+    let space = width_of("a a") - 2.0 * width_of("a");
+    assert!(close(max, width_of("a") + 2.0 * space + 33.0 + word));
+    // An object is never divided.
+    assert!(close(widths(&LayoutOptions::new(16.0)).0, 33.0));
+}

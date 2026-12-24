@@ -7,7 +7,8 @@
 //! separator, so that short inputs give lines of many scripts.
 //!
 //! The lines must tile the text whatever their widths; trying a line again
-//! must change nothing; with one width they must be those of `layout_spans`;
+//! must change nothing; with one width they must be those of `layout_spans`,
+//! as must the content widths;
 //! and the glyphs of each, mostly taken from the whole paragraph, must be
 //! those of shaping the line itself. An input counts as reaching the target
 //! if it gave three lines in at least two widths.
@@ -186,6 +187,18 @@ fn run(data: &[u8]) -> bool {
         }
     }
     assert_eq!(at, text.len());
+
+    // The content widths are those of the block at no width and at any.
+    let block_width = |options: LayoutOptions| {
+        let block = layout_spans(&text, &base, &spans, &boxes, &options);
+        block.unwrap().width
+    };
+    let max = paragraph.max_content_width().unwrap();
+    assert_eq!(max, block_width(options.clone()));
+    if options.wrap {
+        let min = paragraph.min_content_width().unwrap();
+        assert_eq!(min, block_width(options.clone().width(0.0)));
+    }
 
     // In one width, from any thread or order, the lines of the whole block.
     let width = width_of(widths[0]);

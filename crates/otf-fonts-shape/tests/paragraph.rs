@@ -107,6 +107,36 @@ fn segments_shape_apart_in_lines_too() {
     check("السلام عليكم", &[4, 13], &stack(), &ShapeOptions::new(9.0));
 }
 
+/// A font whose rules reach over 24 letters, and apply only where a line
+/// starts or ends inside a ligature (`scripts/make-context-test-font.py`).
+#[test]
+fn a_rule_may_reach_any_distance_from_the_break() {
+    let stack = [load("corpus/fonts/LongContext-Test.ttf")];
+    let options = ShapeOptions::new(1000.0);
+    let far = "b".repeat(24);
+    let text = format!("b xa{far}b {far}bay b");
+    let bidi = BidiParagraphs::new(&text, None);
+    let segment = |r: Range<usize>| [Segment::new(r, &stack, &options)];
+    let all = 0..text.len();
+    let whole = ShapedParagraph::new(&text, all.clone(), &bidi, &segment(all)).unwrap();
+    // The advance of the `a` at byte `at`: 500, or 700 and 800 by the rules.
+    let a = |line: Range<usize>, at: usize| {
+        let line = whole
+            .line(&text, line.clone(), &bidi, &segment(line))
+            .unwrap();
+        let glyphs = &line.runs[0].glyphs;
+        let glyph = glyphs.iter().find(|g| g.cluster as usize == at).unwrap();
+        glyph.x_advance
+    };
+    let (first, last) = (3, text.len() - 4);
+    assert_eq!(&text[first..first + 1], "a");
+    assert_eq!(&text[last..last + 2], "ay");
+    assert_eq!(a(first..text.len(), first), 700.0, "24 letters after it");
+    assert_eq!(a(first..first + 24, first), 500.0, "23 on the line");
+    assert_eq!(a(0..last + 1, last), 800.0, "24 letters before it");
+    check(&text, &[], &stack, &options);
+}
+
 /// The fonts of the external corpus (`tsr corpus:fetch`): more scripts, and
 /// longer rules.
 #[test]

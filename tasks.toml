@@ -103,6 +103,11 @@ run = "./scripts/check-clean-tree.sh"
 [tasks.bench]
 run = "cargo bench -p otf-fonts-layout --bench lines"
 
+# Random paragraphs laid out by the working tree and by the published 0.9.1,
+# compared to the bit (D40). Downloads the release from crates.io.
+[tasks.compare]
+run = "cargo run --release --manifest-path compare/Cargo.toml"
+
 # A short run per target: a regression gate, not a discovery campaign. Needs
 # cargo-fuzz and nightly.
 [tasks.fuzz]
@@ -110,6 +115,6 @@ run = "./scripts/fuzz.sh"
 
 # What a pull request must pass, needing nothing beyond a Rust toolchain.
 # `msrv`, `deny`, `fonttools`, `harfbuzz`, `subset`, `pdf-cff`, `apple-emoji`, `woff` and `fuzz` need extra tools or
-# downloads and run as their own CI jobs.
+# downloads and run as their own CI jobs. `compare` and `bench` are run by hand.
 [tasks.ci]
 deps = ["fmt", "clippy", "readmes", "test", "test:features", "test:doc", "doc"]

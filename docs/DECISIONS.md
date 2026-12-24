@@ -1325,41 +1325,49 @@ line may have to be laid out twice. `layout_spans` has one width for all.
 - **One implementation.** `layout` and `layout_spans` prepare a `Paragraph`
   and loop over the same function; only alignment waits for the last line
   when there is no width, as it needs the widest. Their output is the same to
-  the bit: some 190,000 random texts (5.3 million lines, nine fonts, random
-  styles, boxes and options) were laid out by 0.9.1 and by this and compared
-  whole. No golden moved.
+  the bit: `tsr compare` (`compare/`) lays out random texts, styles, boxes
+  and options with the published 0.9.1 and with this, and compares them
+  whole: 180,000 texts and 5.4 million lines in 45 seconds. No golden moved.
 - **Reusing glyphs** (`ShapedParagraph` in `otf-fonts-shape`). Until now each
   line was shaped whole after breaking. Now a line is still split into runs
   anew, since where it ends decides its levels (rule L1) and the script of
   punctuation at its start, but a run's glyphs are copied from the
   paragraph's.
-  - Where the shaper says a break is safe (`unsafe_to_break` not set), which
-    is nearly every space, nothing is shaped. Otherwise the text from the
-    line's end to the first safe place inside it is.
-  - HarfBuzz says where a text can be cut, not where parts of two texts can
-    be joined. Its `UNSAFE_TO_CONCAT` flag, meant for that, also counts
-    rules that were tried and did not apply; in Noto Sans, which kerns the
-    space, it is on nearly every letter, and every line would be shaped
-    whole. So the new end is shaped at least 16 bytes past the join, and
-    must match the paragraph's glyphs there; if not, the join moves further
-    in, and at last the run is shaped whole.
-  - What that cannot see is a rule reaching over the join and those 16 bytes
-    that applies only because of where the line ends. None was found: tests
-    compare every possible line of texts in eight scripts with shaping it
-    whole.
+  - Where the shaper says a break is safe at both of the run's ends
+    (`unsafe_to_break` not set), as at nearly every space, nothing is
+    shaped. Otherwise the line's whole run is, with the text around it as
+    context, just as when shaping the line alone.
+  - Shaping only from the end to the first safe place inside the line would
+    be less work, but is not exact. HarfBuzz says where a text can be cut,
+    not where parts of two texts can be joined. Its `UNSAFE_TO_CONCAT` flag,
+    meant for that, also counts rules that were tried and did not apply; in
+    Noto Sans, which kerns the space, it is on nearly every letter. A first
+    version checked instead that the 16 bytes past the join matched the
+    paragraph's glyphs. A rule that reaches further and applies only because
+    of where the line ends got past it: `corpus/fonts/LongContext-Test.ttf`
+    (`scripts/make-context-test-font.py`) has two, over 24 letters.
   - A run the paragraph does not have, such as a line of only digits out of
     Arabic text, is shaped whole. That is never more than the line.
 - **Cost.** A line costs by its own length and, for finding places, the
   logarithm of the paragraph's. In `cargo bench -p otf-fonts-layout`, a line
-  takes 4 to 11 microseconds, and a paragraph a thousand times longer adds
-  up to two thirds, from caches. `Boxes::on` finds the boxes of any line by the
-  box around each, where `layout_spans` used to sweep down the lines.
+  takes 4 to 15 microseconds, and a paragraph a thousand times longer adds
+  up to a fifth, from caches. Shaping whole runs in place of the 16-byte check
+  changed nothing for lines broken between words. For lines broken inside
+  words (`break-all`) it costs up to 8% more in Latin and 30% in Arabic, and
+  for Arabic lines of some 200 letters 50%. `Boxes::on` finds the boxes of
+  any line by the box around each, where `layout_spans` used to sweep down
+  the lines.
+- **Content widths.** `min_content_width` and `max_content_width` are the
+  widest line at width 0 and at no width, by the same function as `line`, so
+  they cannot differ from the layout. They count the indent and box edges as
+  the lines do, and are not kept. `overflow_wrap` counts in the smallest, as
+  CSS `anywhere`; `break-word`, which does not, needs a paragraph without it.
 - **Tests:** `tests/lines.rs` in `otf-fonts-layout`: widths that change by
   line, and equal ones against `layout_spans`; trying again narrower;
   right-to-left and mixed text; joined Arabic and a ligature at a break;
   cloned and sliced boxes; an ellipsis on a chosen line; no width at all;
-  indents; threads. `tests/paragraph.rs` in `otf-fonts-shape` compares every
-  cut with shaping it whole, and a unit test counts the bytes shaped again.
+  indents; threads; content widths. `tests/paragraph.rs` in `otf-fonts-shape` compares every
+  cut with shaping it whole, in the long-context font too, and a unit test counts the bytes shaped again.
   The `lines` fuzz target gives each line a random width, tries it narrower,
   and compares its glyphs with shaping it whole. It reports how many inputs
   gave three lines in two widths, and `scripts/fuzz.sh` fails it under 20%;

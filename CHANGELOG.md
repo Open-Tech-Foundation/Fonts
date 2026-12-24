@@ -16,15 +16,20 @@ versioning: [SemVer](https://semver.org/).
   width and again in another. It is broken, reordered, aligned, justified
   and given its boxes, height and, if it is the last there is room for,
   ellipsis as in `layout_spans`; `LineLayout` has it with where the next
-  line starts. Its glyphs come from the paragraph's: only text at its ends
-  is shaped again, where a break changes it. A paragraph can be shared
-  across threads.
+  line starts. Its glyphs come from the paragraph's; it is shaped again
+  only if it starts or ends where a break changes the shaping. A paragraph
+  can be shared across threads.
+- **otf-fonts-layout:** `Paragraph::min_content_width` and
+  `Paragraph::max_content_width` (CSS min-content and max-content): the
+  widest piece that no line break divides, and the widest line between hard
+  breaks, with the edges of inline boxes and the indent.
 - **otf-fonts-layout:** `LayoutOptions::indent` (CSS `text-indent`) puts
   space before the first line of the text.
 - **otf-fonts-layout:** `Error::InvalidPosition`, for a line asked for past
   the end of the text or inside a character.
 - **otf-fonts-shape:** `ShapedParagraph` shapes a paragraph once and gives
-  its lines as `shape_segments` would, without shaping them whole (D40).
+  its lines as `shape_segments` would, shaping again only those cut where
+  shaping is not safe to break (D40).
 - **otf-fonts:** re-exports `Paragraph`, `LineOptions`, `LineLayout` and
   `ShapedParagraph`.
 

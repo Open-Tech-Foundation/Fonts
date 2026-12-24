@@ -1,0 +1,21 @@
+[package]
+name = "otf-fonts-compare"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+# Its own workspace: it builds a published release beside the working tree.
+[workspace]
+
+[dependencies]
+new-core = { package = "otf-fonts-core", path = "../crates/otf-fonts-core" }
+new-shape = { package = "otf-fonts-shape", path = "../crates/otf-fonts-shape" }
+new-layout = { package = "otf-fonts-layout", path = "../crates/otf-fonts-layout" }
+# The last release that shaped every line whole (D40). Move it on when a
+# release changes the output on purpose.
+old-core = { package = "otf-fonts-core", version = "=0.9.1" }
+old-shape = { package = "otf-fonts-shape", version = "=0.9.1" }
+old-layout = { package = "otf-fonts-layout", version = "=0.9.1" }
+
+[profile.release]
+debug-assertions = true

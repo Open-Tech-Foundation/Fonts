@@ -191,7 +191,7 @@ pub fn shape_segments(
     segments: &[Segment<'_>],
 ) -> Result<ShapedText, Error> {
     itemize_segments(text, line, bidi, segments, |item, shaper, options| {
-        shape_item(text, item.range.clone(), item, shaper, options)
+        shape_item(text, item, shaper, options)
     })
 }
 

@@ -33,8 +33,8 @@ const EPSILON: f32 = 1e-3;
 /// threads at once.
 ///
 /// A line costs the same in a paragraph of any length. Its glyphs come from
-/// the paragraph's; only text at its ends is shaped again, where a break
-/// changes how it shapes (joined Arabic, a ligature, kerning).
+/// the paragraph's; it is shaped again only if it starts or ends where a
+/// break changes how text shapes (joined Arabic, a ligature, kerning).
 ///
 /// ```
 /// # fn beside_a_float(
@@ -263,6 +263,49 @@ impl<'a> Paragraph<'a> {
         let width = options.width.unwrap_or(laid.line.width + self.indent(at));
         self.align(&mut laid.line, width, options.x);
         Ok(Some(laid))
+    }
+
+    /// The smallest width that holds the text (CSS's min-content size): the
+    /// width of its widest piece that no line break divides, as set on a line
+    /// of its own, with the edges of the inline boxes that are on that line
+    /// and, for the first, the indent. It is the width of the block laid out
+    /// at width 0, with no limit on lines.
+    ///
+    /// Where lines may break is as [`LayoutOptions`] says: `word_break`, and
+    /// with `overflow_wrap` between any two grapheme clusters, so that the
+    /// widest cluster decides (CSS `overflow-wrap: anywhere`; for
+    /// `break-word`, which leaves the min-content size alone, take it from a
+    /// paragraph without `overflow_wrap`). Without `wrap` there are only hard
+    /// breaks, and this is [`max_content_width`](Self::max_content_width).
+    ///
+    /// This lays out every piece, so keep the result.
+    pub fn min_content_width(&self) -> Result<f32, Error> {
+        self.widest_line(self.options.wrap.then_some(0.0))
+    }
+
+    /// The width of the text without wrapping (CSS's max-content size): of
+    /// its widest line between hard breaks, with the edges of inline boxes
+    /// and, for the first, the indent. It is the width of the block laid out
+    /// without a width, with no limit on lines.
+    ///
+    /// This lays out every line, so keep the result.
+    pub fn max_content_width(&self) -> Result<f32, Error> {
+        self.widest_line(None)
+    }
+
+    /// The width of the block with every line in `width`, as
+    /// [`Layout::width`].
+    fn widest_line(&self, width: Option<f32>) -> Result<f32, Error> {
+        let options = LineOptions {
+            width,
+            ..LineOptions::default()
+        };
+        let (mut at, mut widest) = (0, 0.0f32);
+        while let Some(laid) = self.compose(at, &options)? {
+            widest = widest.max(laid.line.width + self.indent(at));
+            at = laid.next;
+        }
+        Ok(widest)
     }
 
     /// Every line, in the width and the most lines of the options.

@@ -17,9 +17,11 @@ use otf_fonts_layout::{
 use otf_fonts_shape::Shaper;
 
 const SIZES: [usize; 4] = [1_000, 10_000, 100_000, 1_000_000];
-/// Lines timed together, and how often; the fastest counts.
-const LINES: usize = 200;
-const ROUNDS: usize = 25;
+/// Places timed together with the lines that follow from each, so that lines
+/// start where others end, and how often; the fastest counts.
+const PLACES: usize = 50;
+const LINES: usize = 4;
+const ROUNDS: usize = 50;
 
 fn load(path: &str) -> Shaper {
     let path = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
@@ -45,6 +47,7 @@ fn main() {
         ("Latin", latin, WordBreak::Normal),
         ("Arabic", arabic, WordBreak::Normal),
         ("mixed, styled, in boxes", &mixed, WordBreak::Normal),
+        ("Latin, broken in words", latin, WordBreak::BreakAll),
         ("Arabic, broken in words", arabic, WordBreak::BreakAll),
     ] {
         let styled = name.starts_with("mixed");
@@ -74,17 +77,20 @@ fn main() {
             }
             let p = Paragraph::new(&text, &base, &spans, &boxes, &options).unwrap();
             // From all over the text, so that the end counts too.
-            let places: Vec<usize> = (0..LINES)
+            let places: Vec<usize> = (0..PLACES)
                 .map(|i| starts[i * 7919 % starts.len()])
-                .filter(|&at| at + 400 < text.len())
+                .filter(|&at| at + 100 * LINES < text.len())
                 .collect();
             let time = |_| {
                 let start = Instant::now();
                 for (i, &at) in places.iter().enumerate() {
                     let options = LineOptions::new(250.0 + (i % 5) as f32 * 30.0);
-                    std::hint::black_box(p.line(at, &options).unwrap());
+                    let mut at = at;
+                    for _ in 0..LINES {
+                        at = p.line(at, &options).unwrap().unwrap().next;
+                    }
                 }
-                start.elapsed().as_secs_f64() * 1e6 / places.len() as f64
+                start.elapsed().as_secs_f64() * 1e6 / (places.len() * LINES) as f64
             };
             costs.push((0..ROUNDS).map(time).fold(f64::INFINITY, f64::min));
         }

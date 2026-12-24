@@ -141,8 +141,12 @@ while let Some(laid) = paragraph.line(at, &LineOptions::new(width).at(x, top))? 
 ```
 
 A line costs the same in a paragraph of any length: its glyphs come from the
-paragraph's, and only text at its ends is shaped again, where the break
-changes it.
+paragraph's, and it is shaped again only if it starts or ends where a break
+changes the shaping.
+
+`Paragraph::min_content_width` and `Paragraph::max_content_width` give the
+widest piece that no line break divides, and the widest line without
+wrapping, for sizing a box to its text.
 
 ### Language
 
@@ -166,7 +170,7 @@ let spans = [
 | --- | --- |
 | `layout` | Lay out text across a font stack, in one style |
 | `layout_spans`, `Span`, `Style`, `Atom` | Lay out a paragraph of mixed styles and inline objects; spans tile the text and carry a caller's tag |
-| `Paragraph`, `LineOptions`, `LineLayout` | Prepare a paragraph once, then lay out any line of it in any width |
+| `Paragraph`, `LineOptions`, `LineLayout` | Prepare a paragraph once, then lay out any line of it in any width; its smallest and largest widths |
 | `LayoutOptions` | Size and shaping, width, alignment, first line's indent, line height, line limit, ellipsis, wrapping, `word_break`, `overflow_wrap`, tab size |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
