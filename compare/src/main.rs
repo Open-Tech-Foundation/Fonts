@@ -143,12 +143,27 @@ pub struct SeenLine {
     end: usize,
     /// It is wider than the width it was given.
     overflows: bool,
+    /// There is a width, and it is no wider.
+    fits: bool,
     ellipsis: bool,
+    /// It shows no text, and is not just a line break.
+    blank: bool,
     tabs: bool,
     all: String,
 }
 
-/// Whether two blocks are the same: `Ok(false)` if they differ as they should.
+/// How two blocks compare.
+#[derive(PartialEq)]
+enum Compared {
+    Same,
+    /// They differ as they should.
+    Fixed,
+    /// A line holds more text, and fits: 0.9.1 summed the widths of a long
+    /// text with less precision, to about a thousandth. This must be rare.
+    Longer,
+}
+
+/// Compares two blocks; an error if they differ in what they should not.
 ///
 /// These differences are meant, as lines are now fitted as they are drawn:
 ///
@@ -156,7 +171,8 @@ pub struct SeenLine {
 ///   shape at the end of the line, or by a tab. Such a line must be shorter.
 /// - It cut a line that fits with an ellipsis, by taking its tabs for wider
 ///   than they are. Such a line must have no ellipsis.
-fn compare(new: &Seen, old: &Seen) -> Result<bool, String> {
+/// - On a line with only spaces it left out the boxes they are in.
+fn compare(new: &Seen, old: &Seen) -> Result<Compared, String> {
     for (i, a) in new.lines.iter().enumerate() {
         let Some(b) = old.lines.get(i) else {
             return Err(format!("line {i} is new: {}", a.all));
@@ -167,8 +183,15 @@ fn compare(new: &Seen, old: &Seen) -> Result<bool, String> {
             let uncut = a.end == b.end && b.ellipsis && !a.ellipsis && !a.overflows;
             // How much it overflowed before the ellipsis is not known.
             let cut = a.end < b.end && a.ellipsis && b.ellipsis;
+            if a.end > b.end && a.fits {
+                return Ok(Compared::Longer);
+            }
+            // Spaces alone on a line, by its width.
+            if a.blank && b.blank && a.end == b.end {
+                return Ok(Compared::Fixed);
+            }
             if (b.overflows && shorter) || cut || (uncut && b.tabs) {
-                return Ok(false);
+                return Ok(Compared::Fixed);
             }
             return Err(different(&a.all, &b.all));
         }
@@ -176,7 +199,7 @@ fn compare(new: &Seen, old: &Seen) -> Result<bool, String> {
     if new.rest != old.rest || new.lines.len() != old.lines.len() {
         return Err(different(&new.rest, &old.rest));
     }
-    Ok(true)
+    Ok(Compared::Same)
 }
 
 /// The text around the first difference.
@@ -193,12 +216,21 @@ fn different(new: &str, old: &str) -> String {
     format!("new: {}\nold: {}", around(new), around(old))
 }
 
+/// A box over this text has moved since 0.9.1, so none is put there: it has a
+/// line with only a break or spaces of the box, and that is now a piece of
+/// it.
+fn changed(text: &str) -> bool {
+    let text = text.strip_suffix(['\n', '\u{2029}']).unwrap_or(text);
+    let mut lines = text.split(['\n', '\u{2029}']);
+    lines.any(|line| line.trim().is_empty())
+}
+
 /// The same code for each version of the crates, whose types differ. In
 /// 0.9.1 `overflow_wrap` was a `bool`; its `true` is now `Anywhere`.
 macro_rules! version {
     ($name:ident, $core:ident, $shape:ident, $layout:ident, $normal:expr, $anywhere:expr, $old:expr) => {
         mod $name {
-            use super::{ROOT, Random, STACKS, Seen, SeenLine};
+            use super::{ROOT, Random, STACKS, Seen, SeenLine, changed};
             use $core::{Font, Tag, Variations};
             use $layout::*;
             use $shape::{Direction, Feature, Shaper};
@@ -264,7 +296,7 @@ macro_rules! version {
                         (o.start < a && a < o.end && o.end < b)
                             || (a < o.start && o.start < b && b < o.end)
                     };
-                    if a == b || out.iter().any(crosses) {
+                    if a == b || out.iter().any(crosses) || changed(&text[a..b]) {
                         continue;
                     }
                     let mut edge = || match r.below(3) {
@@ -358,7 +390,10 @@ macro_rules! version {
                 let line = |line: &Line| SeenLine {
                     end: line.range.end,
                     overflows: options.width.is_some_and(|w| line.width > w + 0.001),
+                    fits: options.width.is_some_and(|w| line.width <= w + 0.001),
                     ellipsis: line.ellipsis,
+                    blank: line.content.is_empty()
+                        && !text[line.range.clone()].starts_with(['\n', '\u{2029}']),
                     tabs: text[line.range.clone()].contains('\t'),
                     all: format!("{line:?}"),
                 };
@@ -430,11 +465,12 @@ fn main() {
     let seed = args.next().unwrap_or(1);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (new, old) = (new::stacks(), old::stacks());
-    let [texts, lines, fixed] = [0; 3].map(AtomicU64::new);
+    let [texts, lines, fixed, longer] = [0; 4].map(AtomicU64::new);
     let start = Instant::now();
     std::thread::scope(|s| {
         for thread in 0..threads as u64 {
-            let (new, old, texts, lines, fixed) = (&new, &old, &texts, &lines, &fixed);
+            let (new, old) = (&new, &old);
+            let (texts, lines, fixed, longer) = (&texts, &lines, &fixed, &longer);
             s.spawn(move || {
                 for i in 0.. {
                     if start.elapsed() >= time {
@@ -447,9 +483,12 @@ fn main() {
                     let want = old::describe(old, &text, &mut r);
                     for (got, want) in got.iter().zip(&want) {
                         match compare(got, want) {
-                            Ok(true) => {}
-                            Ok(false) => {
+                            Ok(Compared::Same) => {}
+                            Ok(Compared::Fixed) => {
                                 fixed.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Ok(Compared::Longer) => {
+                                longer.fetch_add(1, Ordering::Relaxed);
                             }
                             Err(what) => {
                                 eprintln!("different: {text:?}\n{what}");
@@ -463,10 +502,15 @@ fn main() {
             });
         }
     });
+    let (texts, longer) = (texts.into_inner(), longer.into_inner());
     println!(
-        "{} texts, {} lines: identical, but for {} blocks with a line that 0.9.1 fitted wrongly",
-        texts.into_inner(),
+        "{texts} texts, {} lines: identical, but for {} blocks with a line that 0.9.1 got wrong, \
+         and {longer} by rounding",
         lines.into_inner(),
-        fixed.into_inner()
+        fixed.into_inner(),
     );
+    if longer * 1000 > texts {
+        eprintln!("too many lines hold more text for it to be rounding");
+        std::process::exit(1);
+    }
 }

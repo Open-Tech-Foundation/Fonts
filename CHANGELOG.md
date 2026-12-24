@@ -46,6 +46,13 @@ versioning: [SemVer](https://semver.org/).
   `Paragraph::line`. What they give is unchanged.
 
 ### Fixed
+- **otf-fonts-layout:** a line break is content of the inline box it is in,
+  as in browsers. A box that starts with one starts on the line it ends, with
+  its start edge there; a box that holds only one has a piece with both
+  edges; and an empty line inside a box has a piece of it, with both edges if
+  the box is cloned. Those edges take room on their line. A box over only
+  spaces that hang at the end of a line is no longer lost (CSS Text 3
+  §4.1.3, CSS 2.1 §9.4.2, D40).
 - **otf-fonts-layout:** right-to-left text too wide for its line starts at
   the right edge and overflows to the left, with every alignment. It started
   at the left edge. As before, left-to-right text overflows to the right

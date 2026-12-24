@@ -1173,9 +1173,12 @@ fn only_lines_that_show_the_box_have_it() {
         [vec![], both.clone(), both.clone(), vec![]]
     );
 
-    // An empty line inside the box shows none of it.
+    // An empty line inside the box shows a piece of it.
     let block = boxed("a\n\nb", &[cloned(0..4)], &LayoutOptions::new(16.0));
-    assert_eq!(fragments(&block), [both.clone(), vec![], both.clone()]);
+    assert_eq!(
+        fragments(&block),
+        [both.clone(), both.clone(), both.clone()]
+    );
 
     // Spaces that start a line are shown, so they are in the box.
     let block = boxed("a\n  bb", &[cloned(0..4)], &LayoutOptions::new(16.0));

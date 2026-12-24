@@ -425,8 +425,8 @@ impl<'a> Paragraph<'a> {
         let max = self.room(at, options).filter(|_| self.options.wrap);
         let may_fit = |end: usize| {
             max.is_none_or(|max| {
-                let end = visible_end(self.text, at, end);
-                part.measure.width(&self.boxes, at, end) <= max + EPSILON
+                let content = at..visible_end(self.text, at, end);
+                self.measure(part, content, end) <= max + EPSILON
             })
         };
         let set = |end: usize| {
@@ -473,6 +473,17 @@ impl<'a> Paragraph<'a> {
         let line = longest(pieces, |&g| g, max, set)?;
         let cut = match (&line, inside.first()) {
             (Some(line), _) => line.laid.next,
+            // A blank line, too narrow for the edges on it, takes all of the
+            // spaces there.
+            (None, Some(&first)) if visible_end(self.text, at, first) == at => {
+                let blank = |&&g: &&usize| visible_end(self.text, at, g) == at;
+                inside
+                    .iter()
+                    .take_while(blank)
+                    .last()
+                    .copied()
+                    .unwrap_or(first)
+            }
             (None, Some(&first)) => first,
             (None, None) => word,
         };
@@ -482,6 +493,13 @@ impl<'a> Paragraph<'a> {
             return set(word);
         }
         line.map_or_else(|| set(cut), Ok)
+    }
+
+    /// The width of a line that shows `content` and ends at `end`, by the
+    /// widths of the text in the whole paragraph.
+    fn measure(&self, part: &Part, content: Range<usize>, end: usize) -> f32 {
+        let edges = self.boxes.width_on(&(content.start..end));
+        (part.measure.width(content) + edges) as f32
     }
 
     /// The line `at..end` cut before its end, with the ellipsis.
@@ -505,7 +523,8 @@ impl<'a> Paragraph<'a> {
         let count = inside
             .iter()
             .rposition(|g| {
-                part.measure.width(&self.boxes, at, content_end(g)) <= room - mark + EPSILON
+                let end = content_end(g);
+                self.measure(part, at..end, end) <= room - mark + EPSILON
             })
             .map_or(0, |i| i + 1);
         let pieces = inside.get(..count).unwrap_or_default();
@@ -557,14 +576,23 @@ impl<'a> Paragraph<'a> {
                 shaped.runs,
             );
         }
+        // An ellipsis stands for the spaces and the break after the text.
         let has_ellipsis = !ellipsis.is_empty();
+        let shown = at..if has_ellipsis { content_end } else { end };
+        let on_line = self.boxes.on(&shown);
+        for (i, b) in on_line.iter().enumerate() {
+            let range = &b.inline.range;
+            if range.start >= content_end || content.is_empty() {
+                runs.push(LineRun::of_box(i, content_end, part.direction));
+            }
+        }
         runs.extend(ellipsis);
-        let on_line = self.boxes.on(&content);
         let justify = self.options.align == Align::Justify;
         let (mut line, natural) = place_line(
             text,
             &plan,
             content,
+            &shown,
             runs,
             &self.prep,
             &on_line,
@@ -812,8 +840,9 @@ fn split_run(prep: &Prepared<'_>, boxes: &Boxes, id: usize, run: GlyphRun, out: 
 struct Measure {
     start: usize,
     /// `prefix[i]`: advances of glyphs whose cluster is before byte
-    /// `start + i`.
-    prefix: Vec<f32>,
+    /// `start + i`. The sums are `f64` so that those far into a long text
+    /// keep their precision.
+    prefix: Vec<f64>,
 }
 
 impl Measure {
@@ -828,7 +857,7 @@ impl Measure {
         shaped: &ShapedParagraph,
         joined: &mut Vec<usize>,
     ) -> Self {
-        let mut by_byte = vec![0.0f32; para.len() + 1];
+        let mut by_byte = vec![0.0f64; para.len() + 1];
         let shaped = shaped.shaped().runs.clone();
         let runs = styled_runs(prep, boxes, text, para.clone(), bidi, shaped);
         let cuts = boxes.cuts_in(&para);
@@ -847,17 +876,7 @@ impl Measure {
         for glyph in runs.iter().flat_map(|r| &r.glyphs) {
             let i = (glyph.cluster as usize).saturating_sub(para.start);
             if let Some(slot) = by_byte.get_mut(i) {
-                *slot += glyph.x_advance;
-            }
-        }
-        // Edges placed once count with the character they stay with.
-        let from = boxes.sliced.partition_point(|s| s.0 < para.start);
-        for &(at, width) in boxes.sliced.get(from..).unwrap_or_default() {
-            if at >= para.end {
-                break;
-            }
-            if let Some(slot) = by_byte.get_mut(at - para.start) {
-                *slot += width;
+                *slot += f64::from(glyph.x_advance);
             }
         }
         let mut prefix = Vec::with_capacity(by_byte.len() + 1);
@@ -873,16 +892,15 @@ impl Measure {
         }
     }
 
-    /// The width of a line of the text from byte `a` to byte `b`, with the
-    /// edges on it. Those that repeat on every line are not in `prefix`.
-    fn width(&self, boxes: &Boxes, a: usize, b: usize) -> f32 {
+    /// The width of the glyphs of `range`.
+    fn width(&self, range: Range<usize>) -> f64 {
         let at = |i: usize| {
             self.prefix
                 .get(i.saturating_sub(self.start))
                 .copied()
                 .unwrap_or(0.0)
         };
-        at(b) - at(a) + boxes.cloned_width(a, b)
+        at(range.end) - at(range.start)
     }
 }
 

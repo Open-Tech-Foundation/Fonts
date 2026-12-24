@@ -1370,6 +1370,15 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   end, whatever the alignment (CSS Text 3 §6.1), so right-to-left lines get a
   negative `x`. 0.9.1 put them at 0; `tsr compare` moves its lines there
   before comparing.
+- **Line breaks in boxes.** Every box edge stays with one character, which
+  puts it on that character's line. That was a visible one (D38), so a box
+  starting with a line break started a line late, and one holding nothing
+  else was lost. A break now counts if nothing else on its line is in the
+  box, since a preserved line feed is content (CSS Text 3 §4.1.3). A box
+  without text on a line is placed at the end of it as a run without glyphs,
+  at the paragraph's level. This gives the pieces of Chrome's
+  `getClientRects`, on empty lines too. `tsr compare` puts no boxes where
+  this moves them.
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as

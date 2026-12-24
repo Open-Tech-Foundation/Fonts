@@ -14,8 +14,8 @@ use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_layout::{
-    Align, InlineBox, InlineEdge, Layout, LayoutOptions, Line, OverflowWrap, Span, Style, layout,
-    layout_spans,
+    Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, OverflowWrap, Span,
+    Style, layout, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -57,6 +57,40 @@ fn close(a: f32, b: f32) -> bool {
 fn contents<'t>(text: &'t str, block: &Layout) -> Vec<&'t str> {
     let of = |line: &Line| &text[line.content.clone()];
     block.lines.iter().map(of).collect()
+}
+
+/// `padding: 0 5px` around `range`.
+fn padded(range: core::ops::Range<usize>) -> InlineBox {
+    let side = InlineEdge::new(0.0, 0.0, 5.0);
+    InlineBox::new(range).edges(side, side)
+}
+
+fn laid(text: &str, boxes: &[InlineBox], options: &LayoutOptions) -> Layout {
+    let base = Style::new(stack(), 20.0);
+    let all = 0..text.len();
+    let spans = [Span::text(all.clone(), base)];
+    let spans = if all.is_empty() { &[] } else { &spans[..] };
+    layout_spans(text, &base, spans, boxes, options).unwrap()
+}
+
+/// The pieces of the boxes on each line, as `getClientRects` gives them: the
+/// box, its left and its right end, with `[` and `]` for an edge there.
+fn rects(block: &Layout) -> Vec<Vec<String>> {
+    let rect = |b: &otf_fonts_layout::BoxFragment| {
+        let (left, right) = (b.left.is_some(), b.right.is_some());
+        // To the pixel, as all the widths are whole but Hebrew's.
+        let ends = b.margin_box();
+        format!(
+            "{}{}{}..{}{}",
+            b.index,
+            if left { "[" } else { " " },
+            ends.start.round(),
+            ends.end.round(),
+            if right { "]" } else { "" }
+        )
+    };
+    let line = |line: &Line| line.boxes.iter().map(rect).collect();
+    block.lines.iter().map(line).collect()
 }
 
 // ----- Overflow of broken words: CSS Text 3 §5 and §5.4 -----
@@ -183,4 +217,70 @@ fn boxes_overflow_with_their_text() {
     let block = layout_spans(text, &base, &spans, &boxes, &options).unwrap();
     let margin_box = block.lines[0].boxes[0].margin_box();
     assert!(close(margin_box.end, 30.0) && close(margin_box.start, -40.56));
+}
+
+// ----- Boxes and line breaks: CSS 2.1 §9.4.2 and §9.2.2, Text 3 §4.1.3 -----
+
+/// `<pre>x<span style="padding: 0 5px">⏎ab</span></pre>` and others: a
+/// preserved line feed is content of the box it is in, so the box is on the
+/// line that it ends. Positions as in Chrome.
+#[test]
+fn a_line_break_is_in_the_box_it_is_in() {
+    let options = LayoutOptions::new(20.0);
+    let of = |text: &str, range| rects(&laid(text, &[padded(range)], &options));
+    // `<span>⏎ab</span>x`: the start edge is on the first line.
+    assert_eq!(of("\nabx", 0..3), [["0[0..5"], ["0 0..23]"]]);
+    assert_eq!(of("x\nab", 1..4), [["0[9..14"], ["0 0..23]"]]);
+    // `x<span>⏎</span>y`: only a break, both edges.
+    assert_eq!(of("x\ny", 1..2), [vec!["0[9..19]"], vec![]]);
+    assert_eq!(of("\ny", 0..1), [vec!["0[0..10]"], vec![]]);
+    // `<span>ab⏎</span>x`: the end edge is before the break.
+    assert_eq!(of("ab\nx", 0..3), [vec!["0[0..28]"], vec![]]);
+    // `<span>a⏎⏎b</span>`: a piece on the empty line.
+    assert_eq!(of("a\n\nb", 0..4), [["0[0..15"], ["0 0..0"], ["0 0..13]"]]);
+    // `<span>a⏎⏎</span>b`
+    assert_eq!(
+        of("a\n\nb", 0..3),
+        [vec!["0[0..15"], vec!["0 0..5]"], vec![]]
+    );
+    // `box-decoration-break: clone`: both edges on the empty line too.
+    let clone = padded(0..4).decoration_break(DecorationBreak::Clone);
+    assert_eq!(
+        rects(&laid("a\n\nb", &[clone], &options)),
+        [["0[0..20]"], ["0[0..10]"], ["0[0..18]"]]
+    );
+    // A box in a box, both starting with the break.
+    let nested = [padded(1..4), padded(1..3)];
+    assert_eq!(
+        rects(&laid("x\nab", &nested, &options)),
+        [["0[9..19", "1[14..19"], ["0 0..28]", "1 0..15]"]]
+    );
+}
+
+/// `<pre dir=rtl style="width: 100px"><span style="padding: 0 5px">⏎אב</span>ג`
+#[test]
+fn a_line_break_in_a_box_right_to_left() {
+    let text = "\nאבג";
+    let options = LayoutOptions::new(20.0).width(100.0);
+    let mut options = options.align(Align::Start);
+    options.shape.direction = Some(otf_fonts_shape::Direction::RightToLeft);
+    let block = laid(text, &[padded(0..5)], &options);
+    // Chrome: 95..100, then 70.91..100.
+    assert_eq!(rects(&block), [["0 95..100]"], ["0[71..100"]]);
+}
+
+/// The edges on a line with a break take room there: `<span>` moves down
+/// with its neighbour if its start edge does not fit (CSS Text 3 §5).
+#[test]
+fn an_edge_before_a_line_break_takes_room() {
+    // `bb x<span style="padding-left: 5px">⏎a</span>` in 33 and 36 pixels:
+    // "bb x" is 31 wide.
+    let text = "bb x\na";
+    let of = |width: f32| {
+        let boxes = [padded(4..6)];
+        let block = laid(text, &boxes, &LayoutOptions::new(20.0).width(width));
+        contents(text, &block).join("|")
+    };
+    assert_eq!(of(36.0), "bb x|a");
+    assert_eq!(of(33.0), "bb|x|a");
 }

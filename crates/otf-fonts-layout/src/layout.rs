@@ -404,9 +404,10 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
 /// break separates an edge from the box's first or last visible character.
 /// A box that wraps has its edges once, or with
 /// [`DecorationBreak::Clone`](crate::DecorationBreak::Clone) on every line
-/// that shows some of it, a line cut by the ellipsis included. A line where
-/// only the box's trailing spaces or its line break fall shows none of it.
-/// [`Line::boxes`] gives every box on each line, ready to paint.
+/// that shows some of it, a line cut by the ellipsis included. An empty line
+/// inside a box shows a piece of it, too; a line where only spaces at the
+/// start or end of the box fall does not. [`Line::boxes`] gives every box on
+/// each line, ready to paint.
 ///
 /// For lines that differ in width, such as beside a float, take them one at a
 /// time from a [`Paragraph`], which this is a loop over.
@@ -430,6 +431,9 @@ pub(crate) enum RunKind {
     Text,
     Atom,
     Ellipsis,
+    /// The place of a box without any text on the line, by its index in the
+    /// list of the line's boxes. It has no glyphs.
+    Box(usize),
 }
 
 /// A run of one span (or the ellipsis) before placement: glyphs in visual
@@ -448,6 +452,20 @@ pub(crate) struct LineRun {
 }
 
 impl LineRun {
+    /// The place, at byte `at`, of the line's box `index`, at the level of the
+    /// paragraph.
+    pub fn of_box(index: usize, at: usize, direction: Direction) -> Self {
+        Self {
+            kind: RunKind::Box(index),
+            span: None,
+            group: usize::MAX,
+            font: 0,
+            level: u8::from(direction == Direction::RightToLeft),
+            range: at..at,
+            glyphs: Vec::new(),
+        }
+    }
+
     pub fn width(&self) -> f32 {
         self.glyphs.iter().map(|g| g.x_advance).sum()
     }
@@ -694,9 +712,10 @@ fn line_boxes(
                 );
                 run_box.push(Some(i));
             }
+            RunKind::Box(_) => run_box.push(None),
         }
     }
-    if runs.is_empty()
+    if runs.iter().all(|r| matches!(r.kind, RunKind::Box(_)))
         && let Some(group) = prep.span_group.get(empty_span).copied().flatten()
     {
         let (line_height, shift) = span_style(Some(empty_span));
@@ -795,12 +814,13 @@ enum Item {
 
 /// The line's runs and the ends of its boxes, left to right, and the
 /// fragments of `boxes` (those on the line, outer before inner), not placed
-/// yet. Each edge goes on the box's outermost piece on the side of the
+/// yet. `line` is the text the line shows, with the spaces and the break that
+/// end it. Each edge goes on the box's outermost piece on the side of the
 /// paragraph's start or end.
 fn visual_items(
     runs: &[LineRun],
     order: &[usize],
-    content: &Range<usize>,
+    line: &Range<usize>,
     boxes: &[&Ordered],
     rtl: bool,
 ) -> (Vec<Item>, Vec<BoxFragment>) {
@@ -810,31 +830,14 @@ fn visual_items(
     let mut fragments = Vec::new();
     let mut before: Vec<Vec<usize>> = vec![Vec::new(); order.len()];
     let mut after: Vec<Vec<usize>> = vec![Vec::new(); order.len()];
-    // The runs in the paragraph's text come first and in text order, so a
-    // box's are together.
-    let text_runs = runs
-        .iter()
-        .take_while(|r| r.kind != RunKind::Ellipsis)
-        .count();
-    let text_runs = runs.get(..text_runs).unwrap_or_default();
     let mut visual = vec![0; runs.len()];
     for (v, &ri) in order.iter().enumerate() {
         if let Some(slot) = visual.get_mut(ri) {
             *slot = v;
         }
     }
-    for b in boxes {
-        let range = &b.inline.range;
-        let first = text_runs.partition_point(|r| r.range.start < range.start.max(content.start));
-        let last = text_runs.partition_point(|r| r.range.start < range.end);
-        // Should its text have joined a cluster that starts before it, the
-        // run holding that stands for the box.
-        let places = if first < last {
-            first..last
-        } else {
-            first.saturating_sub(1)..first.max(1)
-        };
-        let mut places = visual.get(places).unwrap_or_default().to_vec();
+    for (b, held) in boxes.iter().zip(runs_in(runs, line, boxes)) {
+        let mut places = visual.get(held).unwrap_or_default().to_vec();
         places.sort_unstable();
         let mut pieces: Vec<(usize, usize)> = Vec::new();
         for v in places {
@@ -843,7 +846,7 @@ fn visual_items(
                 _ => pieces.push((v, v)),
             }
         }
-        let (start, end) = b.edges_on(content);
+        let (start, end) = b.edges_on(line);
         let start = start.then_some((EdgeSide::Start, b.inline.start));
         let end = end.then_some((EdgeSide::End, b.inline.end));
         let (on_left, on_right) = if rtl { (end, start) } else { (start, end) };
@@ -881,6 +884,51 @@ fn visual_items(
     (items, fragments)
 }
 
+/// For each of the line's boxes, the runs it holds. Runs are in text order, so
+/// they are together.
+fn runs_in(runs: &[LineRun], line: &Range<usize>, boxes: &[&Ordered]) -> Vec<Range<usize>> {
+    let mut held: Vec<Range<usize>> = vec![0..0; boxes.len()];
+    let mut texts = Vec::with_capacity(runs.len());
+    for (i, run) in runs.iter().enumerate() {
+        match run.kind {
+            RunKind::Text | RunKind::Atom => texts.push(i),
+            RunKind::Box(b) => {
+                if let Some(slot) = held.get_mut(b) {
+                    *slot = i..i + 1;
+                }
+            }
+            RunKind::Ellipsis => {}
+        }
+    }
+    let starts_by =
+        |at: usize| texts.partition_point(|&i| runs.get(i).is_some_and(|r| r.range.start < at));
+    for (b, held) in boxes.iter().zip(&mut held) {
+        if held.start < held.end {
+            continue;
+        }
+        let range = &b.inline.range;
+        let first = starts_by(range.start.max(line.start));
+        // Should its text have joined a cluster that starts before it, the
+        // run holding that stands for the box.
+        let last = starts_by(range.end).max(first.max(1));
+        let first = first.min(last - 1);
+        if let (Some(&first), Some(&last)) = (texts.get(first), texts.get(last - 1)) {
+            *held = first..last + 1;
+        }
+    }
+    // With those of the boxes inside it.
+    for i in (0..boxes.len()).rev() {
+        let (Some(b), Some(inner)) = (boxes.get(i), held.get(i).cloned()) else {
+            continue;
+        };
+        let around = b.parent.map(|p| boxes.partition_point(|b| b.place < p));
+        if let Some(outer) = around.and_then(|i| held.get_mut(i)) {
+            *outer = outer.start.min(inner.start)..outer.end.max(inner.end);
+        }
+    }
+    held
+}
+
 fn edge_width(edge: Option<&PositionedEdge>) -> f32 {
     edge.map_or(0.0, |e| e.edge.width())
 }
@@ -901,12 +949,14 @@ pub(crate) struct Plan {
 }
 
 /// Places one line's runs and boxes at the left edge; [`align_line`] shifts it
-/// later. Also gives its width before justification.
+/// later. `shown` is the text the line shows, with the spaces and the break
+/// that end it. Also gives its width before justification.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_line(
     text: &str,
     plan: &Plan,
     content: Range<usize>,
+    shown: &Range<usize>,
     runs: Vec<LineRun>,
     prep: &Prepared<'_>,
     boxes: &[&Ordered],
@@ -931,7 +981,7 @@ pub(crate) fn place_line(
     let levels: Vec<u8> = runs.iter().map(|r| r.level).collect();
     let order = visual_order(&levels);
     let rtl = plan.direction == Direction::RightToLeft;
-    let (items, mut fragments) = visual_items(&runs, &order, &content, boxes, rtl);
+    let (items, mut fragments) = visual_items(&runs, &order, shown, boxes, rtl);
     let mut advances: Vec<Vec<f32>> = runs
         .iter()
         .map(|r| r.glyphs.iter().map(|g| g.x_advance).collect())
@@ -1029,6 +1079,9 @@ pub(crate) fn place_line(
                 });
             }
             pen += adv.iter().sum::<f32>();
+            continue;
+        }
+        if let RunKind::Box(_) = run.kind {
             continue;
         }
         let is_ellipsis = run.kind == RunKind::Ellipsis;
