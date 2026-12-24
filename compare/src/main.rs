@@ -1,9 +1,10 @@
 //! Lay out random paragraphs with the working tree and with a published
 //! release, and compare everything in the results, to the bit.
 //!
-//! Where the release was wrong and this is not, the difference must be the
-//! one that was meant: see [`compare`]. It is counted, and what follows it in
-//! that text is not compared.
+//! The release had bugs that are fixed here, so some differences are meant.
+//! [`Accepted`] lists every one, each with what must hold for it; anything
+//! else is an error. All are counted and printed. The lines after one that
+//! ends elsewhere cannot be compared; they are counted too.
 //!
 //! `cargo run --release [seconds] [seed]` in this directory (`tsr compare`),
 //! on every core. Fonts come from `corpus/fonts`, and `corpus/external` if it
@@ -137,77 +138,164 @@ pub struct Seen {
     lines: Vec<SeenLine>,
     /// Everything but the lines.
     rest: String,
+    /// Right-to-left lines moved to where they overflow now.
+    moved: u64,
+    /// Boxes left out, as they have moved since.
+    left_out: u64,
 }
 
 pub struct SeenLine {
     end: usize,
+    content_end: usize,
     /// It is wider than the width it was given.
     overflows: bool,
-    /// There is a width, and it is no wider.
-    fits: bool,
-    /// It is wider by about the slack.
-    tie: bool,
     ellipsis: bool,
     /// It shows no text, and is not just a line break.
     blank: bool,
     tabs: bool,
+    /// How many pieces of boxes it has.
+    boxes: usize,
+    /// Everything but the boxes, where it starts and its width.
+    bare: String,
     all: String,
 }
 
-/// How two blocks compare.
-#[derive(PartialEq)]
-enum Compared {
-    Same,
-    /// They differ as they should.
-    Fixed,
-    /// A line holds more or less text, as it is as wide as the width to the
-    /// slack that fitting allows, a thousandth: 0.9.1 summed the widths of a
-    /// long text with less precision. This must be rare.
-    Rounded,
+/// A change to the options, to see why the release gave what it did.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Probe {
+    /// Added to the width.
+    nudge: f32,
+    /// Without a limit on lines and an ellipsis.
+    uncut: bool,
 }
 
-/// Compares two blocks; an error if they differ in what they should not.
-///
-/// These differences are meant, as lines are now fitted as they are drawn:
-///
-/// - 0.9.1 could overflow the width by text that loses its kerning or joined
-///   shape at the end of the line, or by a tab. Such a line must be shorter.
-/// - It cut a line that fits with an ellipsis, by taking its tabs for wider
-///   than they are. Such a line must have no ellipsis.
-/// - On a line with only spaces it left out the boxes they are in.
-fn compare(new: &Seen, old: &Seen) -> Result<Compared, String> {
+/// How far the rounding of 0.9.1's sums can be off.
+const ROUNDING: f32 = 0.003;
+
+/// A difference that is meant. Two more are made equal before comparing, and
+/// counted: right-to-left lines that overflow are moved to the right edge
+/// (item 2, CSS Text 3 §6.1), and no box is put where item 3 moves it (see
+/// [`moves_box`]).
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Accepted {
+    /// Item 1: 0.9.1's line overflows, and this one ends earlier.
+    Shorter,
+    /// Item 1: the last line there is room for ends earlier, both have the
+    /// ellipsis, and without the limit 0.9.1's overflows. Or it ends at the
+    /// same place, and 0.9.1's overflows with its ellipsis.
+    CutShorter,
+    /// Item 1: 0.9.1 cut a line with tabs, that fits.
+    NotCut,
+    /// Item 3: a line of only spaces has boxes that 0.9.1 left out. Nothing
+    /// else on it differs.
+    BlankLineBoxes,
+    /// 0.9.1 gives this line too in a width that is [`ROUNDING`] more or less:
+    /// it summed long texts with less precision.
+    Rounding,
+}
+
+/// Each with what is printed for it.
+const ACCEPTED: [(Accepted, &str); 5] = [
+    (
+        Accepted::Shorter,
+        "item 1: a line that overflowed is shorter",
+    ),
+    (
+        Accepted::CutShorter,
+        "item 1: a line cut by an ellipsis is shorter",
+    ),
+    (
+        Accepted::NotCut,
+        "item 1: a line with tabs that fits is not cut",
+    ),
+    (
+        Accepted::BlankLineBoxes,
+        "item 3: a line of spaces has its boxes",
+    ),
+    (
+        Accepted::Rounding,
+        "rounding: 0.9.1 agrees a hair wider or narrower",
+    ),
+];
+
+/// What comparing two blocks gave.
+#[derive(Debug, Default, PartialEq)]
+struct Outcome {
+    accepted: Vec<Accepted>,
+    /// Lines after one that ends elsewhere.
+    not_compared: usize,
+}
+
+/// Compares two blocks; an error if they differ in what [`Accepted`] does not
+/// list. `probe` gives the old block with other options.
+fn compare(new: &Seen, old: &Seen, probe: impl Fn(Probe) -> Seen) -> Result<Outcome, String> {
+    let mut out = Outcome::default();
     for (i, a) in new.lines.iter().enumerate() {
         let Some(b) = old.lines.get(i) else {
             return Err(format!("line {i} is new: {}", a.all));
         };
-        if a.all != b.all {
-            // Cut by an ellipsis, it still ends at the same place.
-            let shorter = a.end < b.end || (a.end == b.end && a.ellipsis);
-            let uncut = a.end == b.end && b.ellipsis && !a.ellipsis && !a.overflows;
-            // How much it overflowed before the ellipsis is not known.
-            let cut = a.end < b.end && a.ellipsis && b.ellipsis;
-            if a.end > b.end && a.fits {
-                return Ok(Compared::Rounded);
-            }
-            // The same with an ellipsis, where the text it is after can also
-            // be shorter: the old line fits by all of the slack.
-            if a.end == b.end && a.ellipsis && b.ellipsis && b.tie {
-                return Ok(Compared::Rounded);
-            }
-            // Spaces alone on a line, by its width.
-            if a.blank && b.blank && a.end == b.end {
-                return Ok(Compared::Fixed);
-            }
-            if (b.overflows && shorter) || cut || (uncut && b.tabs) {
-                return Ok(Compared::Fixed);
-            }
-            return Err(different(&a.all, &b.all));
+        if a.all == b.all {
+            continue;
         }
+        let blank = a.blank && b.blank && a.end == b.end;
+        if blank && b.boxes == 0 && a.boxes > 0 && a.bare == b.bare {
+            out.accepted.push(Accepted::BlankLineBoxes);
+            continue;
+        }
+        let Some(why) = accept(i, a, b, probe) else {
+            return Err(different(&a.all, &b.all));
+        };
+        out.accepted.push(why);
+        out.not_compared = new.lines.len() - i - 1;
+        return Ok(out);
     }
-    if new.rest != old.rest || new.lines.len() != old.lines.len() {
+    if new.lines.len() != old.lines.len() {
+        return Err(format!(
+            "{} lines, not {}",
+            new.lines.len(),
+            old.lines.len()
+        ));
+    }
+    // Boxes can make the block wider.
+    if new.rest != old.rest && out.accepted.is_empty() {
         return Err(different(&new.rest, &old.rest));
     }
-    Ok(Compared::Same)
+    Ok(out)
+}
+
+/// Why line `i` may differ, if it may.
+fn accept(i: usize, a: &SeenLine, b: &SeenLine, probe: impl Fn(Probe) -> Seen) -> Option<Accepted> {
+    let same_end = a.end == b.end;
+    if b.overflows && !b.ellipsis && a.end < b.end {
+        return Some(Accepted::Shorter);
+    }
+    if b.overflows && same_end && a.ellipsis && a.content_end <= b.content_end {
+        return Some(Accepted::CutShorter);
+    }
+    if same_end && b.tabs && b.ellipsis && !a.ellipsis && !a.overflows {
+        return Some(Accepted::NotCut);
+    }
+    if a.end < b.end && a.ellipsis && b.ellipsis {
+        let uncut = probe(Probe {
+            uncut: true,
+            nudge: 0.0,
+        });
+        if uncut.lines.get(i).is_some_and(|l| l.overflows) {
+            return Some(Accepted::CutShorter);
+        }
+    }
+    let rounded = [ROUNDING, -ROUNDING].into_iter().any(|nudge| {
+        let near = probe(Probe {
+            nudge,
+            uncut: false,
+        });
+        near.lines.get(i).is_some_and(|l| {
+            (l.end, l.content_end, l.ellipsis) == (a.end, a.content_end, a.ellipsis)
+        })
+    });
+    // Only where the line ends: the same text set in another way is an error.
+    let elsewhere = (a.end, a.content_end) != (b.end, b.content_end);
+    (rounded && elsewhere).then_some(Accepted::Rounding)
 }
 
 /// The text around the first difference.
@@ -224,10 +312,10 @@ fn different(new: &str, old: &str) -> String {
     format!("new: {}\nold: {}", around(new), around(old))
 }
 
-/// A box over this text has moved since 0.9.1, so none is put there: it has a
-/// line with only a break or spaces of the box, and that is now a piece of
-/// it.
-fn changed(text: &str) -> bool {
+/// Item 3 moves a box over this text, so none is put there: it has a line with
+/// only a break or spaces of the box, and that is now a piece of it (CSS Text
+/// 3 §4.1.3).
+fn moves_box(text: &str) -> bool {
     let text = text.strip_suffix(['\n', '\u{2029}']).unwrap_or(text);
     let mut lines = text.split(['\n', '\u{2029}']);
     lines.any(|line| line.trim().is_empty())
@@ -238,7 +326,7 @@ fn changed(text: &str) -> bool {
 macro_rules! version {
     ($name:ident, $core:ident, $shape:ident, $layout:ident, $normal:expr, $anywhere:expr, $old:expr) => {
         mod $name {
-            use super::{ROOT, Random, STACKS, Seen, SeenLine, changed};
+            use super::{Probe, ROOT, Random, STACKS, Seen, SeenLine, moves_box};
             use $core::{Font, Tag, Variations};
             use $layout::*;
             use $shape::{Direction, Feature, Shaper};
@@ -294,8 +382,9 @@ macro_rules! version {
                 style
             }
 
-            fn boxes(r: &mut Random, text: &str, places: &[usize]) -> Vec<InlineBox> {
+            fn boxes(r: &mut Random, text: &str, places: &[usize]) -> (Vec<InlineBox>, u64) {
                 let mut out: Vec<InlineBox> = Vec::new();
+                let mut left_out = 0;
                 for _ in 0..r.below(4) * 2 {
                     let (a, b) = (r.pick(places), r.pick(places));
                     let (a, b) = (a.min(b), a.max(b));
@@ -304,7 +393,11 @@ macro_rules! version {
                         (o.start < a && a < o.end && o.end < b)
                             || (a < o.start && o.start < b && b < o.end)
                     };
-                    if a == b || out.iter().any(crosses) || changed(&text[a..b]) {
+                    if a == b || out.iter().any(crosses) {
+                        continue;
+                    }
+                    if moves_box(&text[a..b]) {
+                        left_out += 1;
                         continue;
                     }
                     let mut edge = || match r.below(3) {
@@ -320,7 +413,7 @@ macro_rules! version {
                     out.push(new.decoration_break(mode));
                 }
                 debug_assert!(out.iter().all(|b| b.range.end <= text.len()));
-                out
+                (out, left_out)
             }
 
             fn options(r: &mut Random) -> LayoutOptions {
@@ -387,25 +480,31 @@ macro_rules! version {
             fn seen(text: &str, mut block: Layout, options: &LayoutOptions) -> Seen {
                 // 0.9.1 put text too wide at the left edge whatever its
                 // direction: move it as it is moved now, by the same sums.
+                let mut moved = 0;
                 if $old && let Some(width) = options.width {
                     for line in &mut block.lines {
                         let free = width - line.width;
                         if line.direction == Direction::RightToLeft && free < -0.001 {
                             move_line(line, free);
+                            moved += 1;
                         }
                     }
                 }
                 let line = |line: &Line| SeenLine {
                     end: line.range.end,
+                    content_end: line.content.end,
                     overflows: options.width.is_some_and(|w| line.width > w + 0.001),
-                    tie: options
-                        .width
-                        .is_some_and(|w| (0.000_5..0.001_5).contains(&(line.width - w))),
-                    fits: options.width.is_some_and(|w| line.width <= w + 0.001),
                     ellipsis: line.ellipsis,
                     blank: line.content.is_empty()
                         && !text[line.range.clone()].starts_with(['\n', '\u{2029}']),
                     tabs: text[line.range.clone()].contains('\t'),
+                    boxes: line.boxes.len(),
+                    bare: {
+                        let mut bare = line.clone();
+                        (bare.x, bare.width) = (0.0, 0.0);
+                        bare.boxes.clear();
+                        format!("{bare:?}")
+                    },
                     all: format!("{line:?}"),
                 };
                 let lines = block.lines.iter().map(line).collect();
@@ -416,11 +515,19 @@ macro_rules! version {
                 Seen {
                     lines,
                     rest: format!("{rest:?}"),
+                    moved,
+                    left_out: 0,
                 }
             }
 
             /// What `layout_spans` and `layout` give.
-            pub fn describe(stacks: &[Vec<Shaper>], text: &str, r: &mut Random) -> [Seen; 2] {
+            pub fn describe(
+                stacks: &[Vec<Shaper>],
+                text: &str,
+                mut r: Random,
+                probe: Probe,
+            ) -> [Seen; 2] {
+                let r = &mut r;
                 let features = [Feature::new(Tag::new(b"liga"), 0)];
                 let base = style(r, stacks, &features);
                 let places: Vec<usize> = (0..=text.len())
@@ -449,11 +556,18 @@ macro_rules! version {
                         spans.push(Span::text(range, last));
                     }
                 }
-                let boxes = boxes(r, text, &places);
-                let options = options(r);
+                let (boxes, left_out) = boxes(r, text, &places);
+                let mut options = options(r);
+                options.width = options.width.map(|w| (w + probe.nudge).max(0.0));
+                if probe.uncut {
+                    options.max_lines = None;
+                    options.ellipsis = None;
+                }
                 let styled = layout_spans(text, &base, &spans, &boxes, &options);
                 let plain = layout(&stacks[r.below(stacks.len())], text, &options);
-                [styled, plain].map(|block| seen(text, block.unwrap(), &options))
+                let mut seen = [styled, plain].map(|block| seen(text, block.unwrap(), &options));
+                seen[0].left_out = left_out;
+                seen
             }
         }
     };
@@ -476,52 +590,211 @@ fn main() {
     let seed = args.next().unwrap_or(1);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (new, old) = (new::stacks(), old::stacks());
-    let [texts, lines, fixed, rounded] = [0; 4].map(AtomicU64::new);
+    let [texts, lines, moved, left_out, not_compared] = [0; 5].map(AtomicU64::new);
+    let accepted = ACCEPTED.map(|_| AtomicU64::new(0));
+    let add = |to: &AtomicU64, n: u64| {
+        to.fetch_add(n, Ordering::Relaxed);
+    };
+    let run = |seed: u64| {
+        let mut r = Random(seed | 1);
+        let text = random_text(&mut r);
+        let old_block = |probe| old::describe(&old, &text, r.clone(), probe);
+        let got = new::describe(&new, &text, r.clone(), Probe::default());
+        let want = old_block(Probe::default());
+        for (k, (got, want)) in got.iter().zip(&want).enumerate() {
+            let probe = |probe| {
+                let [styled, plain] = old_block(probe);
+                if k == 0 { styled } else { plain }
+            };
+            match compare(got, want, probe) {
+                Ok(outcome) => {
+                    for why in outcome.accepted {
+                        let at = ACCEPTED.iter().position(|a| a.0 == why).unwrap();
+                        add(&accepted[at], 1);
+                    }
+                    add(&not_compared, outcome.not_compared as u64);
+                }
+                Err(what) => {
+                    eprintln!("different: {text:?}\n{what}");
+                    std::process::exit(1);
+                }
+            }
+            add(&lines, got.lines.len() as u64);
+            add(&moved, want.moved);
+            add(&left_out, want.left_out);
+        }
+        add(&texts, 1);
+    };
     let start = Instant::now();
     std::thread::scope(|s| {
         for thread in 0..threads as u64 {
-            let (new, old) = (&new, &old);
-            let (texts, lines, fixed, rounded) = (&texts, &lines, &fixed, &rounded);
+            let run = &run;
             s.spawn(move || {
                 for i in 0.. {
                     if start.elapsed() >= time {
                         break;
                     }
-                    let seed = (seed << 40 | thread << 32 | i).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-                    let mut r = Random(seed | 1);
-                    let text = random_text(&mut r);
-                    let got = new::describe(new, &text, &mut r.clone());
-                    let want = old::describe(old, &text, &mut r);
-                    for (got, want) in got.iter().zip(&want) {
-                        match compare(got, want) {
-                            Ok(Compared::Same) => {}
-                            Ok(Compared::Fixed) => {
-                                fixed.fetch_add(1, Ordering::Relaxed);
-                            }
-                            Ok(Compared::Rounded) => {
-                                rounded.fetch_add(1, Ordering::Relaxed);
-                            }
-                            Err(what) => {
-                                eprintln!("different: {text:?}\n{what}");
-                                std::process::exit(1);
-                            }
-                        }
-                        lines.fetch_add(got.lines.len() as u64, Ordering::Relaxed);
-                    }
-                    texts.fetch_add(1, Ordering::Relaxed);
+                    run((seed << 40 | thread << 32 | i).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 }
             });
         }
     });
-    let (texts, rounded) = (texts.into_inner(), rounded.into_inner());
+    let count = |n: &AtomicU64| n.load(Ordering::Relaxed);
     println!(
-        "{texts} texts, {} lines: identical, but for {} blocks with a line that 0.9.1 got wrong, \
-         and {rounded} by rounding",
-        lines.into_inner(),
-        fixed.into_inner(),
+        "{} texts, {} lines, the same as 0.9.1 but for these accepted differences:",
+        count(&texts),
+        count(&lines)
     );
-    if rounded * 1000 > texts {
-        eprintln!("too many lines differ for it to be rounding");
+    for ((_, what), n) in ACCEPTED.iter().zip(&accepted) {
+        println!("{:>9}  {what}", count(n));
+    }
+    println!("made equal before comparing:");
+    println!(
+        "{:>9}  item 2: right-to-left lines moved to the right edge",
+        count(&moved)
+    );
+    println!(
+        "{:>9}  item 3: boxes left out, over an empty line",
+        count(&left_out)
+    );
+    println!(
+        "not compared: {} lines, after one that ends elsewhere",
+        count(&not_compared)
+    );
+    let rounding = count(&accepted[ACCEPTED.len() - 1]);
+    if rounding * 1000 > count(&texts) {
+        eprintln!("too many differ for it to be rounding");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line that ends at `end` and is what its fields say.
+    fn line(end: usize) -> SeenLine {
+        SeenLine {
+            end,
+            content_end: end,
+            overflows: false,
+            ellipsis: false,
+            blank: false,
+            tabs: false,
+            boxes: 0,
+            bare: format!("bare {end}"),
+            all: format!("line {end}"),
+        }
+    }
+
+    fn block(lines: Vec<SeenLine>) -> Seen {
+        Seen {
+            lines,
+            rest: String::new(),
+            moved: 0,
+            left_out: 0,
+        }
+    }
+
+    /// Compares two lines; `near` is what 0.9.1 gives for any probe.
+    fn one(new: SeenLine, old: SeenLine, near: fn() -> SeenLine) -> Option<Accepted> {
+        let outcome = compare(&block(vec![new]), &block(vec![old]), |_| {
+            block(vec![near()])
+        });
+        outcome.ok().map(|o| o.accepted[0])
+    }
+
+    #[test]
+    fn the_same_is_the_same() {
+        let same = compare(
+            &block(vec![line(3)]),
+            &block(vec![line(3)]),
+            |_| unreachable!(),
+        );
+        assert_eq!(same, Ok(Outcome::default()));
+    }
+
+    #[test]
+    fn item_1_only_where_the_old_line_overflowed() {
+        let wide = || SeenLine {
+            overflows: true,
+            ..line(5)
+        };
+        assert_eq!(one(line(3), wide(), || line(5)), Some(Accepted::Shorter));
+        assert_eq!(one(line(3), line(5), || line(5)), None);
+        // A longer line is no fix for one that overflows.
+        assert_eq!(one(line(7), wide(), || line(5)), None);
+
+        let cut = |end| SeenLine {
+            ellipsis: true,
+            ..line(end)
+        };
+        let accepted = one(cut(3), cut(5), || SeenLine {
+            overflows: true,
+            ..line(5)
+        });
+        assert_eq!(accepted, Some(Accepted::CutShorter));
+        assert_eq!(one(cut(3), cut(5), || line(5)), None);
+
+        let tabs = |ellipsis| SeenLine {
+            ellipsis,
+            tabs: true,
+            all: format!("tabs {ellipsis}"),
+            ..line(5)
+        };
+        let accepted = one(tabs(false), tabs(true), || line(5));
+        assert_eq!(accepted, Some(Accepted::NotCut));
+        let no_tabs = SeenLine {
+            tabs: false,
+            ..tabs(true)
+        };
+        assert_eq!(one(line(5), no_tabs, || line(9)), None);
+    }
+
+    #[test]
+    fn item_3_only_adds_boxes_to_a_blank_line() {
+        let blank = |boxes, bare: &str| SeenLine {
+            blank: true,
+            boxes,
+            bare: bare.to_owned(),
+            all: format!("{boxes} {bare}"),
+            ..line(5)
+        };
+        let of = |new, old| one(new, old, || line(9));
+        let accepted = of(blank(2, "x"), blank(0, "x"));
+        assert_eq!(accepted, Some(Accepted::BlankLineBoxes));
+        assert_eq!(of(blank(2, "x"), blank(1, "x")), None);
+        assert_eq!(of(blank(0, "x"), blank(1, "x")), None);
+        assert_eq!(of(blank(2, "x"), blank(0, "y")), None);
+        // What comes after it is still compared.
+        let after = |all: &str| SeenLine {
+            all: all.to_owned(),
+            ..line(9)
+        };
+        let new = block(vec![blank(2, "x"), after("a")]);
+        let old = block(vec![blank(0, "x"), after("b")]);
+        assert!(compare(&new, &old, |_| block(vec![])).is_err());
+    }
+
+    #[test]
+    fn rounding_only_if_the_old_version_agrees_nearby() {
+        assert_eq!(one(line(6), line(5), || line(6)), Some(Accepted::Rounding));
+        assert_eq!(one(line(6), line(5), || line(5)), None);
+        // The same text, but set in another way.
+        let moved = SeenLine {
+            all: "moved".to_owned(),
+            ..line(5)
+        };
+        assert_eq!(one(moved, line(5), || line(5)), None);
+    }
+
+    #[test]
+    fn other_differences_fail() {
+        let (one, two) = (|| block(vec![line(3)]), || block(vec![line(3), line(5)]));
+        assert!(compare(&two(), &one(), |_| one()).is_err());
+        assert!(compare(&one(), &two(), |_| two()).is_err());
+        let mut taller = one();
+        taller.rest = "height".to_owned();
+        assert!(compare(&taller, &one(), |_| one()).is_err());
     }
 }
