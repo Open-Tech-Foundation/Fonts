@@ -1357,6 +1357,15 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   for Arabic lines of some 200 letters 50%. `Boxes::on` finds the boxes of
   any line by the box around each, where `layout_spans` used to sweep down
   the lines.
+- **A line fits if it is drawn within its width.** The widths of the text in
+  the whole paragraph only pick where a line may end. Cut there, a letter
+  can lose its kerning or its joined shape and be wider, so the line is then
+  set, and if it is too wide a shorter one is tried: the place before, then
+  steps that double, so that even a line full of tabs, whose widths are only
+  known when set, takes few tries. The first try nearly always fits, and is
+  the line that is returned. CSS Text 3 §5: "the UA must minimize the amount
+  of content overflowing a line". 0.9.1 did not check, so `tsr compare`
+  allows, and counts, a line that is shorter where 0.9.1's overflowed.
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as

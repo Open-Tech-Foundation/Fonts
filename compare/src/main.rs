@@ -1,6 +1,10 @@
 //! Lay out random paragraphs with the working tree and with a published
 //! release, and compare everything in the results, to the bit.
 //!
+//! Where the release was wrong and this is not, the difference must be the
+//! one that was meant: see [`compare`]. It is counted, and what follows it in
+//! that text is not compared.
+//!
 //! `cargo run --release [seconds] [seed]` in this directory (`tsr compare`),
 //! on every core. Fonts come from `corpus/fonts`, and `corpus/external` if it
 //! is fetched. Exits with an error at the first difference.
@@ -128,12 +132,73 @@ fn random_text(r: &mut Random) -> String {
     text
 }
 
+/// A block, to compare with the other version's.
+pub struct Seen {
+    lines: Vec<SeenLine>,
+    /// Everything but the lines.
+    rest: String,
+}
+
+pub struct SeenLine {
+    end: usize,
+    /// It is wider than the width it was given.
+    overflows: bool,
+    ellipsis: bool,
+    tabs: bool,
+    all: String,
+}
+
+/// Whether two blocks are the same: `Ok(false)` if they differ as they should.
+///
+/// These differences are meant, as lines are now fitted as they are drawn:
+///
+/// - 0.9.1 could overflow the width by text that loses its kerning or joined
+///   shape at the end of the line, or by a tab. Such a line must be shorter.
+/// - It cut a line that fits with an ellipsis, by taking its tabs for wider
+///   than they are. Such a line must have no ellipsis.
+fn compare(new: &Seen, old: &Seen) -> Result<bool, String> {
+    for (i, a) in new.lines.iter().enumerate() {
+        let Some(b) = old.lines.get(i) else {
+            return Err(format!("line {i} is new: {}", a.all));
+        };
+        if a.all != b.all {
+            // Cut by an ellipsis, it still ends at the same place.
+            let shorter = a.end < b.end || (a.end == b.end && a.ellipsis);
+            let uncut = a.end == b.end && b.ellipsis && !a.ellipsis && !a.overflows;
+            // How much it overflowed before the ellipsis is not known.
+            let cut = a.end < b.end && a.ellipsis && b.ellipsis;
+            if (b.overflows && shorter) || cut || (uncut && b.tabs) {
+                return Ok(false);
+            }
+            return Err(different(&a.all, &b.all));
+        }
+    }
+    if new.rest != old.rest || new.lines.len() != old.lines.len() {
+        return Err(different(&new.rest, &old.rest));
+    }
+    Ok(true)
+}
+
+/// The text around the first difference.
+fn different(new: &str, old: &str) -> String {
+    let at = new
+        .bytes()
+        .zip(old.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let around = |all: &str| {
+        let part = &all.as_bytes()[at.saturating_sub(300)..(at + 200).min(all.len())];
+        String::from_utf8_lossy(part).into_owned()
+    };
+    format!("new: {}\nold: {}", around(new), around(old))
+}
+
 /// The same code for each version of the crates, whose types differ. In
 /// 0.9.1 `overflow_wrap` was a `bool`; its `true` is now `Anywhere`.
 macro_rules! version {
     ($name:ident, $core:ident, $shape:ident, $layout:ident, $normal:expr, $anywhere:expr) => {
         mod $name {
-            use super::{ROOT, Random, STACKS};
+            use super::{ROOT, Random, STACKS, Seen, SeenLine};
             use $core::{Font, Tag, Variations};
             use $layout::*;
             use $shape::{Direction, Feature, Shaper};
@@ -261,9 +326,29 @@ macro_rules! version {
                 o
             }
 
-            /// Everything `layout_spans` and `layout` give, as text: `{:?}`
-            /// writes a number so that it reads back to the same bits.
-            pub fn describe(stacks: &[Vec<Shaper>], text: &str, r: &mut Random) -> String {
+            /// A block line by line, each written with `{:?}`, which gives a
+            /// number so that it reads back to the same bits.
+            fn seen(text: &str, block: Layout, options: &LayoutOptions) -> Seen {
+                let line = |line: &Line| SeenLine {
+                    end: line.range.end,
+                    overflows: options.width.is_some_and(|w| line.width > w + 0.001),
+                    ellipsis: line.ellipsis,
+                    tabs: text[line.range.clone()].contains('\t'),
+                    all: format!("{line:?}"),
+                };
+                let lines = block.lines.iter().map(line).collect();
+                let rest = Layout {
+                    lines: Vec::new(),
+                    ..block
+                };
+                Seen {
+                    lines,
+                    rest: format!("{rest:?}"),
+                }
+            }
+
+            /// What `layout_spans` and `layout` give.
+            pub fn describe(stacks: &[Vec<Shaper>], text: &str, r: &mut Random) -> [Seen; 2] {
                 let features = [Feature::new(Tag::new(b"liga"), 0)];
                 let base = style(r, stacks, &features);
                 let places: Vec<usize> = (0..=text.len())
@@ -296,7 +381,7 @@ macro_rules! version {
                 let options = options(r);
                 let styled = layout_spans(text, &base, &spans, &boxes, &options);
                 let plain = layout(&stacks[r.below(stacks.len())], text, &options);
-                format!("{:?}\n{:?}", styled.unwrap(), plain.unwrap())
+                [styled, plain].map(|block| seen(text, block.unwrap(), &options))
             }
         }
     };
@@ -312,23 +397,17 @@ version!(
 );
 version!(old, old_core, old_shape, old_layout, false, true);
 
-/// The text around the first difference.
-fn around(all: &str, at: usize) -> String {
-    let part = &all.as_bytes()[at.saturating_sub(300)..(at + 200).min(all.len())];
-    String::from_utf8_lossy(part).into_owned()
-}
-
 fn main() {
     let mut args = std::env::args().skip(1).map(|a| a.parse::<u64>().unwrap());
     let time = Duration::from_secs(args.next().unwrap_or(30));
     let seed = args.next().unwrap_or(1);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (new, old) = (new::stacks(), old::stacks());
-    let (texts, lines) = (AtomicU64::new(0), AtomicU64::new(0));
+    let [texts, lines, fixed] = [0; 3].map(AtomicU64::new);
     let start = Instant::now();
     std::thread::scope(|s| {
         for thread in 0..threads as u64 {
-            let (new, old, texts, lines) = (&new, &old, &texts, &lines);
+            let (new, old, texts, lines, fixed) = (&new, &old, &texts, &lines, &fixed);
             s.spawn(move || {
                 for i in 0.. {
                     if start.elapsed() >= time {
@@ -339,22 +418,28 @@ fn main() {
                     let text = random_text(&mut r);
                     let got = new::describe(new, &text, &mut r.clone());
                     let want = old::describe(old, &text, &mut r);
-                    if got != want {
-                        let same = got.bytes().zip(want.bytes()).take_while(|(a, b)| a == b);
-                        let at = same.count();
-                        eprintln!("different: {text:?}");
-                        eprintln!("new: {}\nold: {}", around(&got, at), around(&want, at));
-                        std::process::exit(1);
+                    for (got, want) in got.iter().zip(&want) {
+                        match compare(got, want) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                fixed.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Err(what) => {
+                                eprintln!("different: {text:?}\n{what}");
+                                std::process::exit(1);
+                            }
+                        }
+                        lines.fetch_add(got.lines.len() as u64, Ordering::Relaxed);
                     }
                     texts.fetch_add(1, Ordering::Relaxed);
-                    lines.fetch_add(got.matches("Line {").count() as u64, Ordering::Relaxed);
                 }
             });
         }
     });
     println!(
-        "{} texts, {} lines: identical",
+        "{} texts, {} lines: identical, but for {} blocks with a line that 0.9.1 fitted wrongly",
         texts.into_inner(),
-        lines.into_inner()
+        lines.into_inner(),
+        fixed.into_inner()
     );
 }

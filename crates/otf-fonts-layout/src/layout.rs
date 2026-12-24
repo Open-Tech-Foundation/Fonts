@@ -899,7 +899,7 @@ pub(crate) struct Plan {
 }
 
 /// Places one line's runs and boxes at the left edge; [`align_line`] shifts it
-/// later.
+/// later. Also gives its width before justification.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_line(
     text: &str,
@@ -910,7 +910,7 @@ pub(crate) fn place_line(
     boxes: &[&Ordered],
     justify: bool,
     fonts: &Fonts,
-) -> Line {
+) -> (Line, f32) {
     let fonts = &FontCache { prep, fonts };
     let char_at = |cluster: u32| {
         text.get(cluster as usize..)
@@ -1077,7 +1077,7 @@ pub(crate) fn place_line(
         });
     }
 
-    Line {
+    let line = Line {
         range: plan.range.clone(),
         content,
         runs: out,
@@ -1092,7 +1092,8 @@ pub(crate) fn place_line(
         ascent: metrics.ascent,
         descent: metrics.descent,
         ellipsis: false,
-    }
+    };
+    (line, natural)
 }
 
 /// Moves a line placed at the left edge to where `align` puts it, in the

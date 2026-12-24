@@ -222,7 +222,15 @@ impl<'a> Paragraph<'a> {
         } else {
             Rules::Mixed(&cj_at)
         };
-        let breaks = break_opportunities(text, options.word_break, rules);
+        let mut breaks = break_opportunities(text, options.word_break, rules);
+        // Bidi ends paragraphs at a few control characters that UAX #14 does
+        // not break after.
+        breaks.extend(parts.iter().map(|part| Break {
+            pos: part.range.end,
+            mandatory: true,
+        }));
+        breaks.sort_by_key(|b| (b.pos, !b.mandatory));
+        breaks.dedup_by_key(|b| b.pos);
         Ok(Self {
             text,
             fonts: Fonts::new(&prep, options.tab_size)?,
@@ -383,38 +391,152 @@ impl<'a> Paragraph<'a> {
         let Some(part) = self.parts.get(part) else {
             return Ok(None);
         };
-        let indent = self.indent(at);
-        let room = options.width.map(|w| w - indent);
-        let end = self.break_line(part, at, room.filter(|_| self.options.wrap), break_words);
-        let mut content_end = visible_end(text, at, end);
-
+        let mut set = self.fill(part, at, options, break_words)?;
+        let room = self.room(at, options);
         // Cut as the last line, or by the width without wrapping.
-        let too_wide =
-            |width: f32| part.measure.width(&self.boxes, at, content_end) > width + EPSILON;
-        let truncated = (options.last && end < text.len())
-            || (!self.options.wrap && room.is_some_and(too_wide));
+        let end = set.laid.next;
+        if (options.last && end < self.text.len())
+            || (!self.options.wrap && room.is_some_and(|room| !set.fits(room)))
+        {
+            set = self.cut(part, at, end, options)?;
+        }
+        Ok(Some(set.laid))
+    }
+
+    /// The width there is for the text of the line that starts at `at`.
+    fn room(&self, at: usize, options: &LineOptions) -> Option<f32> {
+        options.width.map(|w| w - self.indent(at))
+    }
+
+    /// The line from `at` with as much text as there is room for: up to the
+    /// last break opportunity that fits, else a part of the first word if
+    /// `break_words`, else that word.
+    ///
+    /// The widths of the text in the whole paragraph say what may fit. A line
+    /// can be wider than that, where cutting the text undoes its kerning or
+    /// changes its shapes, so the line as it is drawn decides.
+    fn fill(
+        &self,
+        part: &Part,
+        at: usize,
+        options: &LineOptions,
+        break_words: bool,
+    ) -> Result<Set, Error> {
+        let max = self.room(at, options).filter(|_| self.options.wrap);
+        let may_fit = |end: usize| {
+            max.is_none_or(|max| {
+                let end = visible_end(self.text, at, end);
+                part.measure.width(&self.boxes, at, end) <= max + EPSILON
+            })
+        };
+        let set = |end: usize| {
+            let cut = options.last && end < self.text.len();
+            let content_end = visible_end(self.text, at, end);
+            self.set(part, at..end, content_end, Vec::new(), cut, options)
+        };
+
+        let first = self.breaks.partition_point(|b| b.pos <= at);
+        let places = self.breaks.get(first..).unwrap_or_default();
+        let mut count = 0;
+        for b in places {
+            if !may_fit(b.pos) {
+                break;
+            }
+            count += 1;
+            if b.mandatory {
+                break;
+            }
+        }
+        let places = places.get(..count.max(1)).unwrap_or_default();
+        let word = places.first().map_or(part.range.end, |b| b.pos);
+        let Some(max) = max else {
+            return set(places.last().map_or(part.range.end, |b| b.pos));
+        };
+        if !break_words && count <= 1 {
+            return set(word);
+        }
+        let pieces = places.get(..count).unwrap_or_default();
+        if let Some(line) = longest(pieces, |b| b.pos, max, set)? {
+            return Ok(line);
+        }
+        if !break_words {
+            return set(word);
+        }
+
+        // A word too wide on its own: break it between grapheme clusters,
+        // keeping at least one per line.
+        let lo = self.graphemes.partition_point(|&g| g <= at);
+        let hi = self.graphemes.partition_point(|&g| g < word);
+        let inside = self.graphemes.get(lo..hi).unwrap_or_default();
+        let count = inside.iter().take_while(|&&g| may_fit(g)).count();
+        let pieces = inside.get(..count).unwrap_or_default();
+        let line = longest(pieces, |&g| g, max, set)?;
+        let cut = match (&line, inside.first()) {
+            (Some(line), _) => line.laid.next,
+            (None, Some(&first)) => first,
+            (None, None) => word,
+        };
+        // With only spaces left before the break, they hang on this line
+        // rather than make a line of their own.
+        if visible_end(self.text, cut, word) == cut {
+            return set(word);
+        }
+        line.map_or_else(|| set(cut), Ok)
+    }
+
+    /// The line `at..end` cut before its end, with the ellipsis.
+    fn cut(&self, part: &Part, at: usize, end: usize, options: &LineOptions) -> Result<Set, Error> {
+        let ellipsis = self.ellipsis(part.direction)?;
+        let all = visible_end(self.text, at, end);
+        let set = |content_end: usize| {
+            let ellipsis = ellipsis.clone();
+            self.set(part, at..end, content_end, ellipsis, true, options)
+        };
+        let Some(room) = self.room(at, options).filter(|_| !ellipsis.is_empty()) else {
+            return set(all);
+        };
+        let mark: f32 = ellipsis.iter().map(LineRun::width).sum();
+        // The latest grapheme boundary the ellipsis fits after, without the
+        // spaces before it.
+        let lo = self.graphemes.partition_point(|&g| g <= at);
+        let hi = self.graphemes.partition_point(|&g| g <= all);
+        let inside = self.graphemes.get(lo..hi).unwrap_or_default();
+        let content_end = |g: &usize| visible_end(self.text, at, *g);
+        let count = inside
+            .iter()
+            .rposition(|g| {
+                part.measure.width(&self.boxes, at, content_end(g)) <= room - mark + EPSILON
+            })
+            .map_or(0, |i| i + 1);
+        let pieces = inside.get(..count).unwrap_or_default();
+        longest(pieces, content_end, room, set)?.map_or_else(|| set(at), Ok)
+    }
+
+    /// The line over `range`, showing its text up to `content_end` and then
+    /// `ellipsis`; not aligned yet.
+    fn set(
+        &self,
+        part: &Part,
+        range: Range<usize>,
+        content_end: usize,
+        ellipsis: Vec<LineRun>,
+        truncated: bool,
+        options: &LineOptions,
+    ) -> Result<Set, Error> {
+        let text = self.text;
+        let Range { start: at, end } = range;
         let plan = Plan {
-            range: at..end,
+            range,
             direction: part.direction,
             last_in_paragraph: end >= part.range.end,
             cut: truncated,
-            room,
+            room: self.room(at, options),
             tab_origin: match part.direction {
-                Direction::LeftToRight => options.x + indent,
+                Direction::LeftToRight => options.x + self.indent(at),
                 Direction::RightToLeft => 0.0,
             },
             top: options.top,
         };
-        let mut ellipsis = Vec::new();
-        if truncated {
-            ellipsis = self.ellipsis(part.direction)?;
-            if let Some(room) = room.filter(|_| !ellipsis.is_empty()) {
-                let mark: f32 = ellipsis.iter().map(LineRun::width).sum();
-                content_end = self.fit_before(part, at, content_end, room - mark);
-            }
-        }
-        let has_ellipsis = !ellipsis.is_empty();
-
         let content = at..content_end;
         let mut runs = Vec::new();
         let mut missing = Vec::new();
@@ -435,10 +557,11 @@ impl<'a> Paragraph<'a> {
                 shaped.runs,
             );
         }
+        let has_ellipsis = !ellipsis.is_empty();
         runs.extend(ellipsis);
         let on_line = self.boxes.on(&content);
         let justify = self.options.align == Align::Justify;
-        let mut line = place_line(
+        let (mut line, natural) = place_line(
             text,
             &plan,
             content,
@@ -449,12 +572,15 @@ impl<'a> Paragraph<'a> {
             &self.fonts,
         );
         line.ellipsis = has_ellipsis;
-        Ok(Some(LineLayout {
-            line,
-            next: end,
-            truncated,
-            missing,
-        }))
+        Ok(Set {
+            laid: LineLayout {
+                line,
+                next: end,
+                truncated,
+                missing,
+            },
+            natural,
+        })
     }
 
     /// The ellipsis, if there is one, in the base style, as CSS sets it in
@@ -484,70 +610,50 @@ impl<'a> Paragraph<'a> {
         };
         Ok(shaped.runs.into_iter().map(run).collect())
     }
+}
 
-    /// Where the line that starts at `start` ends: at the last break
-    /// opportunity that fits in `max`, else inside the word if `break_words`.
-    fn break_line(&self, part: &Part, start: usize, max: Option<f32>, break_words: bool) -> usize {
-        let text = self.text;
-        let fits = |end: usize| {
-            max.is_none_or(|m| {
-                let end = visible_end(text, start, end);
-                part.measure.width(&self.boxes, start, end) <= m + EPSILON
-            })
+/// A line that is set, and may turn out too wide.
+struct Set {
+    laid: LineLayout,
+    /// Its width before justification.
+    natural: f32,
+}
+
+impl Set {
+    fn fits(&self, room: f32) -> bool {
+        self.natural <= room + EPSILON
+    }
+}
+
+/// The longest line that fits in `room`, of those that end at `places`, in
+/// order. All are expected to, so the last is tried first, then others in
+/// steps that double, as a wider line can only lose text.
+fn longest<T>(
+    places: &[T],
+    end: impl Fn(&T) -> usize,
+    room: f32,
+    set: impl Fn(usize) -> Result<Set, Error>,
+) -> Result<Option<Set>, Error> {
+    // The places before `fitting` fit; those from `wide` on do not.
+    let (mut fitting, mut wide) = (0, places.len());
+    let mut best = None;
+    let mut step = 1;
+    while fitting < wide {
+        let i = match best {
+            None => wide.saturating_sub(step),
+            Some(_) => fitting.midpoint(wide),
         };
-        let first = self.breaks.partition_point(|b| b.pos <= start);
-        let candidates = self.breaks.get(first..).unwrap_or_default();
-        let mut fit: Option<usize> = None;
-        for b in candidates.iter().take_while(|b| b.pos <= part.range.end) {
-            if fits(b.pos) {
-                if b.mandatory || b.pos >= part.range.end {
-                    return b.pos;
-                }
-                fit = Some(b.pos);
-                continue;
-            }
-            if let Some(fit) = fit {
-                return fit;
-            }
-            if !break_words {
-                return b.pos;
-            }
-            // A word too wide on its own: break it between grapheme
-            // clusters, keeping at least one per line.
-            let lo = self.graphemes.partition_point(|&g| g <= start);
-            let hi = self.graphemes.partition_point(|&g| g < b.pos);
-            let inside = self.graphemes.get(lo..hi).unwrap_or_default();
-            let cut = inside
-                .iter()
-                .copied()
-                .take_while(|&g| fits(g))
-                .last()
-                .or(inside.first().copied());
-            return match cut {
-                // With only spaces left before the break, they hang on this
-                // line rather than make a line of their own.
-                Some(g) if visible_end(text, g, b.pos) != g => g,
-                _ => b.pos,
-            };
+        let Some(place) = places.get(i) else { break };
+        let line = set(end(place))?;
+        if line.fits(room) {
+            best = Some(line);
+            fitting = i + 1;
+        } else {
+            wide = i;
+            step *= 2;
         }
-        part.range.end
     }
-
-    /// The latest grapheme boundary at or before `end` where the visible
-    /// text from `start` is at most `available` wide, for cutting before an
-    /// ellipsis. The result has trailing spaces trimmed.
-    fn fit_before(&self, part: &Part, start: usize, end: usize, available: f32) -> usize {
-        let lo = self.graphemes.partition_point(|&g| g <= start);
-        let hi = self.graphemes.partition_point(|&g| g <= end);
-        self.graphemes
-            .get(lo..hi)
-            .unwrap_or_default()
-            .iter()
-            .rev()
-            .map(|&g| visible_end(self.text, start, g))
-            .find(|&g| part.measure.width(&self.boxes, start, g) <= available + EPSILON)
-            .unwrap_or(start)
-    }
+    Ok(best)
 }
 
 /// The options are usable.

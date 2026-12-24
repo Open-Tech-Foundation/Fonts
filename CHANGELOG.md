@@ -45,6 +45,14 @@ versioning: [SemVer](https://semver.org/).
 - **otf-fonts-layout:** `layout` and `layout_spans` are loops over
   `Paragraph::line`. What they give is unchanged.
 
+### Fixed
+- **otf-fonts-layout:** no line is wider than its width when it could have
+  been shorter. Lines were fitted by the widths letters have in the whole
+  paragraph, but a letter can be wider at the end of a line, without its
+  kerning with the next one: `word` at 17 pixels gave `or`, 17.306 wide, on
+  a line of 17. The line as it is drawn decides now (CSS Text 3 §5), also
+  for the text before an ellipsis and for lines with tabs (D40).
+
 ## [0.9.1] - 2026-12-23
 
 ### Removed
