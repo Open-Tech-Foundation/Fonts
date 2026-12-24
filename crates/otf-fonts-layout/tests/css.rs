@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_layout::{
     Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineOptions,
-    OverflowWrap, Paragraph, Span, Style, layout, layout_spans,
+    OverflowWrap, Paragraph, Span, Style, WhiteSpace, layout, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -453,5 +453,254 @@ fn an_empty_box_among_right_to_left_text() {
     ] {
         let got = of(text, at, rtl);
         assert!(close(got.0, from) && close(got.1, to), "{text}: {got:?}");
+    }
+}
+
+// ----- Spaces at the end of a line: Text 3 §3, §4.1.3 and §8.2 -----
+
+const ALL_WHITE_SPACE: [WhiteSpace; 6] = [
+    WhiteSpace::Normal,
+    WhiteSpace::PreLine,
+    WhiteSpace::NoWrap,
+    WhiteSpace::Pre,
+    WhiteSpace::PreWrap,
+    WhiteSpace::BreakSpaces,
+];
+
+/// `text` in 20 pixels with `white-space` and, for a width, `text-align:
+/// right`.
+fn spaced(text: &str, white_space: WhiteSpace, width: Option<f32>) -> Layout {
+    let mut options = LayoutOptions::new(20.0)
+        .white_space(white_space)
+        .overflow_wrap(OverflowWrap::Normal)
+        .align(Align::Right);
+    options.width = width;
+    laid(text, &[], &options)
+}
+
+/// Where the glyphs of each line are, to the pixel.
+fn glyphs(block: &Layout) -> Vec<Vec<i32>> {
+    block.lines.iter().map(glyphs_at).collect()
+}
+
+/// `<div style="width: max-content">ab  </div>` and `min-content`: spaces at
+/// the end count in the first unless `white-space` removes them, and in the
+/// second also unless they can hang (§8.2). Widths as in Chrome.
+#[test]
+fn spaces_at_the_end_count_in_content_widths() {
+    let of = |text: &str, white_space| {
+        let base = Style::new(stack(), 20.0);
+        let spans = [Span::text(0..text.len(), base)];
+        let options = LayoutOptions::new(20.0)
+            .white_space(white_space)
+            .overflow_wrap(OverflowWrap::Normal);
+        let p = Paragraph::new(text, &base, &spans, &[], &options).unwrap();
+        let widths = [p.min_content_width(), p.max_content_width()];
+        widths.map(|w| w.unwrap().round() as i32)
+    };
+    for (white_space, max, min) in [
+        (WhiteSpace::Normal, 18, 24),
+        (WhiteSpace::PreLine, 18, 24),
+        (WhiteSpace::Pre, 30, 60),
+        (WhiteSpace::PreWrap, 30, 24),
+        (WhiteSpace::BreakSpaces, 30, 30),
+    ] {
+        assert_eq!(of("ab  ", white_space)[1], max, "{white_space:?}");
+        assert_eq!(of("ab  bbb ", white_space)[0], min, "{white_space:?}");
+    }
+    // Collapsed, as CSS has it for `nowrap`.
+    assert_eq!(of("ab bbb ", WhiteSpace::NoWrap), [48, 48]);
+}
+
+/// `<div style="width: 50px; text-align: right">ab  </div>`: spaces that are
+/// kept push the text away from the edge. Positions as in Chrome.
+#[test]
+fn kept_spaces_take_room_when_aligned() {
+    use WhiteSpace::{BreakSpaces, NoWrap, Normal, Pre, PreLine, PreWrap};
+    for white_space in [Normal, PreLine, NoWrap] {
+        let block = spaced("ab  ", white_space, Some(50.0));
+        assert_eq!(glyphs(&block), [[32, 42]], "{white_space:?}");
+    }
+    for white_space in [Pre, PreWrap, BreakSpaces] {
+        let block = spaced("ab  ", white_space, Some(50.0));
+        assert_eq!(glyphs(&block), [[20, 30, 38, 44]], "{white_space:?}");
+        assert!(close(block.lines[0].width, 30.0));
+        assert_eq!(block.lines[0].content, 0..4);
+    }
+
+    // `ab  bbbb ab  `: only under `pre-wrap` do they hang where a line wraps.
+    let text = "ab  bbbb ab  ";
+    let block = spaced(text, PreWrap, Some(50.0));
+    assert_eq!(
+        glyphs(&block),
+        [vec![32, 42], vec![18, 26, 34, 42], vec![20, 30, 38, 44]]
+    );
+    let block = spaced(text, BreakSpaces, Some(50.0));
+    assert_eq!(
+        glyphs(&block),
+        [
+            vec![20, 30, 38, 44],
+            vec![12, 20, 28, 36, 44],
+            vec![20, 30, 38, 44]
+        ]
+    );
+    // `pre` does not wrap, and starts at the left as it is too wide.
+    let block = spaced(text, Pre, Some(50.0));
+    assert_eq!(block.lines.len(), 1);
+    assert_eq!(glyphs(&block)[0][..5], [0, 10, 18, 24, 30]);
+    assert!(close(block.lines[0].width, 98.0));
+}
+
+/// `ab  ⏎b` in 26 pixels, room for one and a third of the spaces. Before a
+/// forced break spaces hang under `pre-wrap` only by what does not fit, so the
+/// line is full and not too wide. Positions as in Chrome.
+#[test]
+fn spaces_before_a_forced_break_hang_if_they_must() {
+    let of = |white_space, width| spaced("ab  \nb", white_space, Some(width));
+    let block = of(WhiteSpace::PreWrap, 26.0);
+    assert_eq!(glyphs(&block), [vec![0, 10, 18, 24], vec![18]]);
+    assert!(close(block.lines[0].width, 26.0));
+    assert!(close(block.width, 26.0));
+    let block = of(WhiteSpace::Pre, 26.0);
+    assert_eq!(glyphs(&block), [vec![0, 10, 18, 24], vec![18]]);
+    assert!(close(block.lines[0].width, 30.0));
+    // In 10 pixels, none of them has room, and the text does not either.
+    let block = of(WhiteSpace::PreWrap, 10.0);
+    assert!(close(block.lines[0].width, 18.0));
+    // With room for all, none hangs.
+    let block = of(WhiteSpace::PreWrap, 40.0);
+    assert_eq!(glyphs(&block)[0], [10, 20, 28, 34]);
+}
+
+/// `break-spaces`: a line can break after every space, also between two, but
+/// not before a line feed. Lines as in Chrome.
+#[test]
+fn break_spaces_wraps_spaces() {
+    let of = |text: &str, width, wrap| {
+        let options = LayoutOptions::new(20.0)
+            .white_space(WhiteSpace::BreakSpaces)
+            .overflow_wrap(wrap)
+            .width(width);
+        contents(text, &laid(text, &[], &options)).join("|")
+    };
+    let (normal, anywhere) = (OverflowWrap::Normal, OverflowWrap::Anywhere);
+    // The first space is not broken from the word, so it overflows.
+    assert_eq!(of("ab  b", 18.0, normal), "ab | b");
+    assert_eq!(of("ab  b", 18.0, anywhere), "ab|  |b");
+    assert_eq!(of("ab  \nb", 24.0, normal), "ab | |b");
+    assert_eq!(of("ab  \nb", 30.0, normal), "ab  |b");
+    // After other space separators, not after a no-break space.
+    assert_eq!(
+        of("a\u{2003}\u{2003}a", 0.0, normal),
+        "a\u{2003}|\u{2003}|a"
+    );
+    assert_eq!(of("a\u{a0}\u{a0}a", 0.0, normal), "a\u{a0}\u{a0}a");
+}
+
+/// `<pre dir=rtl style="width: 100px">אב  </pre>`: the spaces are at the left
+/// of the text.
+#[test]
+fn kept_spaces_right_to_left() {
+    let text = "אב  ";
+    let of = |white_space, width| {
+        let mut options = LayoutOptions::new(20.0).white_space(white_space);
+        options.shape.direction = Some(otf_fonts_shape::Direction::RightToLeft);
+        laid(text, &[], &options.width(width))
+    };
+    let x = |line: &Line, cluster: u32| {
+        let mut glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
+        glyphs.find(|g| g.cluster == cluster).unwrap().x
+    };
+    let line = &of(WhiteSpace::Pre, 100.0).lines[0];
+    assert!(close(x(line, 0), 87.34));
+    assert!(x(line, 5) < x(line, 4) && x(line, 4) < x(line, 2));
+    assert!(close(x(line, 5), line.x));
+    // Hanging, they stick out at the left, and the text stays.
+    let line = &of(WhiteSpace::PreWrap, 26.0).lines[0];
+    assert!(close(x(line, 0), 26.0 - 12.66));
+    assert!(close(line.x, 0.0) && close(line.width, 26.0));
+    assert!(x(line, 5) < -1.0);
+}
+
+/// `white-space: pre-wrap; tab-size: 2`: a tab at the end is as wide as it is
+/// there. Positions as in Chrome.
+#[test]
+fn a_kept_tab_is_as_wide_as_where_it_is() {
+    let of = |white_space, width| {
+        let mut options = LayoutOptions::new(20.0).white_space(white_space);
+        options.tab_size = 2.0;
+        options.width = width;
+        laid("ab\t", &[], &options.align(Align::Right))
+    };
+    assert!(close(of(WhiteSpace::Pre, None).width, 24.0));
+    for white_space in [WhiteSpace::Pre, WhiteSpace::PreWrap] {
+        let block = of(white_space, Some(60.0));
+        assert_eq!(glyphs(&block), [[36, 46, 54]]);
+    }
+    assert!(close(of(WhiteSpace::Normal, None).width, 18.0));
+}
+
+/// `<span style="padding-right: 5px">ab  </span>bbbb` under `pre-wrap`: the
+/// padding is between the spaces and the edge of the line, so they do not
+/// hang (§8.2), and without it they do.
+#[test]
+fn padding_after_spaces_keeps_them_from_hanging() {
+    let text = "ab  bbbb";
+    let of = |boxes: &[InlineBox]| {
+        let options = LayoutOptions::new(20.0)
+            .white_space(WhiteSpace::PreWrap)
+            .overflow_wrap(OverflowWrap::Normal);
+        laid(text, boxes, &options.width(35.0))
+    };
+    let edge = |margin, padding| InlineEdge::new(margin, 0.0, padding);
+    let none = InlineEdge::default();
+    let boxed = |end| [InlineBox::new(0..4).edges(none, end)];
+    assert!(close(of(&boxed(none)).lines[0].width, 18.0));
+    // A margin is not between them, as the line has no paint there.
+    assert!(close(of(&boxed(edge(5.0, 0.0))).lines[0].width, 23.0));
+    let kept = of(&boxed(edge(0.0, 5.0)));
+    assert_eq!(kept.lines[0].content, 0..4);
+    assert!(close(kept.lines[0].width, 35.0));
+    // The same for a cloned box that goes on, and for one in the middle.
+    let clone = InlineBox::new(0..8).edges(none, edge(0.0, 5.0));
+    let clone = clone.decoration_break(DecorationBreak::Clone);
+    assert_eq!(of(&[clone]).lines[0].content, 0..4);
+    let empty = InlineBox::new(4..4).edges(none, edge(0.0, 5.0));
+    assert_eq!(of(&[empty]).lines[0].content, 0..4);
+}
+
+/// A box around spaces that are kept has its edges at them:
+/// `<span style="padding: 0 5px">ab  </span>b` with `break-spaces`.
+#[test]
+fn a_box_ends_after_its_kept_spaces() {
+    let options = LayoutOptions::new(20.0)
+        .white_space(WhiteSpace::BreakSpaces)
+        .overflow_wrap(OverflowWrap::Normal);
+    let block = laid("ab  b", &[padded(0..4)], &options.width(29.0));
+    assert_eq!(contents("ab  b", &block), ["ab ", " b"]);
+    assert_eq!(rects(&block), [["0[0..29"], ["0 0..11]"]]);
+}
+
+/// A line that is cut has its ellipsis after the text, without the spaces
+/// before it, whatever `white-space` does with those at the end.
+#[test]
+fn an_ellipsis_replaces_spaces_at_the_end() {
+    let text = "ab  bbbb";
+    for white_space in ALL_WHITE_SPACE {
+        let mut options = LayoutOptions::new(20.0)
+            .white_space(white_space)
+            .max_lines(1, "x")
+            .width(45.0);
+        options.overflow_wrap = OverflowWrap::Normal;
+        let block = laid(text, &[], &options);
+        assert!(block.truncated && block.lines[0].ellipsis);
+        assert!(block.lines[0].width <= 45.0, "{white_space:?}");
+        let cut = &text[block.lines[0].content.clone()];
+        assert!(!cut.ends_with(' '), "{white_space:?}: {cut:?}");
+        // Without one, the spaces are as on any line.
+        options.ellipsis = None;
+        options.width = Some(30.0);
+        let block = laid(text, &[], &options);
+        assert!(block.truncated && !block.lines[0].ellipsis);
     }
 }

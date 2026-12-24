@@ -15,9 +15,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use otf_fonts_fuzz::{boxes, language, record, stacks, style, tiling};
+use otf_fonts_fuzz::{boxes, language, record, stacks, style, tiling, white_space};
 use otf_fonts_layout::{
-    Align, LayoutOptions, LineOptions, OverflowWrap, Paragraph, WordBreak, layout_spans,
+    Align, LayoutOptions, LineOptions, OverflowWrap, Paragraph, WhiteSpace, WordBreak, layout_spans,
 };
 use otf_fonts_shape::{
     BidiParagraphs, Direction, Segment, ShapeOptions, ShapedParagraph, ShapedText, shape_segments,
@@ -116,7 +116,8 @@ fn run(data: &[u8]) -> bool {
         (true, true) => OverflowWrap::Anywhere,
         (true, false) => OverflowWrap::BreakWord,
     };
-    options.wrap = flags & 0xc0 != 0xc0;
+    options.white_space = white_space(widths[7] ^ flags >> 6);
+    let wraps = !matches!(options.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre);
     options.ellipsis = (flags & 0x40 != 0).then(|| "…".to_owned());
     options.indent = f32::from(more % 5) * 7.0 - 7.0;
     options.shape.language = language(more).map(str::to_owned);
@@ -143,6 +144,14 @@ fn run(data: &[u8]) -> bool {
         })
         .collect();
 
+    // Nothing has less width with more text.
+    let tame = boxes
+        .iter()
+        .all(|b| b.start.margin >= 0.0 && b.end.margin >= 0.0)
+        && spans
+            .iter()
+            .all(|s| s.style().is_none_or(|s| s.letter_spacing >= 0.0));
+
     let (mut at, mut top) = (0, 0.0);
     let (mut lines, mut used) = (0, Vec::new());
     for &w in widths.iter().cycle() {
@@ -157,7 +166,7 @@ fn run(data: &[u8]) -> bool {
         assert_eq!(line.range, at..end, "lines must tile the text");
         assert!(laid.next > at && text.is_char_boundary(end));
         assert!(line.content.end <= line.range.end);
-        assert!(!laid.truncated || !options.wrap);
+        assert!(!laid.truncated || !wraps);
         assert!(line.width.is_finite() && line.height.is_finite());
 
         at = laid.next;
@@ -173,8 +182,16 @@ fn run(data: &[u8]) -> bool {
         let at = line.range.start;
         let narrower = LineOptions::new(width / 2.0).at(place.x, place.top);
         let tried = paragraph.line(at, &narrower).unwrap().unwrap();
-        if options.wrap && !text[line.range.clone()].contains('\t') {
+        if wraps && !text[line.range.clone()].contains('\t') {
             assert!(tried.next <= laid.next, "narrower, yet it holds more");
+        }
+        // A line that is too wide is the shortest there is.
+        let indent = if at == 0 { options.indent } else { 0.0 };
+        if tame && line.width > width - indent + 0.01 {
+            let shortest = LineOptions::new(0.0).at(place.x, place.top);
+            let shortest = paragraph.line(at, &shortest).unwrap().unwrap();
+            let line = &shortest.line;
+            assert_eq!(line.range.end, laid.next, "too wide, yet not the shortest");
         }
         let last = paragraph.line(at, &place.last(true)).unwrap().unwrap();
         assert_eq!(last.next, laid.next);
@@ -203,14 +220,15 @@ fn run(data: &[u8]) -> bool {
     };
     let max = paragraph.max_content_width().unwrap();
     assert_eq!(max, block_width(options.clone()));
-    if options.wrap {
+    {
         let min = paragraph.min_content_width().unwrap();
         // The breaks of `BreakWord` do not count in it.
         let counted = match options.overflow_wrap {
             OverflowWrap::BreakWord => OverflowWrap::Normal,
             other => other,
         };
-        let narrowest = options.clone().width(0.0).overflow_wrap(counted);
+        let mut narrowest = options.clone().width(0.0).overflow_wrap(counted);
+        narrowest.ellipsis = None;
         assert_eq!(min, block_width(narrowest));
     }
 

@@ -145,6 +145,8 @@ pub struct SeenLine {
     overflows: bool,
     /// There is a width, and it is no wider.
     fits: bool,
+    /// It is wider by about the slack.
+    tie: bool,
     ellipsis: bool,
     /// It shows no text, and is not just a line break.
     blank: bool,
@@ -158,9 +160,10 @@ enum Compared {
     Same,
     /// They differ as they should.
     Fixed,
-    /// A line holds more text, and fits: 0.9.1 summed the widths of a long
-    /// text with less precision, to about a thousandth. This must be rare.
-    Longer,
+    /// A line holds more or less text, as it is as wide as the width to the
+    /// slack that fitting allows, a thousandth: 0.9.1 summed the widths of a
+    /// long text with less precision. This must be rare.
+    Rounded,
 }
 
 /// Compares two blocks; an error if they differ in what they should not.
@@ -184,7 +187,12 @@ fn compare(new: &Seen, old: &Seen) -> Result<Compared, String> {
             // How much it overflowed before the ellipsis is not known.
             let cut = a.end < b.end && a.ellipsis && b.ellipsis;
             if a.end > b.end && a.fits {
-                return Ok(Compared::Longer);
+                return Ok(Compared::Rounded);
+            }
+            // The same with an ellipsis, where the text it is after can also
+            // be shorter: the old line fits by all of the slack.
+            if a.end == b.end && a.ellipsis && b.ellipsis && b.tie {
+                return Ok(Compared::Rounded);
             }
             // Spaces alone on a line, by its width.
             if a.blank && b.blank && a.end == b.end {
@@ -390,6 +398,9 @@ macro_rules! version {
                 let line = |line: &Line| SeenLine {
                     end: line.range.end,
                     overflows: options.width.is_some_and(|w| line.width > w + 0.001),
+                    tie: options
+                        .width
+                        .is_some_and(|w| (0.000_5..0.001_5).contains(&(line.width - w))),
                     fits: options.width.is_some_and(|w| line.width <= w + 0.001),
                     ellipsis: line.ellipsis,
                     blank: line.content.is_empty()
@@ -465,12 +476,12 @@ fn main() {
     let seed = args.next().unwrap_or(1);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (new, old) = (new::stacks(), old::stacks());
-    let [texts, lines, fixed, longer] = [0; 4].map(AtomicU64::new);
+    let [texts, lines, fixed, rounded] = [0; 4].map(AtomicU64::new);
     let start = Instant::now();
     std::thread::scope(|s| {
         for thread in 0..threads as u64 {
             let (new, old) = (&new, &old);
-            let (texts, lines, fixed, longer) = (&texts, &lines, &fixed, &longer);
+            let (texts, lines, fixed, rounded) = (&texts, &lines, &fixed, &rounded);
             s.spawn(move || {
                 for i in 0.. {
                     if start.elapsed() >= time {
@@ -487,8 +498,8 @@ fn main() {
                             Ok(Compared::Fixed) => {
                                 fixed.fetch_add(1, Ordering::Relaxed);
                             }
-                            Ok(Compared::Longer) => {
-                                longer.fetch_add(1, Ordering::Relaxed);
+                            Ok(Compared::Rounded) => {
+                                rounded.fetch_add(1, Ordering::Relaxed);
                             }
                             Err(what) => {
                                 eprintln!("different: {text:?}\n{what}");
@@ -502,15 +513,15 @@ fn main() {
             });
         }
     });
-    let (texts, longer) = (texts.into_inner(), longer.into_inner());
+    let (texts, rounded) = (texts.into_inner(), rounded.into_inner());
     println!(
         "{texts} texts, {} lines: identical, but for {} blocks with a line that 0.9.1 got wrong, \
-         and {longer} by rounding",
+         and {rounded} by rounding",
         lines.into_inner(),
         fixed.into_inner(),
     );
-    if longer * 1000 > texts {
-        eprintln!("too many lines hold more text for it to be rounding");
+    if rounded * 1000 > texts {
+        eprintln!("too many lines differ for it to be rounding");
         std::process::exit(1);
     }
 }

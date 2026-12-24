@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
     Atom, BaselineShift, DecorationBreak, InlineBox, InlineEdge, LineHeight, OBJECT_REPLACEMENT,
-    Span, Style,
+    Span, Style, WhiteSpace,
 };
 use otf_fonts_shape::Shaper;
 
@@ -77,6 +77,18 @@ pub fn language(b: u8) -> Option<&'static str> {
         6 => Some("ur"),
         7 => Some("el"),
         _ => Some("not a language!"),
+    }
+}
+
+/// A `white-space` from a byte.
+pub fn white_space(b: u8) -> WhiteSpace {
+    match b % 8 {
+        0..=2 => WhiteSpace::Normal,
+        3 => WhiteSpace::PreLine,
+        4 => WhiteSpace::NoWrap,
+        5 => WhiteSpace::Pre,
+        6 => WhiteSpace::PreWrap,
+        _ => WhiteSpace::BreakSpaces,
     }
 }
 

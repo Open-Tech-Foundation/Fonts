@@ -1389,6 +1389,18 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   that line starts at the end of the text, and its `next` is one past it. In
   one case Chrome 159 differs: in `bb ab<i></i>` where only the box does not
   fit, it lets the line overflow, though §5 has it wrap at the space, as here.
+- **Spaces at the end of a line** go by `WhiteSpace`, with the values of CSS
+  `white-space` (CSS Text 3 §3, §4.1.3). Collapsing stays with the caller, who
+  has the text of the neighbouring elements, so `PreLine` is as `Normal`.
+  Until now every line dropped its last spaces, which is right only for the
+  values that collapse, and for `pre-wrap` where a line wraps. Before a hard
+  break and at the end of the text, spaces under `pre-wrap` hang only if they
+  must: the line keeps them and is no wider than its width, with what is over
+  outside. They count in the largest width and not in the smallest (§8.2).
+  Padding or a border after them, on the same line, keeps them from hanging
+  (§8.2), so they are kept there. `break-spaces` breaks after each space, but
+  not before a hard break, as in Chrome. An ellipsis still comes right after
+  the text, whatever the spaces. All positions are Chrome's.
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as

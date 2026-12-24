@@ -58,6 +58,56 @@ pub enum OverflowWrap {
     BreakWord,
 }
 
+/// Whether lines wrap, and what happens to the spaces at the end of a line
+/// (CSS `white-space`).
+///
+/// The text is laid out as it is given: the caller collapses spaces and turns
+/// line feeds into spaces for the values that do so in CSS. A hard break left
+/// in the text always ends the line.
+///
+/// | Value | Wraps | Spaces at the end of a line |
+/// |---|---|---|
+/// | [`Normal`](Self::Normal), [`PreLine`](Self::PreLine) | yes | removed |
+/// | [`NoWrap`](Self::NoWrap) | no | removed |
+/// | [`Pre`](Self::Pre) | no | kept |
+/// | [`PreWrap`](Self::PreWrap) | yes | hang |
+/// | [`BreakSpaces`](Self::BreakSpaces) | yes | kept, and wrap |
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WhiteSpace {
+    /// Lines wrap, and spaces at their end are removed.
+    #[default]
+    Normal,
+    /// Lines end only at hard breaks. Spaces at their end are removed.
+    NoWrap,
+    /// Lines end only at hard breaks. Spaces at their end are kept, and take
+    /// up room.
+    Pre,
+    /// Lines wrap, and spaces at their end hang: where a line wraps, they are
+    /// not on it. Before a hard break and at the end of the text they are, and
+    /// take up the room there is; the rest sticks out of the line without
+    /// counting in its width. Spaces with the padding or the border of an
+    /// inline box after them do not hang, and are kept.
+    PreWrap,
+    /// As [`PreWrap`](Self::PreWrap), but spaces never hang: they take up room
+    /// at the end of a line as well, and a line can break after each of them.
+    BreakSpaces,
+    /// The same here as [`Normal`](Self::Normal): in CSS, it differs in how the
+    /// text is collapsed.
+    PreLine,
+}
+
+impl WhiteSpace {
+    /// Lines break at more than hard breaks.
+    pub(crate) fn wraps(self) -> bool {
+        !matches!(self, Self::NoWrap | Self::Pre)
+    }
+
+    /// Spaces take up room wherever they are.
+    pub(crate) fn keeps_spaces(self) -> bool {
+        matches!(self, Self::Pre | Self::BreakSpaces)
+    }
+}
+
 /// The height of each line.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum LineHeight {
@@ -91,12 +141,13 @@ pub struct LayoutOptions {
     pub max_lines: Option<usize>,
     /// Text that marks a cut: shown at the end of the last line kept when
     /// [`max_lines`](Self::max_lines) cuts text, or when a line is wider than
-    /// [`width`](Self::width) with [`wrap`](Self::wrap) off.
+    /// [`width`](Self::width) and [`white_space`](Self::white_space) does not
+    /// wrap.
     pub ellipsis: Option<String>,
-    /// Wrap lines at `width`. Off, each paragraph is one line, cut with the
-    /// ellipsis if it is too wide (CSS `white-space: nowrap` with
-    /// `text-overflow: ellipsis`).
-    pub wrap: bool,
+    /// Whether lines wrap at `width`, and what happens to the spaces at their
+    /// end (CSS `white-space`). Without wrapping, each paragraph is one line,
+    /// cut with the ellipsis if it is too wide (`text-overflow: ellipsis`).
+    pub white_space: WhiteSpace,
     /// Where lines may break between letters (CSS `word-break`).
     pub word_break: WordBreak,
     /// Whether a word that is wider than the line on its own may break
@@ -123,7 +174,7 @@ impl LayoutOptions {
             line_height: LineHeight::Normal,
             max_lines: None,
             ellipsis: None,
-            wrap: true,
+            white_space: WhiteSpace::Normal,
             word_break: WordBreak::Normal,
             overflow_wrap: OverflowWrap::Anywhere,
             tab_size: 8.0,
@@ -161,12 +212,19 @@ impl LayoutOptions {
         self
     }
 
-    /// Turns wrapping off: one line per paragraph, cut with `ellipsis` if
-    /// wider than the width.
+    /// Turns wrapping off ([`WhiteSpace::NoWrap`]): one line per paragraph,
+    /// cut with `ellipsis` if wider than the width.
     #[must_use]
     pub fn no_wrap(mut self, ellipsis: impl Into<String>) -> Self {
-        self.wrap = false;
+        self.white_space = WhiteSpace::NoWrap;
         self.ellipsis = Some(ellipsis.into());
+        self
+    }
+
+    /// Sets whether lines wrap and what happens to the spaces at their end.
+    #[must_use]
+    pub fn white_space(mut self, white_space: WhiteSpace) -> Self {
+        self.white_space = white_space;
         self
     }
 

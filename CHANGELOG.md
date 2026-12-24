@@ -27,6 +27,13 @@ versioning: [SemVer](https://semver.org/).
   `BreakWord`.
 - **otf-fonts-layout:** `LayoutOptions::indent` (CSS `text-indent`) puts
   space before the first line of the text.
+- **otf-fonts-layout:** `WhiteSpace` says what happens to spaces at the end
+  of a line, as CSS `white-space` does (CSS Text 3 §3 and §4.1.3, D40).
+  Under `Pre` and `BreakSpaces` they are kept and take up room, in the line
+  and in the content widths, and under `BreakSpaces` a line can break after
+  each. Under `PreWrap` they hang: where a line wraps they are not on it, and
+  before a hard break or the end of the text they take the room there is.
+  `Normal`, the default, lays out as before.
 - **otf-fonts-layout:** an `InlineBox` may have an empty range, for a padded
   `<span></span>`: it takes the room of its edges, and no line breaks between
   it and the text before it (CSS 2.1 §9.4.2, CSS Text 3 §5.1, D40).
@@ -39,9 +46,12 @@ versioning: [SemVer](https://semver.org/).
   its lines as `shape_segments` would, shaping again only those cut where
   shaping is not safe to break (D40).
 - **otf-fonts:** re-exports `Paragraph`, `LineOptions`, `LineLayout`,
-  `OverflowWrap` and `ShapedParagraph`.
+  `OverflowWrap`, `WhiteSpace` and `ShapedParagraph`.
 
 ### Changed
+- **otf-fonts-layout (breaking):** `LayoutOptions::white_space`, a
+  `WhiteSpace`, replaces `wrap`. Write `WhiteSpace::Normal` for `true` and
+  `WhiteSpace::NoWrap` for `false`. `no_wrap` is as it was.
 - **otf-fonts-layout (breaking):** `BoxProblem::Empty` is gone, as empty boxes
   are laid out. `BoxProblem::NotInside` is new, for a box that says it is
   inside one that it is not in.

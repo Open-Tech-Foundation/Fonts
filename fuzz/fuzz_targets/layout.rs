@@ -58,6 +58,9 @@ fuzz_target!(|data: &[u8]| {
     if head[3] & 2 != 0 {
         options = options.no_wrap("...");
     }
+    if head[3] & 2 == 0 {
+        options.white_space = otf_fonts_fuzz::white_space(head[2] ^ head[1]);
+    }
     options.overflow_wrap = match (head[3] & 4 == 0, head[3] & 0x80 == 0) {
         (false, _) => otf_fonts_layout::OverflowWrap::Normal,
         (true, true) => otf_fonts_layout::OverflowWrap::Anywhere,

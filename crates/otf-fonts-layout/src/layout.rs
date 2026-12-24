@@ -20,8 +20,8 @@ use crate::{Align, Error, LayoutOptions, LineHeight};
 pub struct Layout {
     /// The lines, top to bottom.
     pub lines: Vec<Line>,
-    /// The widest line's width (content and any ellipsis, without hanging
-    /// spaces, and with the first line's indent).
+    /// The widest line's width (content and any ellipsis, without spaces that
+    /// hang, and with the first line's indent).
     pub width: f32,
     /// The total height of the lines.
     pub height: f32,
@@ -37,8 +37,9 @@ pub struct Line {
     /// The text the line covers, including trailing spaces and the line or
     /// paragraph break that ends it.
     pub range: Range<usize>,
-    /// The part of [`range`](Self::range) that is drawn: without trailing
-    /// spaces and breaks, and without any text an ellipsis replaced.
+    /// The part of [`range`](Self::range) that is drawn: without the break and
+    /// without any text an ellipsis replaced. Whether it has the spaces at the
+    /// end is up to [`WhiteSpace`](crate::WhiteSpace).
     pub content: Range<usize>,
     /// The runs, in visual order (left to right on the line).
     pub runs: Vec<PositionedRun>,
@@ -54,7 +55,8 @@ pub struct Line {
     /// at its paragraph's start and overflows at the end, whatever the
     /// alignment: in right-to-left text, to the left.
     pub x: f32,
-    /// Width of the content (and ellipsis).
+    /// Width of the content (and ellipsis), without the part of its spaces that
+    /// hangs. Those glyphs are outside of it, after its end.
     pub width: f32,
     /// Top of the line box.
     pub top: f32,
@@ -942,6 +944,8 @@ pub(crate) struct Plan {
     pub last_in_paragraph: bool,
     /// Text is cut here, so the line is not justified.
     pub cut: bool,
+    /// Spaces from this byte on hang where there is no room for them.
+    pub hang_from: Option<usize>,
     /// The width there is for its content.
     pub room: Option<f32>,
     /// How far its left edge is from where tab stops are counted.
@@ -1014,7 +1018,21 @@ pub(crate) fn place_line(
             pen += *a;
         }
     }
-    let natural = pen;
+    // Spaces that hang are out of the line, on the side of its end.
+    let hung = match (plan.hang_from, plan.room) {
+        (Some(from), Some(room)) if pen > room => {
+            let widths = runs.iter().zip(&advances);
+            let spaces: f32 = widths
+                .filter(|(r, _)| r.kind == RunKind::Text)
+                .flat_map(|(r, a)| r.glyphs.iter().zip(a))
+                .filter(|(g, _)| g.cluster as usize >= from)
+                .map(|(_, a)| a)
+                .sum();
+            spaces.min(pen - room).max(0.0)
+        }
+        _ => 0.0,
+    };
+    let natural = pen - hung;
 
     // Justification: widen word separators on all but a paragraph's last
     // line, never on a line with an ellipsis.
@@ -1038,7 +1056,8 @@ pub(crate) fn place_line(
 
     let mut out = Vec::with_capacity(runs.len());
     let mut atoms = Vec::new();
-    let mut pen = 0.0f32;
+    let left = if rtl { -hung } else { 0.0 };
+    let mut pen = left;
     for item in items {
         let ri = match item {
             Item::Run(ri) => ri,
@@ -1144,7 +1163,7 @@ pub(crate) fn place_line(
         boxes: fragments,
         direction: plan.direction,
         x: 0.0,
-        width: pen,
+        width: pen - left - hung,
         top: plan.top,
         baseline,
         height,

@@ -14,10 +14,10 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use otf_fonts_fuzz::{boxes, is_inside, language, style, tiling};
+use otf_fonts_fuzz::{boxes, is_inside, language, style, tiling, white_space};
 use otf_fonts_layout::{
     Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, OverflowWrap,
-    Span, WordBreak, layout_spans,
+    Span, WhiteSpace, WordBreak, layout_spans,
 };
 
 /// Spans straight from the bytes, valid or not.
@@ -65,6 +65,8 @@ fuzz_target!(|data: &[u8]| {
     }
     if flags & 0x20 != 0 {
         options = options.no_wrap("...");
+    } else {
+        options.white_space = white_space(head[0].rotate_left(3) ^ head[2]);
     }
     options.word_break = match head[0] % 3 {
         0 => WordBreak::Normal,
@@ -135,7 +137,13 @@ fuzz_target!(|data: &[u8]| {
             .map(|e| e.edge.width())
             .sum();
         let slack = 0.01 + 1e-4 * (glyphs.abs() + atoms + edges.abs());
-        assert!((line.width - glyphs - atoms - edges).abs() <= slack);
+        // Without what hangs, which is spaces with no room, before a break.
+        let hung = glyphs + atoms + edges - line.width;
+        if hung.abs() > slack {
+            assert_eq!(options.white_space, WhiteSpace::PreWrap);
+            assert!(hung > 0.0 && text[line.content.clone()].ends_with(char::is_whitespace));
+            assert!(!line.ellipsis && line.width >= options.width.unwrap() - slack);
+        }
         for (i, b) in boxes.iter().enumerate() {
             let on: Vec<(usize, &BoxFragment)> = line
                 .boxes

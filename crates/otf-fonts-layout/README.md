@@ -177,7 +177,7 @@ let spans = [
 | `layout` | Lay out text across a font stack, in one style |
 | `layout_spans`, `Span`, `Style`, `Atom` | Lay out a paragraph of mixed styles and inline objects; spans tile the text and carry a caller's tag |
 | `Paragraph`, `LineOptions`, `LineLayout` | Prepare a paragraph once, then lay out any line of it in any width; its smallest and largest widths |
-| `LayoutOptions` | Size and shaping, width, alignment, first line's indent, line height, line limit, ellipsis, wrapping, `word_break`, `overflow_wrap`, tab size |
+| `LayoutOptions` | Size and shaping, width, alignment, first line's indent, line height, line limit, ellipsis, `white_space`, `word_break`, `overflow_wrap`, tab size |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |
@@ -186,6 +186,7 @@ let spans = [
 | `InlineBox`, `InlineEdge` | Margin, border and padding around a range of the text; boxes nest |
 | `BoxFragment`, `PositionedEdge`, `EdgeSide` | A box's piece on a line: its margin, border, padding and content extents, and the edges it draws |
 | `DecorationBreak` | CSS `box-decoration-break`: a wrapped box's edges once (`Slice`) or on every line (`Clone`) |
+| `WhiteSpace` | CSS `white-space`: whether lines wrap, and whether spaces at their end are removed, kept or hang |
 | `WordBreak` | CSS `word-break`: normal, break-all or keep-all |
 | `OverflowWrap` | CSS `overflow-wrap`: normal, anywhere or break-word |
 | `Error` | Shaping errors, invalid widths, spacing or line positions, invalid spans (`SpanProblem`) and invalid boxes (`BoxProblem`) |
@@ -195,7 +196,7 @@ let spans = [
 | Topic | Rule |
 | --- | --- |
 | **Line breaks** | UAX #14 for Unicode 18 (ICU4X), matching every line of Unicode's `LineBreakTest.txt`; hard breaks at line feed, CR LF, U+2028, U+2029 |
-| **Wrapping** | Greedy fill; spaces at the end of a line hang outside the width; a word wider than the line breaks between grapheme clusters, or overflows with `OverflowWrap::Normal`; `word_break` adds breaks between letters (`BreakAll`) or keeps CJK words whole (`KeepAll`) |
+| **Wrapping** | Greedy fill; spaces at the end of a line are removed, kept or hang, by `white_space`; a word wider than the line breaks between grapheme clusters, or overflows with `OverflowWrap::Normal`; `word_break` adds breaks between letters (`BreakAll`) or keeps CJK words whole (`KeepAll`) |
 | **Bidi** | Levels per paragraph, rules L1 and L2 per line, so trailing spaces and run order are right for each line |
 | **Alignment** | Start and end follow each paragraph's direction; justify widens word spaces on all but a paragraph's last line |
 | **Ellipsis** | With `max_lines`, or `no_wrap` and a width: text is cut at a grapheme boundary and the ellipsis placed at the line's end in its direction |
