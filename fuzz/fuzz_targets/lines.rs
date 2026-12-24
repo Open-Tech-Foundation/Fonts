@@ -16,7 +16,9 @@
 
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_fuzz::{boxes, language, record, stacks, style, tiling};
-use otf_fonts_layout::{Align, LayoutOptions, LineOptions, Paragraph, WordBreak, layout_spans};
+use otf_fonts_layout::{
+    Align, LayoutOptions, LineOptions, OverflowWrap, Paragraph, WordBreak, layout_spans,
+};
 use otf_fonts_shape::{
     BidiParagraphs, Direction, Segment, ShapeOptions, ShapedParagraph, ShapedText, shape_segments,
 };
@@ -109,7 +111,11 @@ fn run(data: &[u8]) -> bool {
         2 => WordBreak::BreakAll,
         _ => WordBreak::KeepAll,
     };
-    options.overflow_wrap = flags & 0x20 == 0;
+    options.overflow_wrap = match (flags & 0x20 == 0, more & 0x10 == 0) {
+        (false, _) => OverflowWrap::Normal,
+        (true, true) => OverflowWrap::Anywhere,
+        (true, false) => OverflowWrap::BreakWord,
+    };
     options.wrap = flags & 0xc0 != 0xc0;
     options.ellipsis = (flags & 0x40 != 0).then(|| "…".to_owned());
     options.indent = f32::from(more % 5) * 7.0 - 7.0;
@@ -197,7 +203,13 @@ fn run(data: &[u8]) -> bool {
     assert_eq!(max, block_width(options.clone()));
     if options.wrap {
         let min = paragraph.min_content_width().unwrap();
-        assert_eq!(min, block_width(options.clone().width(0.0)));
+        // The breaks of `BreakWord` do not count in it.
+        let counted = match options.overflow_wrap {
+            OverflowWrap::BreakWord => OverflowWrap::Normal,
+            other => other,
+        };
+        let narrowest = options.clone().width(0.0).overflow_wrap(counted);
+        assert_eq!(min, block_width(narrowest));
     }
 
     // In one width, from any thread or order, the lines of the whole block.
@@ -207,6 +219,17 @@ fn run(data: &[u8]) -> bool {
         let place = LineOptions::new(width).at(0.0, line.top);
         let laid = paragraph.line(line.range.start, &place).unwrap().unwrap();
         assert_eq!(&laid.line, line);
+    }
+    // `Anywhere` and `BreakWord` break lines the same way.
+    let other = match options.overflow_wrap {
+        OverflowWrap::Normal => None,
+        OverflowWrap::Anywhere => Some(OverflowWrap::BreakWord),
+        OverflowWrap::BreakWord => Some(OverflowWrap::Anywhere),
+    };
+    if let Some(other) = other {
+        let options = options.clone().width(width).overflow_wrap(other);
+        let same = layout_spans(&text, &base, &spans, &boxes, &options).unwrap();
+        assert_eq!(same, block);
     }
 
     used.sort_unstable();

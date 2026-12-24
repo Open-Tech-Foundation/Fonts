@@ -1192,7 +1192,7 @@ against Chrome.
   tailoring of ours and ships now. `break_words` was CSS's
   `overflow-wrap`, not `word-break`, and is renamed `overflow_wrap`: it
   breaks only a word too wide for a line, while `word_break` changes the
-  break opportunities themselves.
+  break opportunities themselves. (Since D40 it is an enum.)
 - **Atoms shift too.** `Atom::baseline_shift` takes the same
   `BaselineShift`, by the same rules: `Sub` and `Super` from the base
   size, a length as given, and `Middle` centring the atom's box (its
@@ -1360,13 +1360,20 @@ line may have to be laid out twice. `layout_spans` has one width for all.
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as
-  the lines do, and are not kept. `overflow_wrap` counts in the smallest, as
-  CSS `anywhere`; `break-word`, which does not, needs a paragraph without it.
+  the lines do, and are not kept.
+- **`overflow_wrap` is an enum,** `OverflowWrap`, with the values of CSS Text
+  3: `Normal`, `Anywhere` and `BreakWord`. It was a `bool` (D38), which had
+  no way to say whether its breaks count in the smallest width. `Anywhere`
+  and `BreakWord` break lines the same way; only `Anywhere`'s breaks count,
+  so with `BreakWord` the smallest width is the one of `Normal`. The old
+  `true` is `Anywhere`, and `LayoutOptions::new` still sets that, so that
+  lines stay as they were, though CSS starts from `normal`. For that reason
+  the enum has no `Default`.
 - **Tests:** `tests/lines.rs` in `otf-fonts-layout`: widths that change by
   line, and equal ones against `layout_spans`; trying again narrower;
   right-to-left and mixed text; joined Arabic and a ligature at a break;
   cloned and sliced boxes; an ellipsis on a chosen line; no width at all;
-  indents; threads; content widths. `tests/paragraph.rs` in `otf-fonts-shape` compares every
+  indents; threads; content widths, for each `OverflowWrap`. `tests/paragraph.rs` in `otf-fonts-shape` compares every
   cut with shaping it whole, in the long-context font too, and a unit test counts the bytes shaped again.
   The `lines` fuzz target gives each line a random width, tries it narrower,
   and compares its glyphs with shaping it whole. It reports how many inputs

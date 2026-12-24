@@ -22,7 +22,9 @@ versioning: [SemVer](https://semver.org/).
 - **otf-fonts-layout:** `Paragraph::min_content_width` and
   `Paragraph::max_content_width` (CSS min-content and max-content): the
   widest piece that no line break divides, and the widest line between hard
-  breaks, with the edges of inline boxes and the indent.
+  breaks, with the edges of inline boxes and the indent. As in CSS, breaks
+  inside words count in the first with `OverflowWrap::Anywhere`, not with
+  `BreakWord`.
 - **otf-fonts-layout:** `LayoutOptions::indent` (CSS `text-indent`) puts
   space before the first line of the text.
 - **otf-fonts-layout:** `Error::InvalidPosition`, for a line asked for past
@@ -30,10 +32,16 @@ versioning: [SemVer](https://semver.org/).
 - **otf-fonts-shape:** `ShapedParagraph` shapes a paragraph once and gives
   its lines as `shape_segments` would, shaping again only those cut where
   shaping is not safe to break (D40).
-- **otf-fonts:** re-exports `Paragraph`, `LineOptions`, `LineLayout` and
-  `ShapedParagraph`.
+- **otf-fonts:** re-exports `Paragraph`, `LineOptions`, `LineLayout`,
+  `OverflowWrap` and `ShapedParagraph`.
 
 ### Changed
+- **otf-fonts-layout, otf-fonts (breaking):** `LayoutOptions::overflow_wrap`
+  is an `OverflowWrap` instead of a `bool`, with the values of CSS Text 3:
+  `Normal`, `Anywhere` and `BreakWord` (D40). Write `Normal` for `false`,
+  and `Anywhere` or `BreakWord` for `true`: both break lines as `true` did.
+  The default, `Anywhere`, lays out as before. There is a builder method of
+  the same name.
 - **otf-fonts-layout:** `layout` and `layout_spans` are loops over
   `Paragraph::line`. What they give is unchanged.
 

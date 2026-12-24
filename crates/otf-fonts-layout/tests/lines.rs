@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 use otf_fonts_core::{Font, GlyphId, Variations};
 use otf_fonts_layout::{
     Align, Atom, BaselineShift, DecorationBreak, EdgeSide, Error, InlineBox, InlineEdge,
-    LayoutOptions, Line, LineHeight, LineLayout, LineOptions, Paragraph, Span, Style, WordBreak,
-    layout_spans,
+    LayoutOptions, Line, LineHeight, LineLayout, LineOptions, OverflowWrap, Paragraph, Span, Style,
+    WordBreak, layout_spans,
 };
 use otf_fonts_shape::{Direction, Shaper};
 
@@ -386,7 +386,7 @@ fn a_width_too_narrow_for_any_break() {
     assert_eq!(contents(text, &got), ["e\u{301}", "f", "i", "a", "b"]);
     // Or not inside words at all.
     let mut options = LayoutOptions::new(16.0);
-    options.overflow_wrap = false;
+    options.overflow_wrap = OverflowWrap::Normal;
     let p = paragraph(text, &[], &options);
     assert_eq!(contents(text, &lines(&p, &[0.0])), ["e\u{301}fi", "ab"]);
     assert!(line(&p, 0, 0.0).line.width > 0.0, "it overflows");
@@ -482,7 +482,8 @@ fn a_paragraph_is_shared_across_threads() {
 // ----- Content widths -----
 
 /// The min- and max-content widths, checked against the block laid out at
-/// width 0 and without a width.
+/// width 0 (where the breaks of `BreakWord` do not count) and without a
+/// width.
 fn content_widths(
     text: &str,
     base: &Style<'_>,
@@ -496,7 +497,11 @@ fn content_widths(
         p.max_content_width().unwrap(),
     );
     let block = |options: &LayoutOptions| layout_spans(text, base, spans, boxes, options).unwrap();
-    assert_eq!(min, block(&options.clone().width(0.0)).width, "{text:?}");
+    let mut counted = options.clone().width(0.0);
+    if counted.overflow_wrap == OverflowWrap::BreakWord {
+        counted.overflow_wrap = OverflowWrap::Normal;
+    }
+    assert_eq!(min, block(&counted).width, "{text:?}");
     let widest = block(options);
     assert_eq!(max, widest.width, "{text:?}");
     // In them nothing overflows, and nothing wraps.
@@ -523,7 +528,7 @@ fn width_of(text: &str) -> f32 {
 /// Breaks only where `word_break` says.
 fn whole_words() -> LayoutOptions {
     let mut options = LayoutOptions::new(16.0);
-    options.overflow_wrap = false;
+    options.overflow_wrap = OverflowWrap::Normal;
     options
 }
 
@@ -578,10 +583,11 @@ fn content_widths_follow_word_break() {
         min / 20.0
     };
     // Between any two, but not before the comma.
-    assert!(close(em(WordBreak::Normal, false), 2.0));
+    assert!(close(em(WordBreak::Normal, OverflowWrap::Normal), 2.0));
     // Only after it.
-    assert!(close(em(WordBreak::KeepAll, false), 7.0));
-    assert!(close(em(WordBreak::KeepAll, true), 1.0));
+    assert!(close(em(WordBreak::KeepAll, OverflowWrap::Normal), 7.0));
+    assert!(close(em(WordBreak::KeepAll, OverflowWrap::BreakWord), 7.0));
+    assert!(close(em(WordBreak::KeepAll, OverflowWrap::Anywhere), 1.0));
 
     let words = |b| plain_widths("waffled on", &[], &whole_words().word_break(b)).0;
     assert!(close(words(WordBreak::BreakAll), width_of("w")));
@@ -651,4 +657,88 @@ fn content_widths_count_objects_and_styles() {
     assert!(close(max, width_of("a") + 2.0 * space + 33.0 + word));
     // An object is never divided.
     assert!(close(widths(&LayoutOptions::new(16.0)).0, 33.0));
+}
+
+// ----- `overflow-wrap` -----
+
+const WRAPS: [OverflowWrap; 3] = [
+    OverflowWrap::Normal,
+    OverflowWrap::Anywhere,
+    OverflowWrap::BreakWord,
+];
+
+#[test]
+fn only_anywhere_makes_the_smallest_width_smaller() {
+    let min = |text: &str, boxes: &[InlineBox], options: &LayoutOptions| {
+        WRAPS.map(|w| plain_widths(text, boxes, &options.clone().overflow_wrap(w)).0)
+    };
+    let options = LayoutOptions::new(16.0);
+    // CSS Text 3: the widest word, but for `anywhere` the widest letter.
+    let text = "an office waffled";
+    let word = width_of("waffled");
+    let [normal, anywhere, break_word] = min(text, &[], &options);
+    assert!(close(normal, word) && close(break_word, word));
+    assert!(close(anywhere, width_of("w")));
+
+    // The breaks of `word-break` count for all three.
+    let all = options.clone().word_break(WordBreak::BreakAll);
+    let [normal, anywhere, break_word] = min(text, &[], &all);
+    assert!(close(normal, width_of("w")));
+    assert_eq!([anywhere, break_word], [normal; 2]);
+
+    // With the edges of a cloned box on every line, and the indent.
+    let side = InlineEdge::new(0.0, 1.0, 4.0);
+    let boxed = [InlineBox::new(0..text.len())
+        .edges(side, side)
+        .decoration_break(DecorationBreak::Clone)];
+    let [normal, anywhere, break_word] = min(text, &boxed, &options);
+    assert!(close(normal, word + 10.0) && close(break_word, word + 10.0));
+    assert!(close(anywhere, width_of("w") + 10.0));
+    let [normal, anywhere, break_word] = min(text, &[], &options.clone().indent(100.0));
+    assert!(close(normal, width_of("an") + 100.0));
+    assert_eq!(break_word, normal);
+    assert!(close(anywhere, width_of("a") + 100.0));
+
+    // Joined text too, whose letters are narrower or wider apart.
+    let [normal, anywhere, break_word] = min("مستشفيات", &[], &options);
+    assert_eq!(break_word, normal);
+    assert!(anywhere < normal / 2.0);
+
+    // The widest line has no break inside a word in any of them.
+    let max = WRAPS.map(|w| plain_widths(text, &[], &options.clone().overflow_wrap(w)).1);
+    assert_eq!(max, [max[0]; 3]);
+}
+
+#[test]
+fn break_word_breaks_lines_as_anywhere() {
+    let styled = "The supercalifragilistic waffle, e\u{301}e\u{301}e\u{301}e\u{301} مستشفيات";
+    let mut broke = 0;
+    for text in [LATIN, MIXED, styled, "日本語", "a\u{a0}b\nwaffled "] {
+        let side = InlineEdge::new(1.0, 1.0, 2.0);
+        let boxes = [InlineBox::new(0..text.len())
+            .edges(side, side)
+            .decoration_break(DecorationBreak::Clone)];
+        for word_break in [WordBreak::Normal, WordBreak::BreakAll, WordBreak::KeepAll] {
+            let options = LayoutOptions::new(16.0).word_break(word_break);
+            let options = options.align(Align::Justify).max_lines(9, "…");
+            let [normal, anywhere, break_word] =
+                WRAPS.map(|w| paragraph(text, &boxes, &options.clone().overflow_wrap(w)));
+            for width in [0.0, 11.0, 30.0, 47.0, 90.0, 400.0] {
+                let got = lines(&break_word, &[width, width / 2.0]);
+                assert_eq!(got, lines(&anywhere, &[width, width / 2.0]), "{text:?}");
+                broke += usize::from(got != lines(&normal, &[width, width / 2.0]));
+
+                let spans = [Span::text(0..text.len(), base())];
+                let block = |w| {
+                    let options = options.clone().width(width).overflow_wrap(w);
+                    layout_spans(text, &base(), &spans, &boxes, &options).unwrap()
+                };
+                assert_eq!(
+                    block(OverflowWrap::BreakWord),
+                    block(OverflowWrap::Anywhere)
+                );
+            }
+        }
+    }
+    assert!(broke > 20, "words that do not fit were tested: {broke}");
 }

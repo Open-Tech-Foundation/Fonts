@@ -346,7 +346,7 @@ fn run_texts<'a>(run: &PositionedRun, text: &'a str) -> Vec<(usize, GlyphId, Opt
 /// `options.width`, and each line is shaped and reordered for display on its
 /// own (bidi rules L1 and L2 per line). Spaces at the end of a line hang
 /// outside the width. A word wider than the line on its own breaks between
-/// grapheme clusters if `options.overflow_wrap` is set. `options.word_break`
+/// grapheme clusters unless `options.overflow_wrap` is `Normal`. `options.word_break`
 /// adds or removes break opportunities between letters.
 ///
 /// This is [`layout_spans`] with one span over the whole text, in the same

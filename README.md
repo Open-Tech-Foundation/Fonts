@@ -209,7 +209,7 @@ Requires Rust 1.98.1+.
 | `Shaper`, `shape_text` | Shape one run with one font, or mixed text across a font stack |
 | `ShapeOptions`, `Feature`, `Direction` | Size, OpenType features, base direction, script and language |
 | `ShapedText`, `GlyphRun`, `Glyph` | Runs in logical and visual order, positioned glyphs, uncovered text |
-| `layout`, `LayoutOptions`, `Align`, `LineHeight` | Wrap a paragraph to a width, align or justify it, cut it with an ellipsis |
+| `layout`, `LayoutOptions`, `Align`, `LineHeight`, `WordBreak`, `OverflowWrap` | Wrap a paragraph to a width, align or justify it, cut it with an ellipsis |
 | `Layout`, `Line`, `PositionedRun`, `PositionedGlyph` | Lines with baselines and metrics; glyphs at their final positions; `glyph_texts` for what each glyph stands for |
 | `subset`, `GlyphSet`, `SubsetOptions`, `Subset` | Keep the glyphs used, optionally pinning a variable font's instance; get the font file, old → new glyph map, `ToUnicode` text, widths, bounding box and CIDs |
 | `decode_woff`, `web_font_format`, `WoffOptions` | WOFF and WOFF2 to OpenType for `Font::from_bytes` (feature `woff`) |

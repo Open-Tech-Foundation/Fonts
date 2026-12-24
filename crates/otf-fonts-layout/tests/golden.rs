@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 
 use otf_fonts_core::{Font, Variations};
-use otf_fonts_layout::{Align, Layout, LayoutOptions, LineHeight, layout};
+use otf_fonts_layout::{Align, Layout, LayoutOptions, LineHeight, OverflowWrap, layout};
 use otf_fonts_shape::{Direction, Shaper};
 
 fn shaper(name: &str) -> Shaper {
@@ -204,7 +204,7 @@ fn long_word_breaks() {
 #[test]
 fn long_word_overflows_without_overflow_wrap() {
     let mut o = LayoutOptions::new(24.0).width(150.0);
-    o.overflow_wrap = false;
+    o.overflow_wrap = OverflowWrap::Normal;
     check(
         "long_word_overflow",
         &stack(),

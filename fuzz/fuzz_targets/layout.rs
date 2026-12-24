@@ -58,7 +58,11 @@ fuzz_target!(|data: &[u8]| {
     if head[3] & 2 != 0 {
         options = options.no_wrap("...");
     }
-    options.overflow_wrap = head[3] & 4 == 0;
+    options.overflow_wrap = match (head[3] & 4 == 0, head[3] & 0x80 == 0) {
+        (false, _) => otf_fonts_layout::OverflowWrap::Normal,
+        (true, true) => otf_fonts_layout::OverflowWrap::Anywhere,
+        (true, false) => otf_fonts_layout::OverflowWrap::BreakWord,
+    };
     options.word_break = match (head[3] >> 3) % 3 {
         0 => otf_fonts_layout::WordBreak::Normal,
         1 => otf_fonts_layout::WordBreak::BreakAll,

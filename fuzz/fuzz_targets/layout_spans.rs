@@ -16,8 +16,8 @@
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_fuzz::{boxes, is_inside, language, style, tiling};
 use otf_fonts_layout::{
-    Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, Span,
-    WordBreak, layout_spans,
+    Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, OverflowWrap,
+    Span, WordBreak, layout_spans,
 };
 
 /// Spans straight from the bytes, valid or not.
@@ -71,7 +71,11 @@ fuzz_target!(|data: &[u8]| {
         1 => WordBreak::BreakAll,
         _ => WordBreak::KeepAll,
     };
-    options.overflow_wrap = head[2] & 0x40 == 0;
+    options.overflow_wrap = match (head[2] & 0x40 == 0, head[2] & 0x80 == 0) {
+        (false, _) => OverflowWrap::Normal,
+        (true, true) => OverflowWrap::Anywhere,
+        (true, false) => OverflowWrap::BreakWord,
+    };
     options.shape.language = language(head[1] ^ head[2]).map(str::to_owned);
     let valid = flags & 0x80 == 0;
     let spans = if valid {

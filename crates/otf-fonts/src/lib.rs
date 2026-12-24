@@ -42,9 +42,9 @@ pub use otf_fonts_bundled::add_to as add_bundled_fonts;
 pub use otf_fonts_layout::{
     Align, Atom, BaselineShift, BoxFragment, BoxProblem, DecorationBreak, EdgeSide,
     Error as LayoutError, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight,
-    LineLayout, LineOptions, OBJECT_REPLACEMENT, Paragraph, PositionedAtom, PositionedEdge,
-    PositionedGlyph, PositionedRun, Span, SpanKind, SpanProblem, Style as SpanStyle, WordBreak,
-    layout, layout_spans,
+    LineLayout, LineOptions, OBJECT_REPLACEMENT, OverflowWrap, Paragraph, PositionedAtom,
+    PositionedEdge, PositionedGlyph, PositionedRun, Span, SpanKind, SpanProblem,
+    Style as SpanStyle, WordBreak, layout, layout_spans,
 };
 #[cfg(feature = "shape")]
 pub use otf_fonts_shape::{

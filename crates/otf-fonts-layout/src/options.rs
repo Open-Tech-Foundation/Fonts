@@ -38,6 +38,26 @@ pub enum WordBreak {
     KeepAll,
 }
 
+/// Whether a word that is wider than the line on its own may break inside
+/// (CSS `overflow-wrap`).
+///
+/// Separate from [`WordBreak`], which says where lines may break whether or
+/// not a word fits.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum OverflowWrap {
+    /// No: it overflows the line.
+    Normal,
+    /// Between any two grapheme clusters. These breaks count in
+    /// [`Paragraph::min_content_width`](crate::Paragraph::min_content_width),
+    /// so a box sized to its text can be as narrow as one cluster.
+    Anywhere,
+    /// Lines break as with [`Anywhere`](Self::Anywhere), but the breaks do
+    /// not count in
+    /// [`Paragraph::min_content_width`](crate::Paragraph::min_content_width),
+    /// which is as with [`Normal`](Self::Normal).
+    BreakWord,
+}
+
 /// The height of each line.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum LineHeight {
@@ -79,11 +99,10 @@ pub struct LayoutOptions {
     pub wrap: bool,
     /// Where lines may break between letters (CSS `word-break`).
     pub word_break: WordBreak,
-    /// Break inside a word that is wider than the line on its own, between
-    /// grapheme clusters, rather than let it overflow (CSS `overflow-wrap:
-    /// break-word`). Separate from [`word_break`](Self::word_break), which
-    /// adds break opportunities whether or not a word fits.
-    pub overflow_wrap: bool,
+    /// Whether a word that is wider than the line on its own may break
+    /// inside (CSS `overflow-wrap`). [`new`](Self::new) sets
+    /// [`OverflowWrap::Anywhere`]; CSS starts from `normal`.
+    pub overflow_wrap: OverflowWrap,
     /// Distance between tab stops, in spaces of the first font.
     pub tab_size: f32,
     /// Space before the first line of the text, on the side of its
@@ -106,7 +125,7 @@ impl LayoutOptions {
             ellipsis: None,
             wrap: true,
             word_break: WordBreak::Normal,
-            overflow_wrap: true,
+            overflow_wrap: OverflowWrap::Anywhere,
             tab_size: 8.0,
             indent: 0.0,
         }
@@ -162,6 +181,13 @@ impl LayoutOptions {
     #[must_use]
     pub fn word_break(mut self, word_break: WordBreak) -> Self {
         self.word_break = word_break;
+        self
+    }
+
+    /// Sets whether a word wider than the line may break inside.
+    #[must_use]
+    pub fn overflow_wrap(mut self, overflow_wrap: OverflowWrap) -> Self {
+        self.overflow_wrap = overflow_wrap;
         self
     }
 

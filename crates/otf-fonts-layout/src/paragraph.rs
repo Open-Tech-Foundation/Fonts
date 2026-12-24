@@ -15,7 +15,7 @@ use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line,
 };
 use crate::spans::{self, Prepared, Span, Style};
-use crate::{Align, Error, LayoutOptions, LineHeight};
+use crate::{Align, Error, LayoutOptions, LineHeight, OverflowWrap};
 
 /// Slack when comparing widths, so rounding never pushes a fitting word to
 /// the next line.
@@ -257,7 +257,7 @@ impl<'a> Paragraph<'a> {
     /// a place kept from another width.
     pub fn line(&self, at: usize, options: &LineOptions) -> Result<Option<LineLayout>, Error> {
         options.validate()?;
-        let Some(mut laid) = self.compose(at, options)? else {
+        let Some(mut laid) = self.compose(at, options, self.break_words())? else {
             return Ok(None);
         };
         let width = options.width.unwrap_or(laid.line.width + self.indent(at));
@@ -268,19 +268,22 @@ impl<'a> Paragraph<'a> {
     /// The smallest width that holds the text (CSS's min-content size): the
     /// width of its widest piece that no line break divides, as set on a line
     /// of its own, with the edges of the inline boxes that are on that line
-    /// and, for the first, the indent. It is the width of the block laid out
-    /// at width 0, with no limit on lines.
+    /// and, for the first, the indent.
     ///
-    /// Where lines may break is as [`LayoutOptions`] says: `word_break`, and
-    /// with `overflow_wrap` between any two grapheme clusters, so that the
-    /// widest cluster decides (CSS `overflow-wrap: anywhere`; for
-    /// `break-word`, which leaves the min-content size alone, take it from a
-    /// paragraph without `overflow_wrap`). Without `wrap` there are only hard
-    /// breaks, and this is [`max_content_width`](Self::max_content_width).
+    /// Where lines may break is as [`LayoutOptions`] says: by `word_break`,
+    /// and with [`OverflowWrap::Anywhere`] between any two grapheme clusters,
+    /// so that the widest cluster decides. [`OverflowWrap::BreakWord`] does
+    /// not count here, as in CSS. This is the width of the block laid out at
+    /// width 0 with no limit on lines, for `BreakWord` with
+    /// [`OverflowWrap::Normal`] in its place. Without `wrap` there are only
+    /// hard breaks, and it is
+    /// [`max_content_width`](Self::max_content_width).
     ///
     /// This lays out every piece, so keep the result.
     pub fn min_content_width(&self) -> Result<f32, Error> {
-        self.widest_line(self.options.wrap.then_some(0.0))
+        // The breaks of `BreakWord` do not count (CSS Text 3).
+        let break_words = self.options.overflow_wrap == OverflowWrap::Anywhere;
+        self.widest_line(self.options.wrap.then_some(0.0), break_words)
     }
 
     /// The width of the text without wrapping (CSS's max-content size): of
@@ -290,18 +293,23 @@ impl<'a> Paragraph<'a> {
     ///
     /// This lays out every line, so keep the result.
     pub fn max_content_width(&self) -> Result<f32, Error> {
-        self.widest_line(None)
+        self.widest_line(None, self.break_words())
+    }
+
+    /// Whether lines may break inside a word that is wider than them.
+    fn break_words(&self) -> bool {
+        self.options.overflow_wrap != OverflowWrap::Normal
     }
 
     /// The width of the block with every line in `width`, as
-    /// [`Layout::width`].
-    fn widest_line(&self, width: Option<f32>) -> Result<f32, Error> {
+    /// [`Layout::width`], breaking inside words or not.
+    fn widest_line(&self, width: Option<f32>, break_words: bool) -> Result<f32, Error> {
         let options = LineOptions {
             width,
             ..LineOptions::default()
         };
         let (mut at, mut widest) = (0, 0.0f32);
-        while let Some(laid) = self.compose(at, &options)? {
+        while let Some(laid) = self.compose(at, &options, break_words)? {
             widest = widest.max(laid.line.width + self.indent(at));
             at = laid.next;
         }
@@ -326,7 +334,7 @@ impl<'a> Paragraph<'a> {
         while out.lines.len() < max {
             options.last = out.lines.len() + 1 == max;
             options.top = out.height;
-            let Some(laid) = self.compose(at, &options)? else {
+            let Some(laid) = self.compose(at, &options, self.break_words())? else {
                 break;
             };
             out.width = out.width.max(laid.line.width + self.indent(at));
@@ -359,8 +367,14 @@ impl<'a> Paragraph<'a> {
         align_line(line, self.options.align, width - indent, left);
     }
 
-    /// The line that starts at `at`, not aligned yet.
-    fn compose(&self, at: usize, options: &LineOptions) -> Result<Option<LineLayout>, Error> {
+    /// The line that starts at `at`, not aligned yet, breaking inside a word
+    /// that is wider than it or not.
+    fn compose(
+        &self,
+        at: usize,
+        options: &LineOptions,
+        break_words: bool,
+    ) -> Result<Option<LineLayout>, Error> {
         let text = self.text;
         if !text.is_char_boundary(at) {
             return Err(Error::InvalidPosition(at));
@@ -371,7 +385,7 @@ impl<'a> Paragraph<'a> {
         };
         let indent = self.indent(at);
         let room = options.width.map(|w| w - indent);
-        let end = self.break_line(part, at, room.filter(|_| self.options.wrap));
+        let end = self.break_line(part, at, room.filter(|_| self.options.wrap), break_words);
         let mut content_end = visible_end(text, at, end);
 
         // Cut as the last line, or by the width without wrapping.
@@ -472,8 +486,8 @@ impl<'a> Paragraph<'a> {
     }
 
     /// Where the line that starts at `start` ends: at the last break
-    /// opportunity that fits in `max`.
-    fn break_line(&self, part: &Part, start: usize, max: Option<f32>) -> usize {
+    /// opportunity that fits in `max`, else inside the word if `break_words`.
+    fn break_line(&self, part: &Part, start: usize, max: Option<f32>, break_words: bool) -> usize {
         let text = self.text;
         let fits = |end: usize| {
             max.is_none_or(|m| {
@@ -495,7 +509,7 @@ impl<'a> Paragraph<'a> {
             if let Some(fit) = fit {
                 return fit;
             }
-            if !self.options.overflow_wrap {
+            if !break_words {
                 return b.pos;
             }
             // A word too wide on its own: break it between grapheme

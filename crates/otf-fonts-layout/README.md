@@ -146,7 +146,9 @@ changes the shaping.
 
 `Paragraph::min_content_width` and `Paragraph::max_content_width` give the
 widest piece that no line break divides, and the widest line without
-wrapping, for sizing a box to its text.
+wrapping, for sizing a box to its text. As in CSS, the breaks inside words
+of `OverflowWrap::Anywhere`, the default here, make the first smaller, and
+those of `BreakWord` do not.
 
 ### Language
 
@@ -181,6 +183,7 @@ let spans = [
 | `BoxFragment`, `PositionedEdge`, `EdgeSide` | A box's piece on a line: its margin, border, padding and content extents, and the edges it draws |
 | `DecorationBreak` | CSS `box-decoration-break`: a wrapped box's edges once (`Slice`) or on every line (`Clone`) |
 | `WordBreak` | CSS `word-break`: normal, break-all or keep-all |
+| `OverflowWrap` | CSS `overflow-wrap`: normal, anywhere or break-word |
 | `Error` | Shaping errors, invalid widths, spacing or line positions, invalid spans (`SpanProblem`) and invalid boxes (`BoxProblem`) |
 
 ## Behaviour
@@ -188,7 +191,7 @@ let spans = [
 | Topic | Rule |
 | --- | --- |
 | **Line breaks** | UAX #14 for Unicode 18 (ICU4X), matching every line of Unicode's `LineBreakTest.txt`; hard breaks at line feed, CR LF, U+2028, U+2029 |
-| **Wrapping** | Greedy fill; spaces at the end of a line hang outside the width; a word wider than the line breaks between grapheme clusters (`overflow_wrap`); `word_break` adds breaks between letters (`BreakAll`) or keeps CJK words whole (`KeepAll`) |
+| **Wrapping** | Greedy fill; spaces at the end of a line hang outside the width; a word wider than the line breaks between grapheme clusters, or overflows with `OverflowWrap::Normal`; `word_break` adds breaks between letters (`BreakAll`) or keeps CJK words whole (`KeepAll`) |
 | **Bidi** | Levels per paragraph, rules L1 and L2 per line, so trailing spaces and run order are right for each line |
 | **Alignment** | Start and end follow each paragraph's direction; justify widens word spaces on all but a paragraph's last line |
 | **Ellipsis** | With `max_lines`, or `no_wrap` and a width: text is cut at a grapheme boundary and the ellipsis placed at the line's end in its direction |

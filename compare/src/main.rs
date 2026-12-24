@@ -128,9 +128,10 @@ fn random_text(r: &mut Random) -> String {
     text
 }
 
-/// The same code for each version of the crates, whose types differ.
+/// The same code for each version of the crates, whose types differ. In
+/// 0.9.1 `overflow_wrap` was a `bool`; its `true` is now `Anywhere`.
 macro_rules! version {
-    ($name:ident, $core:ident, $shape:ident, $layout:ident) => {
+    ($name:ident, $core:ident, $shape:ident, $layout:ident, $normal:expr, $anywhere:expr) => {
         mod $name {
             use super::{ROOT, Random, STACKS};
             use $core::{Font, Tag, Variations};
@@ -244,7 +245,7 @@ macro_rules! version {
                     WordBreak::BreakAll,
                     WordBreak::KeepAll,
                 ]);
-                o.overflow_wrap = !r.one_in(4);
+                o.overflow_wrap = if r.one_in(4) { $normal } else { $anywhere };
                 if r.one_in(4) {
                     o = o.max_lines(r.below(5), r.pick(&["…", "", ".."]));
                 }
@@ -301,8 +302,15 @@ macro_rules! version {
     };
 }
 
-version!(new, new_core, new_shape, new_layout);
-version!(old, old_core, old_shape, old_layout);
+version!(
+    new,
+    new_core,
+    new_shape,
+    new_layout,
+    OverflowWrap::Normal,
+    OverflowWrap::Anywhere
+);
+version!(old, old_core, old_shape, old_layout, false, true);
 
 /// The text around the first difference.
 fn around(all: &str, at: usize) -> String {
