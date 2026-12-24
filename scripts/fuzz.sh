@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run every fuzz target briefly: a regression gate, not a discovery campaign.
 # `-max_total_time` bounds each run; any crash fails it, and so does a target
-# that counts its reach (`lines`) if under 20% of the inputs got as far as
-# what it tests. The fonts in
+# if under 20% of its inputs got as far as what it tests: each but `layout` and
+# `layout_spans` counts that, and says at its top what counts. The fonts in
 # corpus/fonts seed every target, with fuzz/seeds/<target> (the WOFF and
 # WOFF2 fixtures for `woff`). Needs cargo-fuzz and a nightly toolchain.
 #
@@ -33,7 +33,7 @@ for fuzz_target in load shape_font shape_text layout layout_spans lines subset p
             exit 1
         fi
         echo "ok $fuzz_target: $reach reached what it tests"
-    elif [ "$fuzz_target" = lines ]; then
+    elif [ "${fuzz_target#layout}" = "$fuzz_target" ]; then
         echo "FAIL $fuzz_target: it did not report its reach"
         exit 1
     fi
