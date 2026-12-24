@@ -58,20 +58,44 @@ versioning: [SemVer](https://semver.org/).
   `OverflowWrap`, `WhiteSpace` and `ShapedParagraph`.
 
 ### Changed
-- **otf-fonts-layout (breaking):** `LayoutOptions::white_space`, a
-  `WhiteSpace`, replaces `wrap`. Write `WhiteSpace::Normal` for `true` and
-  `WhiteSpace::NoWrap` for `false`. `no_wrap` is as it was.
-- **otf-fonts-layout (breaking):** `BoxProblem::Empty` is gone, as empty boxes
-  are laid out. `BoxProblem::NotInside` is new, for a box that says it is
-  inside one that it is not in. `SpanProblem::InvalidWordSpacing` is new too.
-- **otf-fonts-layout, otf-fonts (breaking):** `LayoutOptions::overflow_wrap`
-  is an `OverflowWrap` instead of a `bool`, with the values of CSS Text 3:
-  `Normal`, `Anywhere` and `BreakWord` (D40). Write `Normal` for `false`,
-  and `Anywhere` or `BreakWord` for `true`: both break lines as `true` did.
-  The default, `Anywhere`, lays out as before. There is a builder method of
-  the same name.
-- **otf-fonts-layout:** `layout` and `layout_spans` are loops over
-  `Paragraph::line`. What they give is unchanged.
+All of these are in **otf-fonts-layout**, and in **otf-fonts**, which
+re-exports it. The release that has them must be 0.10.0.
+
+Breaking, as code that uses them no longer compiles:
+- **(breaking)** `LayoutOptions::wrap`, a `bool`, is now `white_space`, a
+  `WhiteSpace`. Write `WhiteSpace::Normal` for `true` and `WhiteSpace::NoWrap`
+  for `false`. The `no_wrap` method is as it was.
+- **(breaking)** `LayoutOptions::overflow_wrap` is an `OverflowWrap` instead
+  of a `bool`, with the values of CSS Text 3 (D40). Write `Normal` for
+  `false`, and `Anywhere` or `BreakWord` for `true`: both break lines as
+  `true` did, and only `Anywhere` makes `min_content_width` smaller. The
+  default, `Anywhere`, lays out as before. There is a builder method of the
+  same name.
+- **(breaking)** `BoxProblem::Empty` is gone. Remove it where you match on it,
+  and any code that drops empty boxes: they are laid out now.
+
+Code still compiles, but may need a change to lay out right:
+- `InlineBox::white_space` is new. Set it on the box of every element with a
+  `white-space` of its own. Spans do not tell which element holds both sides
+  of a place between two of them; without it, spans that agree decide there,
+  and otherwise the paragraph.
+- `InlineBox::inside(index)` is new. An empty box at the start or end of
+  another box is outside it unless you call this with that box's index in the
+  list. `BoxProblem::NotInside` is the error if it is not at that box.
+- `Style::white_space`, `word_break`, `overflow_wrap` and `word_spacing` are
+  new. Until you set them, every span has the paragraph's. A `word_spacing`
+  that is not finite is `SpanProblem::InvalidWordSpacing`.
+
+The same input can give other lines than in 0.9.1 (see Fixed for why):
+- A right-to-left line that is too wide has a negative `x`.
+- A line can hold less text, where it overflowed before.
+- `Line::boxes` has pieces of boxes on empty lines and on lines of only
+  spaces.
+- With an empty box that has edges, a line can come after the end of the text:
+  its range is empty, and `LineLayout::next` is one past the text's length.
+
+`layout` and `layout_spans` are now loops over `Paragraph::line`, and give what
+they did but for these.
 
 ### Fixed
 - **otf-fonts-layout:** a line break is content of the inline box it is in,

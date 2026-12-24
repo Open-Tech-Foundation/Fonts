@@ -1324,10 +1324,24 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   paragraph's start side. `Layout::width` counts it.
 - **One implementation.** `layout` and `layout_spans` prepare a `Paragraph`
   and loop over the same function; only alignment waits for the last line
-  when there is no width, as it needs the widest. Their output is the same to
-  the bit: `tsr compare` (`compare/`) lays out random texts, styles, boxes
-  and options with the published 0.9.1 and with this, and compares them
-  whole: 180,000 texts and 5.4 million lines in 45 seconds. No golden moved.
+  when there is no width, as it needs the widest. Their output is that of
+  0.9.1 to the bit, but for the fixes below. No golden moved.
+- **`tsr compare`** (`compare/`) checks that: it lays out random texts,
+  styles, boxes and options with the published 0.9.1 and with this, and
+  compares everything. It accepts only the differences it lists by name, each
+  with what must hold for it, and prints how many of each it saw; any other
+  fails it, and its own tests check that. They are:
+  - a line that ends earlier where 0.9.1's overflowed, also before an
+    ellipsis, and a line with tabs that 0.9.1 cut though it fits;
+  - the boxes on a line of only spaces, which 0.9.1 left out, with all else
+    on that line the same;
+  - rounding: 0.9.1 gives the same line in a width 0.003 more or less. More
+    than one in a thousand texts fails.
+
+  Two more are made equal first, and counted: right-to-left lines that
+  overflow are moved to the right edge, and no box is put over an empty line.
+  Lines after one that ends elsewhere hold other text, so they are counted and
+  not compared.
 - **Reusing glyphs** (`ShapedParagraph` in `otf-fonts-shape`). Until now each
   line was shaped whole after breaking. Now a line is still split into runs
   anew, since where it ends decides its levels (rule L1) and the script of
@@ -1364,12 +1378,10 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   steps that double, so that even a line full of tabs, whose widths are only
   known when set, takes few tries. The first try nearly always fits, and is
   the line that is returned. CSS Text 3 §5: "the UA must minimize the amount
-  of content overflowing a line". 0.9.1 did not check, so `tsr compare`
-  allows, and counts, a line that is shorter where 0.9.1's overflowed.
+  of content overflowing a line". 0.9.1 did not check.
 - **Text too wide for its line** is aligned to the start and overflows at the
   end, whatever the alignment (CSS Text 3 §6.1), so right-to-left lines get a
-  negative `x`. 0.9.1 put them at 0; `tsr compare` moves its lines there
-  before comparing.
+  negative `x`. 0.9.1 put them at 0.
 - **Line breaks in boxes.** Every box edge stays with one character, which
   puts it on that character's line. That was a visible one (D38), so a box
   starting with a line break started a line late, and one holding nothing
@@ -1377,8 +1389,7 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   box, since a preserved line feed is content (CSS Text 3 §4.1.3). A box
   without text on a line is placed at the end of it as a run without glyphs,
   at the paragraph's level. This gives the pieces of Chrome's
-  `getClientRects`, on empty lines too. `tsr compare` puts no boxes where
-  this moves them.
+  `getClientRects`, on empty lines too.
 - **Empty boxes** stay with the character before them, or, after a hard break
   or at the start of the text or of the box around them, with what follows.
   A box boundary is no place to break (CSS Text 3 §5.1), and this puts each on
@@ -1386,9 +1397,7 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   range does not say on which side of another box's edge an empty box is, so
   `inside` does, and it is outside by default. One with edges makes a line
   where there is no text for one, and one without does not (CSS 2.1 §9.4.2);
-  that line starts at the end of the text, and its `next` is one past it. In
-  one case Chrome 159 differs: in `bb ab<i></i>` where only the box does not
-  fit, it lets the line overflow, though §5 has it wrap at the space, as here.
+  that line starts at the end of the text, and its `next` is one past it.
 - **Spaces at the end of a line** go by `WhiteSpace`, with the values of CSS
   `white-space` (CSS Text 3 §3, §4.1.3). Collapsing stays with the caller, who
   has the text of the neighbouring elements, so `PreLine` is as `Normal`.
@@ -1410,8 +1419,6 @@ line may have to be laid out twice. `layout_spans` has one width for all.
     `InlineBox::white_space` does: the innermost box around both sides that
     sets it decides, and where such a box starts or ends without one around,
     the paragraph. With no box, spans that agree decide, else the paragraph.
-    Chrome 159 also wraps at `<b normal>ab-</b>ab` in a paragraph that does
-    not wrap, which §5.1 does not allow; we do not.
   - *`word-break` and `overflow-wrap`* are undefined there in §5.1. The text
     before decides, as in Chrome.
   - Between Chinese or Japanese and other languages it is as in D39.
@@ -1422,6 +1429,24 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   each span's word separators, and the base style's counts in tab stops
   (§4.2). An ellipsis on a line that is too wide goes by the paragraph's
   `white_space`.
+- **The spec before Chrome.** Chrome 159 breaks lines elsewhere in three cases
+  where CSS Text 3 leaves no choice. We follow the spec, and
+  `tests/css.rs` has each:
+  - *Padding that does not fit.* In `bb <b style="padding-right:5px">ab </b>bb`
+    with room for `ab` but not for the padding, Chrome keeps `ab` on the line
+    and the padding overflows. We move `ab` down. §5 has the line wrap at an
+    earlier soft wrap opportunity if there is one, to overflow the least, and
+    there is one after `bb`. §5.1 has a line that ends at a box's end break at
+    its margin edge, so the padding is on the line. §8.2 lets nothing hang that
+    has padding between it and the line's edge, so the space does not excuse it.
+    Chrome is not consistent here: with the space after the box, or the box at
+    the end of the paragraph, it moves `ab` down as well.
+  - *An empty box that does not fit.* In `bb ab<i></i>`, where only the padded
+    empty box does not fit, Chrome lets the line overflow. We wrap at the space
+    (§5).
+  - *A break between elements.* In `<b style="white-space:normal">ab-</b>ab`
+    in a `nowrap` paragraph, Chrome wraps after the hyphen. We do not: the
+    nearest element around both sides is the paragraph (§5.1).
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as
@@ -1442,5 +1467,13 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   cut with shaping it whole, in the long-context font too, and a unit test counts the bytes shaped again.
   The `lines` fuzz target gives each line a random width, tries it narrower,
   and compares its glyphs with shaping it whole. It reports how many inputs
-  gave three lines in two widths, and `scripts/fuzz.sh` fails it under 20%;
-  it is over 90%.
+  gave three lines in two widths; it is over 90%.
+- **Fuzz reach.** Every fuzz target but `layout` and `layout_spans` counts the
+  inputs that reach what it tests, as its first lines define, and
+  `scripts/fuzz.sh` fails one under 20%. `load`, `probe`, `shape_font` and
+  `shape_text` were at 80% or more. `woff` was at 0% and `subset` at 14%, as nearly
+  every change to a compressed or a whole font file makes it unusable. `woff`
+  now also packs a changed font, or changed WOFF2 data, without compression
+  (`scripts/make-woff-seeds.py` makes the seeds), and `subset` also takes a
+  committed font with few or no changes and picks options and glyphs. They
+  reach 78% and 42%.

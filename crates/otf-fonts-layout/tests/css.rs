@@ -674,6 +674,39 @@ fn padding_after_spaces_keeps_them_from_hanging() {
     assert_eq!(of(&[empty]).lines[0].content, 0..4);
 }
 
+/// `bb <b style="padding-right: 5px">ab </b>bb`: 40 pixels to the end of `ab`
+/// and 45 to that of the padding. If only the padding does not fit, `ab` goes
+/// to the next line: there is a soft wrap opportunity before it, which must be
+/// used (§5), the padding is on the line, as a line ends at the box's margin
+/// edge (§5.1), and nothing hangs that has padding after it (§8.2).
+///
+/// Chrome differs in the first case and lets the padding overflow. With the
+/// space after the box, or the box at the end, it has these lines too.
+#[test]
+fn padding_that_does_not_fit_takes_its_word_along() {
+    let pad = InlineEdge::new(0.0, 0.0, 5.0);
+    let lines = |text: &str, end: usize, width: f32| {
+        let of_box = InlineBox::new(3..end).edges(InlineEdge::default(), pad);
+        let block = laid(text, &[of_box], &options_at(width));
+        contents(text, &block).join("|")
+    };
+    for (text, end, narrow, wide) in [
+        ("bb ab bb", 6, "bb|ab|bb", "bb ab|bb"),
+        ("bb ab bb", 5, "bb|ab|bb", "bb ab|bb"),
+        ("bb ab", 5, "bb|ab", "bb ab"),
+    ] {
+        for width in [40.0, 42.0, 44.9] {
+            assert_eq!(lines(text, end, width), narrow, "{text:?} {end} {width}");
+        }
+        assert_eq!(lines(text, end, 45.0), wide, "{text:?} {end}");
+    }
+    // Without an earlier place to wrap, the padding does overflow.
+    let of_box = InlineBox::new(0..3).edges(InlineEdge::default(), pad);
+    let block = laid("ab bb", &[of_box], &options_at(20.0));
+    assert_eq!(contents("ab bb", &block), ["ab", "bb"]);
+    assert!(close(block.lines[0].width, 23.0), "{:?}", block.lines[0]);
+}
+
 /// A box around spaces that are kept has its edges at them:
 /// `<span style="padding: 0 5px">ab  </span>b` with `break-spaces`.
 #[test]
