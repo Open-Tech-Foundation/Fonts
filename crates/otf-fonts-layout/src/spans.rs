@@ -8,14 +8,14 @@ use otf_fonts_shape::{Feature, ShapeOptions, Shaper};
 
 use crate::boxes::Boxes;
 use crate::breaks::is_chinese_or_japanese;
-use crate::{Error, LayoutOptions, LineHeight};
+use crate::{Error, LayoutOptions, LineHeight, OverflowWrap, WhiteSpace, WordBreak};
 
 /// The object replacement character, which stands for an [`Atom`] in the
 /// text.
 pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 
-/// How text is set: fonts, size, letter spacing, features, language and
-/// line height.
+/// How text is set: fonts, size, letter and word spacing, features, language,
+/// line height and how its lines break.
 /// A span's style, or the paragraph's base style (CSS's root inline box).
 ///
 /// Variations such as weight belong to the stack: each [`Shaper`] is a font
@@ -23,8 +23,8 @@ pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 /// shapers built at `wght` 700.
 ///
 /// Consecutive spans whose styles shape alike (same stack, size, letter
-/// spacing, features, language and baseline shift; tag and line height may
-/// differ)
+/// spacing, features, language and baseline shift; tag, line height, word
+/// spacing and how lines break may differ)
 /// and that have no edge of an [`InlineBox`](crate::InlineBox) between them
 /// are shaped together, so kerning and ligatures cross the boundary between
 /// them.
@@ -67,6 +67,32 @@ pub struct Style<'a> {
     /// different languages never shape together; tags compare without
     /// regard to case. A tag that is not valid has no effect.
     pub language: Option<&'a str>,
+    /// Space added after each word separator (spaces and no-break spaces), in
+    /// the units of the layout (CSS `word-spacing`). It does not change how
+    /// text shapes. The base style's also counts in the distance between tab
+    /// stops.
+    pub word_spacing: f32,
+    /// Whether lines wrap in the text, and what happens to its spaces at the
+    /// end of a line (CSS `white-space`). `None`: a span takes the base
+    /// style's; the base style takes [`LayoutOptions::white_space`]. This and
+    /// the next two do not keep spans from shaping together.
+    ///
+    /// After a space, that of the space says whether a line can wrap. Between
+    /// two other characters in different spans, it is that of the element
+    /// around both, by [`InlineBox::white_space`](crate::InlineBox::white_space)
+    /// (CSS Text 3 §5.1). Without a box that says it, spans that agree decide,
+    /// and between others, and beside an inline object, the paragraph does.
+    pub white_space: Option<WhiteSpace>,
+    /// Where lines may break between letters (CSS `word-break`). `None`: a
+    /// span takes the base style's; the base style takes
+    /// [`LayoutOptions::word_break`]. Between two spans, that of the text
+    /// before decides, as in Chrome (CSS leaves it open).
+    pub word_break: Option<WordBreak>,
+    /// Whether a word that is wider than the line on its own may break inside
+    /// (CSS `overflow-wrap`). `None`: a span takes the base style's; the base
+    /// style takes [`LayoutOptions::overflow_wrap`]. Between two spans, that
+    /// of the text before decides, as in Chrome (CSS leaves it open).
+    pub overflow_wrap: Option<OverflowWrap>,
 }
 
 /// A text span's or atom's baseline relative to the paragraph's (CSS
@@ -106,6 +132,10 @@ impl<'a> Style<'a> {
             line_height: None,
             baseline_shift: BaselineShift::Baseline,
             language: None,
+            word_spacing: 0.0,
+            white_space: None,
+            word_break: None,
+            overflow_wrap: None,
         }
     }
 
@@ -113,6 +143,34 @@ impl<'a> Style<'a> {
     #[must_use]
     pub fn language(mut self, language: &'a str) -> Self {
         self.language = Some(language);
+        self
+    }
+
+    /// Sets the word spacing.
+    #[must_use]
+    pub fn word_spacing(mut self, word_spacing: f32) -> Self {
+        self.word_spacing = word_spacing;
+        self
+    }
+
+    /// Sets whether lines wrap and what happens to spaces at their end.
+    #[must_use]
+    pub fn white_space(mut self, white_space: WhiteSpace) -> Self {
+        self.white_space = Some(white_space);
+        self
+    }
+
+    /// Sets where lines may break between letters.
+    #[must_use]
+    pub fn word_break(mut self, word_break: WordBreak) -> Self {
+        self.word_break = Some(word_break);
+        self
+    }
+
+    /// Sets whether a word wider than the line may break inside.
+    #[must_use]
+    pub fn overflow_wrap(mut self, overflow_wrap: OverflowWrap) -> Self {
+        self.overflow_wrap = Some(overflow_wrap);
         self
     }
 
@@ -288,6 +346,8 @@ pub enum SpanProblem {
     InvalidSize(f32),
     /// The letter spacing is not finite.
     InvalidLetterSpacing(f32),
+    /// The word spacing is not finite.
+    InvalidWordSpacing(f32),
     /// An atom's width is negative, or a measure is not finite.
     InvalidAtom,
     /// The line height is negative, NaN or infinite.
@@ -308,6 +368,7 @@ impl fmt::Display for SpanProblem {
             Self::NoFonts => f.write_str("style has no fonts"),
             Self::InvalidSize(v) => write!(f, "invalid size {v}"),
             Self::InvalidLetterSpacing(v) => write!(f, "invalid letter spacing {v}"),
+            Self::InvalidWordSpacing(v) => write!(f, "invalid word spacing {v}"),
             Self::InvalidAtom => f.write_str("atom width negative or a measure not finite"),
             Self::InvalidLineHeight(v) => write!(f, "invalid line height {v}"),
             Self::InvalidBaselineShift(v) => write!(f, "invalid baseline shift {v}"),
@@ -555,8 +616,7 @@ fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
     Ok(())
 }
 
-/// A usable style: fonts, a finite positive size, finite letter spacing, and
-/// a finite non-negative line height if it has one.
+/// A usable style: fonts, a finite positive size, finite spacing, and a finite non-negative line height if it has one.
 fn validate_style(style: &Style<'_>) -> Result<(), SpanProblem> {
     if style.stack.is_empty() {
         return Err(SpanProblem::NoFonts);
@@ -566,6 +626,9 @@ fn validate_style(style: &Style<'_>) -> Result<(), SpanProblem> {
     }
     if !style.letter_spacing.is_finite() {
         return Err(SpanProblem::InvalidLetterSpacing(style.letter_spacing));
+    }
+    if !style.word_spacing.is_finite() {
+        return Err(SpanProblem::InvalidWordSpacing(style.word_spacing));
     }
     if let Some(LineHeight::Relative(v) | LineHeight::Fixed(v)) = style.line_height
         && !(v.is_finite() && v >= 0.0)

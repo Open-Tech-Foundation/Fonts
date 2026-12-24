@@ -9,6 +9,15 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **otf-fonts-layout:** `Style::white_space`, `word_break`, `overflow_wrap`
+  and `word_spacing` differ by span, as these CSS properties do inside a
+  paragraph (CSS Text 3 §3, §5 and §7.1, D40). A span that sets none of the
+  first three takes the base style's, then those of `LayoutOptions`. None of
+  them keeps spans from shaping together. After a space, the `white-space` of
+  the space decides whether a line can wrap; between two other characters,
+  that of the nearest element that holds both (§5.1), which
+  `InlineBox::white_space` tells. For `word_break` and `overflow_wrap`, which
+  CSS leaves open there, the text before decides, as in Chrome.
 - **otf-fonts-layout:** `Paragraph` prepares what `layout_spans` takes once
   (bidi levels, break opportunities, shaping), and `Paragraph::line` lays
   out one line at a time from any place in the text, each in its own width
@@ -54,7 +63,7 @@ versioning: [SemVer](https://semver.org/).
   `WhiteSpace::NoWrap` for `false`. `no_wrap` is as it was.
 - **otf-fonts-layout (breaking):** `BoxProblem::Empty` is gone, as empty boxes
   are laid out. `BoxProblem::NotInside` is new, for a box that says it is
-  inside one that it is not in.
+  inside one that it is not in. `SpanProblem::InvalidWordSpacing` is new too.
 - **otf-fonts-layout, otf-fonts (breaking):** `LayoutOptions::overflow_wrap`
   is an `OverflowWrap` instead of a `bool`, with the values of CSS Text 3:
   `Normal`, `Anywhere` and `BreakWord` (D40). Write `Normal` for `false`,

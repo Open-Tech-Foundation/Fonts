@@ -1,7 +1,7 @@
 //! Lay out hostile text in hostile spans: styles from two stacks at
 //! several sizes and spacings, atoms at every U+FFFC, and, when the input
 //! asks, spans that are not a valid tiling at all; text spans carry
-//! baseline shifts and languages, nested inline boxes (sliced and cloned)
+//! baseline shifts, languages and settings for how lines break, nested inline boxes (sliced and cloned)
 //! hold any part of the text, and every word-break mode is tried.
 //!
 //! Byte 0 picks the width, byte 1 the options, byte 2 the number of span
@@ -17,7 +17,7 @@ use libfuzzer_sys::fuzz_target;
 use otf_fonts_fuzz::{boxes, is_inside, language, style, tiling, white_space};
 use otf_fonts_layout::{
     Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, OverflowWrap,
-    Span, WhiteSpace, WordBreak, layout_spans,
+    Span, Style, WhiteSpace, WordBreak, layout_spans,
 };
 
 /// Spans straight from the bytes, valid or not.
@@ -103,9 +103,10 @@ fuzz_target!(|data: &[u8]| {
     let tame = boxes
         .iter()
         .all(|b| b.start.margin >= 0.0 && b.end.margin >= 0.0)
-        && spans
-            .iter()
-            .all(|s| s.style().is_none_or(|s| s.letter_spacing >= 0.0));
+        && spans.iter().all(|s| {
+            s.style()
+                .is_none_or(|s| s.letter_spacing >= 0.0 && s.word_spacing >= 0.0)
+        });
     for line in &block.lines {
         assert_eq!(line.range.start, at, "lines must tile the text");
         assert!(line.content.end <= line.range.end);
@@ -140,7 +141,9 @@ fuzz_target!(|data: &[u8]| {
         // Without what hangs, which is spaces with no room, before a break.
         let hung = glyphs + atoms + edges - line.width;
         if hung.abs() > slack {
-            assert_eq!(options.white_space, WhiteSpace::PreWrap);
+            let hangs = |s: &Style<'_>| s.white_space == Some(WhiteSpace::PreWrap);
+            let all = spans.iter().filter_map(|s| s.style()).chain([&base]);
+            assert!(options.white_space == WhiteSpace::PreWrap || all.into_iter().any(hangs));
             assert!(hung > 0.0 && text[line.content.clone()].ends_with(char::is_whitespace));
             assert!(!line.ellipsis && line.width >= options.width.unwrap() - slack);
         }

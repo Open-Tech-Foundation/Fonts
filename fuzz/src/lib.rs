@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
     Atom, BaselineShift, DecorationBreak, InlineBox, InlineEdge, LineHeight, OBJECT_REPLACEMENT,
-    Span, Style, WhiteSpace,
+    OverflowWrap, Span, Style, WhiteSpace, WordBreak,
 };
 use otf_fonts_shape::Shaper;
 
@@ -92,14 +92,30 @@ pub fn white_space(b: u8) -> WhiteSpace {
     }
 }
 
-/// A style from a byte: stack, size, letter spacing, line height and
-/// language.
+/// A style from a byte: stack, size, spacing, line height, language and how
+/// its lines break.
 pub fn style(b: u8) -> Style<'static> {
     let stack = &stacks()[usize::from(b & 1)];
     let size = [6.0, 12.0, 16.0, 40.0][usize::from((b >> 1) & 3)];
     let spacing = [0.0, 0.0, 1.5, -1.0][usize::from((b >> 3) & 3)];
     let mut style = Style::new(stack, size).letter_spacing(spacing);
     style.language = language(b);
+    // Half of the styles have their own of each of these.
+    let own = b.wrapping_mul(167).rotate_left(3);
+    style.white_space = (own & 1 != 0).then(|| white_space(own >> 1));
+    style.word_break = match own >> 2 & 7 {
+        0 | 1 => Some(WordBreak::BreakAll),
+        2 => Some(WordBreak::KeepAll),
+        3 => Some(WordBreak::Normal),
+        _ => None,
+    };
+    style.overflow_wrap = match own >> 4 & 7 {
+        0 => Some(OverflowWrap::Normal),
+        1 | 2 => Some(OverflowWrap::Anywhere),
+        3 => Some(OverflowWrap::BreakWord),
+        _ => None,
+    };
+    style.word_spacing = [0.0, 0.0, 4.0, -1.5][usize::from(own >> 6)];
     match (b >> 5) & 3 {
         0 => style,
         1 => style.line_height(LineHeight::Fixed(f32::from(b))),
@@ -184,6 +200,7 @@ pub fn boxes(text: &str, params: &[u8], valid: bool) -> Vec<InlineBox> {
             .edges(edge(p >> 1), edge(q >> 1))
             .decoration_break(mode);
         inline.inside = inside;
+        inline.white_space = ((p ^ q) & 0x60 == 0).then(|| white_space(p >> 2));
         out.push(inline);
     }
     out

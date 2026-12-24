@@ -492,6 +492,22 @@ pub(crate) fn letter_space(glyphs: &mut [Glyph], spacing: f32) {
     }
 }
 
+/// Adds `spacing` after each word separator of `glyphs`, a run of `text` in
+/// visual order.
+pub(crate) fn word_space(text: &str, glyphs: &mut [Glyph], spacing: f32) {
+    if spacing == 0.0 {
+        return;
+    }
+    let mut glyphs = glyphs.iter_mut().peekable();
+    while let Some(g) = glyphs.next() {
+        let last = glyphs.peek().is_none_or(|next| next.cluster != g.cluster);
+        let mut rest = text.get(g.cluster as usize..).unwrap_or_default().chars();
+        if last && rest.next().is_some_and(is_word_separator) {
+            g.x_advance += spacing;
+        }
+    }
+}
+
 /// What each group needs for placing: font metrics at its size (read once
 /// per font, when a line first uses it) and its tab width.
 #[derive(Clone, Debug)]
@@ -509,7 +525,7 @@ impl Fonts {
                 .map(|g| vec![OnceLock::new(); g.style.stack.len()])
                 .collect(),
             tab_widths: all()
-                .map(|g| tab_width(g, tab_size))
+                .map(|g| tab_width(g, tab_size, prep.base.style.word_spacing))
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -557,8 +573,8 @@ impl FontCache<'_, '_> {
 }
 
 /// The distance between tab stops: `tab_size` spaces of the group's first
-/// font.
-fn tab_width(group: &Group<'_>, tab_size: f32) -> Result<f32, Error> {
+/// font, with the paragraph's word spacing (CSS Text 3 §4.2).
+fn tab_width(group: &Group<'_>, tab_size: f32, word_spacing: f32) -> Result<f32, Error> {
     let Some(first) = group.style.stack.first() else {
         return Ok(0.0);
     };
@@ -572,7 +588,7 @@ fn tab_width(group: &Group<'_>, tab_size: f32) -> Result<f32, Error> {
     } else {
         group.style.size / 4.0
     };
-    Ok(space * tab_size)
+    Ok((space + word_spacing) * tab_size)
 }
 
 /// Word separators that justification widens (CSS Text 3, §7.1).

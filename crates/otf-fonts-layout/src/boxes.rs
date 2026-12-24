@@ -5,6 +5,7 @@ use core::cmp::Reverse;
 use core::fmt;
 use core::ops::{Range, RangeInclusive};
 
+use crate::breaks::{NO_BREAK_SPACE, is_hard_break};
 use crate::{Error, WhiteSpace};
 
 /// The space at one end of an inline box (CSS's margin, border and
@@ -102,6 +103,16 @@ pub struct InlineBox {
     /// is empty too, it must come first in the list. Not used for a box with
     /// text.
     pub inside: Option<usize>,
+    /// The `white-space` of the box itself. It says only whether a line can
+    /// wrap between two spans in the box, or before and after a box or an
+    /// inline object in it: in CSS, the nearest element that holds both sides
+    /// decides that (CSS Text 3 §5.1), which spans do not show. The text's own
+    /// is in its [`Style`](crate::Style).
+    ///
+    /// Set it on the box of each element that has another `white-space` than
+    /// the one around it. If `None`, spans on both sides that agree decide,
+    /// and between spans that differ the paragraph does.
+    pub white_space: Option<WhiteSpace>,
 }
 
 impl InlineBox {
@@ -113,6 +124,7 @@ impl InlineBox {
             end: InlineEdge::default(),
             decoration_break: DecorationBreak::Slice,
             inside: None,
+            white_space: None,
         }
     }
 
@@ -128,6 +140,13 @@ impl InlineBox {
     #[must_use]
     pub fn inside(mut self, index: usize) -> Self {
         self.inside = Some(index);
+        self
+    }
+
+    /// Sets the `white-space` of the box itself.
+    #[must_use]
+    pub fn white_space(mut self, white_space: WhiteSpace) -> Self {
+        self.white_space = Some(white_space);
         self
     }
 
@@ -227,6 +246,9 @@ pub(crate) struct Boxes {
     /// boxes without edges.
     pub apart: Vec<usize>,
     solid: Solid,
+    /// The `white-space` of the boxes, if any has one: at every place one
+    /// starts or ends.
+    white_space: Vec<BoxWhiteSpace>,
     /// The text ends in a hard break, or is empty, and an empty box with edges
     /// follows, so it has one more line for that.
     pub line_after_text: bool,
@@ -261,6 +283,64 @@ impl Widths {
         let last = count.checked_sub(1).and_then(|i| self.0.get(i));
         last.map_or(0.0, |w| w.1)
     }
+}
+
+/// The `white-space` of the boxes around a place in the text.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct AroundPlace {
+    /// That of the innermost box that says it and has text on both sides.
+    pub of_box: Option<WhiteSpace>,
+    /// A box that says it starts or ends here.
+    pub at_an_end: bool,
+}
+
+/// The same from one place where a box that says it starts or ends to the
+/// next.
+#[derive(Copy, Clone, Debug)]
+struct BoxWhiteSpace {
+    at: usize,
+    /// That of the innermost box with text on both sides of `at`.
+    across: Option<WhiteSpace>,
+    /// That of the innermost box after `at`.
+    after: Option<WhiteSpace>,
+}
+
+fn box_white_space(order: &[Ordered]) -> Vec<BoxWhiteSpace> {
+    let mut out: Vec<BoxWhiteSpace> = Vec::new();
+    // The boxes around the last place, each with where it ends.
+    let mut open: Vec<(usize, WhiteSpace)> = Vec::new();
+    let close = |open: &mut Vec<(usize, WhiteSpace)>, out: &mut Vec<BoxWhiteSpace>, to: usize| {
+        while let Some(&(at, _)) = open.last().filter(|o| o.0 <= to) {
+            while open.last().is_some_and(|o| o.0 == at) {
+                open.pop();
+            }
+            let around = open.last().map(|o| o.1);
+            out.push(BoxWhiteSpace {
+                at,
+                across: around,
+                after: around,
+            });
+        }
+    };
+    for b in order {
+        let range = &b.inline.range;
+        let Some(own) = b.inline.white_space.filter(|_| !range.is_empty()) else {
+            continue;
+        };
+        close(&mut open, &mut out, range.start);
+        let around = open.last().map(|o| o.1);
+        match out.last_mut() {
+            Some(last) if last.at == range.start => last.after = Some(own),
+            _ => out.push(BoxWhiteSpace {
+                at: range.start,
+                across: around,
+                after: Some(own),
+            }),
+        }
+        open.push((range.end, own));
+    }
+    close(&mut open, &mut out, usize::MAX);
+    out
 }
 
 /// Where a line can end with padding or a border after its text, sorted and
@@ -307,11 +387,11 @@ impl Solid {
 }
 
 impl Boxes {
-    /// `white_space` gives that of the character at a byte of `text`.
+    /// `text_white_space` gives that of the character at a byte of `text`.
     pub fn new(
         text: &str,
         list: &[InlineBox],
-        white_space: impl Fn(usize) -> WhiteSpace,
+        text_white_space: impl Fn(usize) -> WhiteSpace,
     ) -> Result<Self, Error> {
         validate(text, list)?;
         let mut order = nest(list)?;
@@ -338,9 +418,10 @@ impl Boxes {
             }
         }
         let solid = Solid::new(&order);
+        let white_space = box_white_space(&order);
         let spaces = match list.is_empty() {
             true => Spaces::default(),
-            false => Spaces::new(text, white_space, &solid),
+            false => Spaces::new(text, text_white_space, &solid),
         };
         for b in &mut order {
             if !b.inline.range.is_empty() {
@@ -401,6 +482,7 @@ impl Boxes {
             cuts,
             apart,
             solid,
+            white_space,
             line_after_text,
             unshaped,
             sliced: Widths::new(sliced),
@@ -454,6 +536,26 @@ impl Boxes {
     /// The cuts strictly inside `range`.
     pub fn cuts_in(&self, range: &Range<usize>) -> &[usize] {
         inside(&self.cuts, range)
+    }
+
+    /// Some box says its `white-space`.
+    pub fn have_white_space(&self) -> bool {
+        !self.white_space.is_empty()
+    }
+
+    /// The `white-space` of the boxes around the place `pos`.
+    pub fn white_space_at(&self, pos: usize) -> AroundPlace {
+        let i = self.white_space.partition_point(|w| w.at <= pos);
+        match i.checked_sub(1).and_then(|i| self.white_space.get(i)) {
+            Some(w) if w.at == pos => AroundPlace {
+                of_box: w.across,
+                at_an_end: true,
+            },
+            w => AroundPlace {
+                of_box: w.and_then(|w| w.after),
+                at_an_end: false,
+            },
+        }
     }
 
     /// Whether a line can have the padding or the border of a box at one of
@@ -574,16 +676,6 @@ impl Spaces {
 
 fn starts_with_lf(text: &str) -> bool {
     text.starts_with('\n')
-}
-
-pub(crate) const NO_BREAK_SPACE: char = '\u{a0}';
-
-/// A character that ends a line (UAX #14's BK, CR, LF and NL).
-pub(crate) fn is_hard_break(c: char) -> bool {
-    matches!(
-        c,
-        '\n' | '\u{B}' | '\u{C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
-    )
 }
 
 fn validate(text: &str, list: &[InlineBox]) -> Result<(), Error> {
@@ -854,6 +946,39 @@ mod tests {
         assert_eq!(
             order(&[empty(1), empty(1), empty(1).inside(0)]),
             [(0, None), (2, Some(0)), (1, None)]
+        );
+    }
+
+    #[test]
+    fn the_innermost_box_around_a_place_has_its_white_space() {
+        use WhiteSpace::{NoWrap, Normal, Pre};
+        let set = |range, ws| InlineBox::new(range).white_space(ws);
+        let of = |list: &[InlineBox]| -> Vec<(Option<WhiteSpace>, bool)> {
+            let boxes = Boxes::new("abcdefgh", list, |_| Normal).unwrap();
+            let at = |p| boxes.white_space_at(p);
+            (0..=8).map(at).map(|w| (w.of_box, w.at_an_end)).collect()
+        };
+        // Two that touch inside another, one ending with it, and one that
+        // says nothing.
+        let list = [set(1..7, NoWrap), set(2..4, Pre), set(4..7, Normal)];
+        let want = [
+            (None, false),
+            (None, true),
+            (Some(NoWrap), true),
+            (Some(Pre), false),
+            (Some(NoWrap), true),
+            (Some(Normal), false),
+            (Some(Normal), false),
+            (None, true),
+            (None, false),
+        ];
+        assert_eq!(of(&list), want);
+        let bare = [&list[..], &[InlineBox::new(2..3)]].concat();
+        assert_eq!(of(&bare), want);
+        assert!(
+            of(&[InlineBox::new(0..8)])
+                .iter()
+                .all(|w| *w == (None, false))
         );
     }
 

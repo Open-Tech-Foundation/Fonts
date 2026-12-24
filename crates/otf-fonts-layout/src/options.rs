@@ -101,11 +101,6 @@ impl WhiteSpace {
     pub(crate) fn wraps(self) -> bool {
         !matches!(self, Self::NoWrap | Self::Pre)
     }
-
-    /// Spaces take up room wherever they are.
-    pub(crate) fn keeps_spaces(self) -> bool {
-        matches!(self, Self::Pre | Self::BreakSpaces)
-    }
 }
 
 /// The height of each line.
@@ -147,6 +142,8 @@ pub struct LayoutOptions {
     /// Whether lines wrap at `width`, and what happens to the spaces at their
     /// end (CSS `white-space`). Without wrapping, each paragraph is one line,
     /// cut with the ellipsis if it is too wide (`text-overflow: ellipsis`).
+    /// This and the next two are for all of the text whose
+    /// [`Style`](crate::Style) does not set its own.
     pub white_space: WhiteSpace,
     /// Where lines may break between letters (CSS `word-break`).
     pub word_break: WordBreak,

@@ -36,6 +36,7 @@ mod layout;
 mod options;
 mod paragraph;
 mod spans;
+mod wrapping;
 
 pub use boxes::{BoxProblem, DecorationBreak, InlineBox, InlineEdge};
 pub use error::Error;

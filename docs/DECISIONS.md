@@ -1401,6 +1401,27 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   (§8.2), so they are kept there. `break-spaces` breaks after each space, but
   not before a hard break, as in Chrome. An ellipsis still comes right after
   the text, whatever the spaces. All positions are Chrome's.
+- **Settings by span.** `white_space`, `word_break`, `overflow_wrap` and
+  `word_spacing` are on `Style`, as they are inherited in CSS; the first three
+  default to the paragraph's. Where text with different ones meets:
+  - *White space* follows CSS Text 3 §5.1. A space disappears at a line's end,
+    so its own span decides after it. Between two other characters it is the
+    nearest element that holds both. Spans are flat and do not show that, so
+    `InlineBox::white_space` does: the innermost box around both sides that
+    sets it decides, and where such a box starts or ends without one around,
+    the paragraph. With no box, spans that agree decide, else the paragraph.
+    Chrome 159 also wraps at `<b normal>ab-</b>ab` in a paragraph that does
+    not wrap, which §5.1 does not allow; we do not.
+  - *`word-break` and `overflow-wrap`* are undefined there in §5.1. The text
+    before decides, as in Chrome.
+  - Between Chinese or Japanese and other languages it is as in D39.
+
+  The breaks are found once for each combination in use, over the whole text,
+  and each place takes those of its rules, so a paragraph with one setting
+  costs and gives what it did. Word spacing follows shaping, on the glyphs of
+  each span's word separators, and the base style's counts in tab stops
+  (§4.2). An ellipsis on a line that is too wide goes by the paragraph's
+  `white_space`.
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as

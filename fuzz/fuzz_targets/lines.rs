@@ -17,7 +17,8 @@
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_fuzz::{boxes, language, record, stacks, style, tiling, white_space};
 use otf_fonts_layout::{
-    Align, LayoutOptions, LineOptions, OverflowWrap, Paragraph, WhiteSpace, WordBreak, layout_spans,
+    Align, LayoutOptions, LineOptions, OverflowWrap, Paragraph, SpanKind, Style, WhiteSpace,
+    WordBreak, layout_spans,
 };
 use otf_fonts_shape::{
     BidiParagraphs, Direction, Segment, ShapeOptions, ShapedParagraph, ShapedText, shape_segments,
@@ -117,7 +118,6 @@ fn run(data: &[u8]) -> bool {
         (true, false) => OverflowWrap::BreakWord,
     };
     options.white_space = white_space(widths[7] ^ flags >> 6);
-    let wraps = !matches!(options.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre);
     options.ellipsis = (flags & 0x40 != 0).then(|| "…".to_owned());
     options.indent = f32::from(more % 5) * 7.0 - 7.0;
     options.shape.language = language(more).map(str::to_owned);
@@ -129,6 +129,8 @@ fn run(data: &[u8]) -> bool {
     let spans = tiling(&text, params, more & 0x20 == 0);
     let boxes = boxes(&text, params, true);
     let base = style(head);
+    let white_space = base.white_space.unwrap_or(options.white_space);
+    let wraps = !matches!(white_space, WhiteSpace::NoWrap | WhiteSpace::Pre);
     let paragraph = Paragraph::new(&text, &base, &spans, &boxes, &options).unwrap();
 
     // The first span's style alone, to compare shaping with.
@@ -148,9 +150,10 @@ fn run(data: &[u8]) -> bool {
     let tame = boxes
         .iter()
         .all(|b| b.start.margin >= 0.0 && b.end.margin >= 0.0)
-        && spans
-            .iter()
-            .all(|s| s.style().is_none_or(|s| s.letter_spacing >= 0.0));
+        && spans.iter().all(|s| {
+            s.style()
+                .is_none_or(|s| s.letter_spacing >= 0.0 && s.word_spacing >= 0.0)
+        });
 
     let (mut at, mut top) = (0, 0.0);
     let (mut lines, mut used) = (0, Vec::new());
@@ -229,7 +232,20 @@ fn run(data: &[u8]) -> bool {
         };
         let mut narrowest = options.clone().width(0.0).overflow_wrap(counted);
         narrowest.ellipsis = None;
-        assert_eq!(min, block_width(narrowest));
+        let count = |mut style: Style<'static>| {
+            if style.overflow_wrap == Some(OverflowWrap::BreakWord) {
+                style.overflow_wrap = Some(OverflowWrap::Normal);
+            }
+            style
+        };
+        let mut counted = spans.clone();
+        for span in &mut counted {
+            if let SpanKind::Text(style) = &mut span.kind {
+                *style = count(*style);
+            }
+        }
+        let block = layout_spans(&text, &count(base), &counted, &boxes, &narrowest);
+        assert_eq!(min, block.unwrap().width);
     }
 
     // In one width, from any thread or order, the lines of the whole block.

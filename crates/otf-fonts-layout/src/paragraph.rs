@@ -9,12 +9,15 @@ use otf_fonts_shape::{
     BidiParagraphs, Direction, Glyph, GlyphRun, Segment, ShapedParagraph, shape_text,
 };
 
-use crate::boxes::{Boxes, InlineBox, NO_BREAK_SPACE, Ordered, is_hard_break};
-use crate::breaks::{Break, Rules, break_opportunities};
+use crate::boxes::{Boxes, InlineBox, Ordered};
+use crate::breaks::{
+    Break, Rules, break_opportunities, breaks_after_spaces, is_hard_break, is_space,
+};
 use crate::layout::{
-    Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line,
+    Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line, word_space,
 };
 use crate::spans::{self, Prepared, Span, Style};
+use crate::wrapping::{Wrapping, Wrappings};
 use crate::{Align, Error, LayoutOptions, LineHeight, OverflowWrap, WhiteSpace};
 
 /// Slack when comparing widths, so rounding never pushes a fitting word to
@@ -77,6 +80,7 @@ pub struct Paragraph<'a> {
     fonts: Fonts,
     /// Every paragraph of the text, in order.
     parts: Vec<Part>,
+    wrapping: Wrappings,
     breaks: Vec<Break>,
     graphemes: Vec<usize>,
 }
@@ -195,49 +199,44 @@ impl<'a> Paragraph<'a> {
             .into());
         }
         spans::validate(text, base, spans)?;
-        let white_space = options.white_space;
-        let mut boxes = Boxes::new(text, boxes, |_| white_space)?;
+        let wrapping = Wrappings::new(base, spans, options);
+        let mut boxes = Boxes::new(text, boxes, |pos| wrapping.at(pos).white_space)?;
         let bidi = BidiParagraphs::new(text, options.shape.direction);
         let mut prep = Prepared::new(base, spans.to_vec(), &boxes, options);
-        let (mut parts, joined) = shape_parts(&prep, &boxes, text, &bidi, white_space)?;
+        let (mut parts, joined) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
         if !joined.is_empty() {
             // A box starts or ends inside a ligature: shape that apart, so
             // that each box holds exactly its own glyphs.
             boxes.stop_shaping_at(&joined);
             prep = Prepared::new(base, prep.spans, &boxes, options);
             let again;
-            (parts, again) = shape_parts(&prep, &boxes, text, &bidi, white_space)?;
+            (parts, again) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
             if !again.is_empty() {
                 // Shaping apart joined others; no box is shaped across then.
                 let all = boxes.apart.clone();
                 boxes.stop_shaping_at(&all);
                 prep = Prepared::new(base, prep.spans, &boxes, options);
-                (parts, _) = shape_parts(&prep, &boxes, text, &bidi, white_space)?;
+                (parts, _) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
             }
         }
-        // Both sets of rules run only if the text needs both.
-        let cj_at = |pos| prep.cj_breaks_at(pos);
-        let first = prep.groups.first().unwrap_or(&prep.base).cj_breaks;
-        let rules = if prep.groups.iter().all(|g| g.cj_breaks == first) {
-            Rules::Uniform(first)
-        } else {
-            Rules::Mixed(&cj_at)
-        };
-        let mut breaks = break_opportunities(text, options.word_break, rules);
+        let mut breaks = opportunities(text, &prep, &wrapping);
         // Bidi ends paragraphs at a few control characters that UAX #14 does
         // not break after.
         breaks.extend(parts.iter().map(|part| Break {
             pos: part.range.end,
             mandatory: true,
         }));
-        if white_space == WhiteSpace::BreakSpaces {
-            breaks.extend(breaks_after_spaces(text));
+        if wrapping
+            .all()
+            .any(|w| w.white_space == WhiteSpace::BreakSpaces)
+        {
+            breaks.extend(breaks_after_spaces(text, |pos| {
+                wrapping.at(pos).white_space == WhiteSpace::BreakSpaces
+            }));
         }
         breaks.sort_by_key(|b| (b.pos, !b.mandatory));
         breaks.dedup_by_key(|b| b.pos);
-        if !white_space.wraps() {
-            breaks.retain(|b| b.mandatory);
-        }
+        breaks.retain(|b| b.mandatory || wrapping.wraps_at(text, b.pos, &prep, &boxes));
         Ok(Self {
             text,
             fonts: Fonts::new(&prep, options.tab_size)?,
@@ -246,6 +245,7 @@ impl<'a> Paragraph<'a> {
             boxes,
             prep,
             parts,
+            wrapping,
             breaks,
             graphemes: GraphemeClusterSegmenter::new().segment_str(text).collect(),
         })
@@ -277,7 +277,7 @@ impl<'a> Paragraph<'a> {
     /// a place kept from another width.
     pub fn line(&self, at: usize, options: &LineOptions) -> Result<Option<LineLayout>, Error> {
         options.validate()?;
-        let Some(mut laid) = self.compose(at, options, self.break_words(), false)? else {
+        let Some(mut laid) = self.compose(at, options, Purpose::Line)? else {
             return Ok(None);
         };
         let width = options.width.unwrap_or(laid.line.width + self.indent(at));
@@ -303,9 +303,7 @@ impl<'a> Paragraph<'a> {
     ///
     /// This lays out every piece, so keep the result.
     pub fn min_content_width(&self) -> Result<f32, Error> {
-        // The breaks of `BreakWord` do not count (CSS Text 3).
-        let break_words = self.options.overflow_wrap == OverflowWrap::Anywhere;
-        self.widest_line(Some(0.0), break_words)
+        self.widest_line(Some(0.0), Purpose::MinContent)
     }
 
     /// The width of the text without wrapping (CSS's max-content size): of
@@ -316,23 +314,33 @@ impl<'a> Paragraph<'a> {
     ///
     /// This lays out every line, so keep the result.
     pub fn max_content_width(&self) -> Result<f32, Error> {
-        self.widest_line(None, self.break_words())
+        self.widest_line(None, Purpose::MaxContent)
     }
 
-    /// Whether lines may break inside a word that is wider than them.
-    fn break_words(&self) -> bool {
-        self.options.overflow_wrap != OverflowWrap::Normal
+    /// Whether a word too wide for its line can break before the character at
+    /// `pos`, the start of a grapheme cluster.
+    fn breaks_word_at(&self, pos: usize, purpose: Purpose) -> bool {
+        let allows = |w: OverflowWrap| match w {
+            OverflowWrap::Normal => false,
+            OverflowWrap::Anywhere => true,
+            // Its breaks do not count in the smallest width (CSS Text 3 §5.5).
+            OverflowWrap::BreakWord => purpose != Purpose::MinContent,
+        };
+        // Clusters have no break inside, so any byte before is in the text
+        // before.
+        allows(self.wrapping.at(pos - 1).overflow_wrap)
+            && (self.wrapping).wraps_at(self.text, pos, &self.prep, &self.boxes)
     }
 
     /// The width of the block with every line in `width`, as
-    /// [`Layout::width`], breaking inside words or not.
-    fn widest_line(&self, width: Option<f32>, break_words: bool) -> Result<f32, Error> {
+    /// [`Layout::width`].
+    fn widest_line(&self, width: Option<f32>, purpose: Purpose) -> Result<f32, Error> {
         let options = LineOptions {
             width,
             ..LineOptions::default()
         };
         let (mut at, mut widest) = (0, 0.0f32);
-        while let Some(laid) = self.compose(at, &options, break_words, true)? {
+        while let Some(laid) = self.compose(at, &options, purpose)? {
             widest = widest.max(laid.line.width + self.indent(at));
             at = laid.next;
         }
@@ -350,14 +358,14 @@ impl<'a> Paragraph<'a> {
             lines: Vec::new(),
             width: 0.0,
             height: 0.0,
-            truncated: max == 0 && !self.text.is_empty(),
+            truncated: max == 0 && self.goes_on(0),
             missing: Vec::new(),
         };
         let mut at = 0;
         while out.lines.len() < max {
             options.last = out.lines.len() + 1 == max;
             options.top = out.height;
-            let Some(laid) = self.compose(at, &options, self.break_words(), false)? else {
+            let Some(laid) = self.compose(at, &options, Purpose::Line)? else {
                 break;
             };
             out.width = out.width.max(laid.line.width + self.indent(at));
@@ -390,15 +398,13 @@ impl<'a> Paragraph<'a> {
         align_line(line, self.options.align, width - indent, left);
     }
 
-    /// The line that starts at `at`, not aligned yet, breaking inside a word
-    /// that is wider than it or not. A line that is only to size the block is
-    /// never cut.
+    /// The line that starts at `at`, not aligned yet. One that is only to size
+    /// the block is never cut.
     fn compose(
         &self,
         at: usize,
         options: &LineOptions,
-        break_words: bool,
-        sizing: bool,
+        purpose: Purpose,
     ) -> Result<Option<LineLayout>, Error> {
         let text = self.text;
         // A line after the text has only empty boxes. The next is past it.
@@ -416,13 +422,13 @@ impl<'a> Paragraph<'a> {
         let Some(part) = self.parts.get(part) else {
             return Ok(None);
         };
-        let mut set = self.fill(part, at, options, break_words)?;
+        let mut set = self.fill(part, at, options, purpose)?;
         let room = self.room(at, options);
         // Cut as the last line, or by the width without wrapping.
         let end = set.laid.next;
         if (options.last && self.goes_on(end))
-            || (!sizing
-                && !self.options.white_space.wraps()
+            || (purpose == Purpose::Line
+                && !self.wrapping.paragraph.white_space.wraps()
                 && room.is_some_and(|room| !set.fits(room)))
         {
             set = self.cut(part, at, end, options)?;
@@ -441,8 +447,8 @@ impl<'a> Paragraph<'a> {
     }
 
     /// The line from `at` with as much text as there is room for: up to the
-    /// last break opportunity that fits, else a part of the first word if
-    /// `break_words`, else that word.
+    /// last break opportunity that fits, else a part of the first word if it
+    /// may break, else that word.
     ///
     /// The widths of the text in the whole paragraph say what may fit. A line
     /// can be wider than that, where cutting the text undoes its kerning or
@@ -452,10 +458,9 @@ impl<'a> Paragraph<'a> {
         part: &Part,
         at: usize,
         options: &LineOptions,
-        break_words: bool,
+        purpose: Purpose,
     ) -> Result<Set, Error> {
         let max = self.room(at, options);
-        let break_words = break_words && self.options.white_space.wraps();
         let may_fit = |end: usize| {
             max.is_none_or(|max| {
                 let content = at..self.shown(at, end).fixed;
@@ -485,40 +490,34 @@ impl<'a> Paragraph<'a> {
         let Some(max) = max else {
             return set(places.last().map_or(part.range.end, |b| b.pos));
         };
-        if !break_words && count <= 1 {
+        // Between grapheme clusters, for a word too wide on its own.
+        let inside = || {
+            let first = self.graphemes.partition_point(|&g| g <= at);
+            let inside = self.graphemes.get(first..).unwrap_or_default().iter();
+            inside
+                .copied()
+                .take_while(|&g| g < word)
+                .filter(|&g| self.breaks_word_at(g, purpose))
+        };
+        let Some(first) = inside().next().or((count > 1).then_some(word)) else {
             return set(word);
-        }
+        };
         let pieces = places.get(..count).unwrap_or_default();
         if let Some(line) = longest(pieces, |b| b.pos, max, set)? {
             return Ok(line);
         }
-        if !break_words {
-            return set(word);
-        }
-
-        // A word too wide on its own: break it between grapheme clusters,
-        // keeping at least one per line.
-        let lo = self.graphemes.partition_point(|&g| g <= at);
-        let hi = self.graphemes.partition_point(|&g| g < word);
-        let inside = self.graphemes.get(lo..hi).unwrap_or_default();
-        let count = inside.iter().take_while(|&&g| may_fit(g)).count();
-        let pieces = inside.get(..count).unwrap_or_default();
-        let line = longest(pieces, |&g| g, max, set)?;
-        let cut = match (&line, inside.first()) {
-            (Some(line), _) => line.laid.next,
+        // Keep at least one cluster per line.
+        let pieces: Vec<usize> = inside().take_while(|&g| may_fit(g)).collect();
+        let line = longest(&pieces, |&g| g, max, set)?;
+        let cut = match &line {
+            Some(line) => line.laid.next,
             // A blank line, too narrow for the edges on it, takes all of the
             // spaces there.
-            (None, Some(&first)) if self.shown(at, first).fixed == at => {
-                let blank = |&&g: &&usize| self.shown(at, g).fixed == at;
-                inside
-                    .iter()
-                    .take_while(blank)
-                    .last()
-                    .copied()
-                    .unwrap_or(first)
+            None if first < word && self.shown(at, first).fixed == at => {
+                let blank = |&g: &usize| self.shown(at, g).fixed == at;
+                inside().take_while(blank).last().unwrap_or(first)
             }
-            (None, Some(&first)) => first,
-            (None, None) => word,
+            None => first,
         };
         // With only spaces left before the break, they hang on this line
         // rather than make a line of their own.
@@ -539,10 +538,10 @@ impl<'a> Paragraph<'a> {
             }
             let after = at + i + c.len_utf8();
             if !is_hard_break(c) {
-                match self.options.white_space {
+                match self.wrapping.at(at + i).white_space {
                     WhiteSpace::Pre | WhiteSpace::BreakSpaces => break,
                     WhiteSpace::PreWrap => {
-                        if c == NO_BREAK_SPACE || self.boxes.is_solid(after..=end) {
+                        if !is_space(c) || self.boxes.is_solid(after..=end) {
                             break;
                         }
                         hangs_to.get_or_insert(after);
@@ -768,6 +767,7 @@ impl<'a> Paragraph<'a> {
         let run = |r: GlyphRun| {
             let mut glyphs = r.glyphs;
             letter_space(&mut glyphs, base.style.letter_spacing);
+            word_space(mark, &mut glyphs, base.style.word_spacing);
             LineRun {
                 kind: RunKind::Ellipsis,
                 span: None,
@@ -796,19 +796,35 @@ impl Shown {
     }
 }
 
-/// The breaks of [`WhiteSpace::BreakSpaces`]: after every space, but not
-/// between one and a hard break, which ends the line itself. No-break space is
-/// no space for this, but the other space separators are (CSS Text 3 §3).
-fn breaks_after_spaces(text: &str) -> impl Iterator<Item = Break> {
-    text.char_indices().filter_map(|(i, c)| {
-        let pos = i + c.len_utf8();
-        let next = text.get(pos..)?.chars().next()?;
-        let space = c.is_whitespace() && c != NO_BREAK_SPACE && !is_hard_break(c);
-        (space && !is_hard_break(next)).then_some(Break {
-            pos,
-            mandatory: false,
-        })
+/// Every break opportunity of `text`, by the rules of the text around it.
+fn opportunities(text: &str, prep: &Prepared<'_>, wrapping: &Wrappings) -> Vec<Break> {
+    // All the sets run only if the text needs them.
+    let first = prep.groups.first().unwrap_or(&prep.base).cj_breaks;
+    let one = prep.groups.iter().all(|g| g.cj_breaks == first);
+    let mut sets: Vec<Rules> = Vec::new();
+    for Wrapping { word_break, .. } in wrapping.all() {
+        for cj in [first, !first].into_iter().take(if one { 1 } else { 2 }) {
+            let rules = Rules { cj, word_break };
+            if !sets.contains(&rules) {
+                sets.push(rules);
+            }
+        }
+    }
+    break_opportunities(text, &sets, |pos| Rules {
+        cj: if one { first } else { prep.cj_breaks_at(pos) },
+        word_break: wrapping.at(pos.saturating_sub(1)).word_break,
     })
+}
+
+/// What a line is for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Purpose {
+    /// To be shown.
+    Line,
+    /// Only for its width, in [`Paragraph::min_content_width`].
+    MinContent,
+    /// Only for its width, in [`Paragraph::max_content_width`].
+    MaxContent,
 }
 
 /// A line that is set, and may turn out too wide.
@@ -908,7 +924,7 @@ fn styled_runs(
         let Some(id) = prep.group_index_at(run.range.start) else {
             continue;
         };
-        split_run(prep, boxes, id, run, &mut out);
+        split_run(prep, boxes, text, id, run, &mut out);
     }
 
     // Atoms, at the level bidi gives their place in the line.
@@ -954,17 +970,27 @@ fn styled_runs(
 }
 
 /// Splits a shaped run of `group` at the ends of spans and boxes, by each
-/// glyph's cluster, in text order; applies the group's letter spacing.
-fn split_run(prep: &Prepared<'_>, boxes: &Boxes, id: usize, run: GlyphRun, out: &mut Vec<LineRun>) {
+/// glyph's cluster, in text order; applies letter and word spacing.
+fn split_run(
+    prep: &Prepared<'_>,
+    boxes: &Boxes,
+    text: &str,
+    id: usize,
+    run: GlyphRun,
+    out: &mut Vec<LineRun>,
+) {
     let Some(group) = prep.groups.get(id) else {
         return;
     };
     let spacing = group.style.letter_spacing;
     let make = |range: Range<usize>, mut glyphs: Vec<Glyph>| {
         letter_space(&mut glyphs, spacing);
+        let span = prep.span_at(range.start);
+        let style = prep.spans.get(span).and_then(Span::style);
+        word_space(text, &mut glyphs, style.map_or(0.0, |s| s.word_spacing));
         LineRun {
             kind: RunKind::Text,
-            span: Some(prep.span_at(range.start)),
+            span: Some(span),
             group: id,
             font: run.font,
             level: run.level,
@@ -1031,10 +1057,14 @@ impl Measure {
         para: Range<usize>,
         bidi: &BidiParagraphs,
         shaped: &ShapedParagraph,
-        white_space: WhiteSpace,
+        wrapping: &Wrappings,
         joined: &mut Vec<usize>,
     ) -> Self {
-        let keeps_tabs = white_space.keeps_spaces() || white_space == WhiteSpace::PreWrap;
+        let keeps_tab = |at: usize| {
+            use WhiteSpace::{BreakSpaces, Pre, PreWrap};
+            text.as_bytes().get(at) == Some(&b'\t')
+                && matches!(wrapping.at(at).white_space, Pre | PreWrap | BreakSpaces)
+        };
         let mut by_byte = vec![0.0f64; para.len() + 1];
         let shaped = shaped.shaped().runs.clone();
         let runs = styled_runs(prep, boxes, text, para.clone(), bidi, shaped);
@@ -1053,7 +1083,7 @@ impl Measure {
         }
         for glyph in runs.iter().flat_map(|r| &r.glyphs) {
             let at = glyph.cluster as usize;
-            if keeps_tabs && text.as_bytes().get(at) == Some(&b'\t') {
+            if keeps_tab(at) {
                 continue;
             }
             let i = at.saturating_sub(para.start);
@@ -1093,7 +1123,7 @@ fn shape_parts(
     boxes: &Boxes,
     text: &str,
     bidi: &BidiParagraphs,
-    white_space: WhiteSpace,
+    wrapping: &Wrappings,
 ) -> Result<(Vec<Part>, Vec<usize>), Error> {
     let mut joined = Vec::new();
     let mut parts = Vec::new();
@@ -1106,7 +1136,7 @@ fn shape_parts(
             range.clone(),
             bidi,
             &shaped,
-            white_space,
+            wrapping,
             &mut joined,
         );
         parts.push(Part {

@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_layout::{
     Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineOptions,
-    OverflowWrap, Paragraph, Span, Style, WhiteSpace, layout, layout_spans,
+    OverflowWrap, Paragraph, Span, Style, WhiteSpace, WordBreak, layout, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -409,6 +409,11 @@ fn an_empty_box_after_a_line_break() {
     let height = laid("a", &[], &options).height;
     assert!(close(block.height, height));
 
+    // No room for that line: it is cut.
+    let none_kept = options.clone().max_lines(0, "");
+    assert!(laid("", &[empty(0)], &none_kept).truncated);
+    assert!(!laid("", &[], &none_kept).truncated);
+
     // One line at a time: the next of the last is past the text.
     let base = Style::new(stack(), 20.0);
     let paragraph = Paragraph::new("", &base, &[], &[empty(0)], &options).unwrap();
@@ -703,4 +708,266 @@ fn an_ellipsis_replaces_spaces_at_the_end() {
         let block = laid(text, &[], &options);
         assert!(block.truncated && !block.lines[0].ellipsis);
     }
+}
+
+// ----- Settings that differ inside a paragraph: Text 3 §3, §5 and §7.1 -----
+
+/// `text` with `style` on the text in `range`, in `overflow-wrap: normal`
+/// unless `options` or the style say otherwise.
+fn with_span(
+    text: &str,
+    range: core::ops::Range<usize>,
+    style: impl Fn(Style<'static>) -> Style<'static>,
+    boxes: &[InlineBox],
+    options: &LayoutOptions,
+) -> Layout {
+    let base = Style::new(stack(), 20.0);
+    let mut spans = vec![
+        Span::text(0..range.start, base),
+        Span::text(range.clone(), style(base)),
+        Span::text(range.end..text.len(), base),
+    ];
+    spans.retain(|s| !s.range.is_empty());
+    layout_spans(text, &base, &spans, boxes, options).unwrap()
+}
+
+fn options_at(width: f32) -> LayoutOptions {
+    LayoutOptions::new(20.0)
+        .overflow_wrap(OverflowWrap::Normal)
+        .width(width)
+}
+
+/// `<span style="white-space: nowrap">` in a paragraph that wraps, and
+/// `normal` in one that does not. After a space, that of the space decides
+/// (§5.1). Lines as in Chrome.
+#[test]
+fn a_space_wraps_by_the_span_it_is_in() {
+    use WhiteSpace::{NoWrap, Normal};
+    let of = |text: &str, range, inner, outer, width| {
+        let options = options_at(width).white_space(outer);
+        let block = with_span(text, range, |s| s.white_space(inner), &[], &options);
+        contents(text, &block).join("|")
+    };
+    // `<b>ab ab</b> ab`
+    assert_eq!(of("ab ab ab", 0..5, NoWrap, Normal, 40.0), "ab ab|ab");
+    // `<b>ab </b>ab ab`: the first space is inside.
+    assert_eq!(of("ab ab ab", 0..3, NoWrap, Normal, 40.0), "ab ab|ab");
+    assert_eq!(of("ab ab", 0..3, NoWrap, Normal, 20.0), "ab ab");
+    // `<b>ab</b> ab`: outside.
+    assert_eq!(of("ab ab", 0..2, NoWrap, Normal, 20.0), "ab|ab");
+    // `ab<b> ab</b>` and `<b>ab </b>ab` in a paragraph that does not wrap.
+    assert_eq!(of("ab ab", 2..5, Normal, NoWrap, 20.0), "ab|ab");
+    assert_eq!(of("ab ab", 0..3, Normal, NoWrap, 20.0), "ab|ab");
+}
+
+/// `ab-` and `ab` in different elements, in 30 pixels: the `white-space` of
+/// the nearest element that holds both decides (§5.1).
+#[test]
+fn between_spans_the_element_around_both_decides() {
+    use WhiteSpace::{NoWrap, Normal};
+    let text = "ab-ab";
+    let lines = |ws: [WhiteSpace; 2], boxes: &[InlineBox], outer| {
+        let base = Style::new(stack(), 20.0);
+        let spans = [
+            Span::text(0..3, base.white_space(ws[0])),
+            Span::text(3..5, base.white_space(ws[1])),
+        ];
+        let options = options_at(30.0).white_space(outer);
+        let block = layout_spans(text, &base, &spans, boxes, &options);
+        block.unwrap().lines.len()
+    };
+    let boxed = |range, white_space| InlineBox::new(range).white_space(white_space);
+    // `<b nowrap>ab-</b>ab` and `ab-<b nowrap>ab</b>`: the paragraph wraps, as
+    // in Chrome.
+    assert_eq!(lines([NoWrap, Normal], &[], Normal), 2);
+    assert_eq!(lines([Normal, NoWrap], &[], Normal), 2);
+    // `<b nowrap>ab-ab</b>`, in two spans for another reason.
+    assert_eq!(lines([NoWrap, NoWrap], &[], Normal), 1);
+    // `<b nowrap>ab-</b><b nowrap>ab</b>`: two elements, as in Chrome.
+    let siblings = [boxed(0..3, NoWrap), boxed(3..5, NoWrap)];
+    assert_eq!(lines([NoWrap, NoWrap], &siblings, Normal), 2);
+    assert_eq!(lines([NoWrap, NoWrap], &siblings[..1], Normal), 2);
+    // `<a nowrap>ab-<b normal>ab</b></a>`: `a` holds both.
+    let nested = [boxed(0..5, NoWrap), boxed(3..5, Normal)];
+    assert_eq!(lines([NoWrap, Normal], &nested, Normal), 1);
+    assert_eq!(lines([NoWrap, Normal], &nested[..1], Normal), 1);
+    // `<b normal>ab-</b>ab` where the paragraph does not wrap. Chrome 159
+    // wraps here, against §5.1.
+    assert_eq!(lines([Normal, NoWrap], &[], NoWrap), 1);
+    let one = [boxed(0..3, Normal)];
+    assert_eq!(lines([Normal, NoWrap], &one, NoWrap), 1);
+}
+
+/// A box that says its `white-space` decides beside an inline object, whose
+/// own is the paragraph's: `<b nowrap>ab<img></b>`.
+#[test]
+fn a_box_decides_beside_an_object() {
+    let text = "ab\u{fffc}";
+    let of = |boxes: &[InlineBox]| {
+        let base = Style::new(stack(), 20.0);
+        let spans = [
+            Span::text(0..2, base.white_space(WhiteSpace::NoWrap)),
+            Span::atom(2..5, otf_fonts_layout::Atom::new(20.0, 10.0, 0.0)),
+        ];
+        let block = layout_spans(text, &base, &spans, boxes, &options_at(30.0));
+        block.unwrap().lines.len()
+    };
+    assert_eq!(of(&[]), 2);
+    let around = InlineBox::new(0..5).white_space(WhiteSpace::NoWrap);
+    assert_eq!(of(&[around]), 1);
+}
+
+/// `bb <span>ab  </span>` in 60 pixels, right-aligned: the spaces at the end
+/// go by the span they are in. Positions as in Chrome.
+#[test]
+fn spaces_at_the_end_go_by_their_span() {
+    use WhiteSpace::{BreakSpaces, NoWrap, Normal, Pre, PreWrap};
+    for white_space in [Normal, NoWrap, Pre, PreWrap, BreakSpaces] {
+        let options = options_at(60.0).align(Align::Right);
+        let style = |s: Style<'static>| s.white_space(white_space);
+        let block = with_span("bb ab  ", 3..7, style, &[], &options);
+        let want = match white_space {
+            Normal | NoWrap => vec![20, 28, 36, 42, 52],
+            _ => vec![8, 16, 24, 30, 40, 48, 54],
+        };
+        assert_eq!(glyphs(&block), [want], "{white_space:?}");
+    }
+}
+
+/// `word-break` and `overflow-wrap` of a span. CSS leaves open which side
+/// decides at its ends (§5.1); in Chrome it is the text before, as here.
+/// Lines as in Chrome.
+#[test]
+fn words_break_by_the_span_they_are_in() {
+    let lines = |text: &str, block: Layout| contents(text, &block).join("|");
+    let all = |s: Style<'static>| s.word_break(WordBreak::BreakAll);
+    let of = |range, width| {
+        let block = with_span("aaaa", range, all, &[], &options_at(width));
+        lines("aaaa", block)
+    };
+    // `<b style="word-break: break-all">aa</b>aa`, `aa<b>aa</b>`
+    assert_eq!(of(0..2, 19.0), "a|a|aa");
+    assert_eq!(of(2..4, 19.0), "aaa|a");
+    assert_eq!(of(0..4, 19.0), "a|a|a|a");
+    // The other way around: `normal` in a paragraph of `break-all`.
+    let normal = |s: Style<'static>| s.word_break(WordBreak::Normal);
+    let options = options_at(21.0).word_break(WordBreak::BreakAll);
+    let block = with_span("aaaa", 0..4, normal, &[], &options);
+    assert_eq!(lines("aaaa", block), "aaaa");
+
+    for wrap in [OverflowWrap::Anywhere, OverflowWrap::BreakWord] {
+        let of = |text: &str, range, width| {
+            let style = |s: Style<'static>| s.overflow_wrap(wrap);
+            lines(text, with_span(text, range, style, &[], &options_at(width)))
+        };
+        assert_eq!(of("aaaa", 0..2, 21.0), "aa|aa");
+        assert_eq!(of("aaaa", 2..4, 21.0), "aaa|a");
+        assert_eq!(of("aaaaaaaa", 4..8, 31.0), "aaaaa|aaa");
+        assert_eq!(of("aaaaaaaa", 0..4, 31.0), "aaa|a|aaaa");
+        // Not where the text does not wrap.
+        let style = |s: Style<'static>| s.overflow_wrap(wrap).white_space(WhiteSpace::NoWrap);
+        let block = with_span("aaaa", 0..4, style, &[], &options_at(21.0));
+        assert_eq!(block.lines.len(), 1);
+    }
+    let normal = |s: Style<'static>| s.overflow_wrap(OverflowWrap::Normal);
+    let options = options_at(21.0).overflow_wrap(OverflowWrap::Anywhere);
+    let block = with_span("aaaa", 0..4, normal, &[], &options);
+    assert_eq!(lines("aaaa", block), "aaaa");
+}
+
+/// `<div style="width: min-content">aa<b style="overflow-wrap:
+/// anywhere">aaa</b>aa</div>`: 30 pixels in Chrome, and 70 with
+/// `break-word`, whose breaks do not count (§5.5).
+#[test]
+fn the_smallest_width_goes_by_each_span() {
+    let of = |style: &dyn Fn(Style<'static>) -> Style<'static>, text: &str, range| {
+        let base = Style::new(stack(), 20.0);
+        let core::ops::Range { start, end } = range;
+        let mut spans = vec![
+            Span::text(0..start, base),
+            Span::text(start..end, style(base)),
+            Span::text(end..text.len(), base),
+        ];
+        spans.retain(|s| !s.range.is_empty());
+        let options = LayoutOptions::new(20.0).overflow_wrap(OverflowWrap::Normal);
+        let p = Paragraph::new(text, &base, &spans, &[], &options).unwrap();
+        p.min_content_width().unwrap()
+    };
+    let wrap = |w| move |s: Style<'static>| s.overflow_wrap(w);
+    assert!(close(
+        of(&wrap(OverflowWrap::Anywhere), "aaaaaaa", 2..5),
+        30.0
+    ));
+    assert!(close(
+        of(&wrap(OverflowWrap::BreakWord), "aaaaaaa", 2..5),
+        70.0
+    ));
+    // `ab <b style="white-space: nowrap">ab ab</b> ab`
+    let nowrap = |s: Style<'static>| s.white_space(WhiteSpace::NoWrap);
+    assert!(close(of(&nowrap, "ab ab ab ab", 3..8), 42.0));
+}
+
+/// `word-spacing: 10px` (§7.1): after spaces and no-break spaces, in a tab
+/// stop's spaces (§4.2), and by the span. Widths as in Chrome.
+#[test]
+fn word_spacing_widens_word_separators() {
+    let options = LayoutOptions::new(20.0);
+    let base = Style::new(stack(), 20.0).word_spacing(10.0);
+    let of = |text: &str, options: &LayoutOptions| {
+        let spans = [Span::text(0..text.len(), base)];
+        layout_spans(text, &base, &spans, &[], options).unwrap()
+    };
+    let block = of("ab ab\u{a0}ab", &options);
+    // Chrome has 86, as it takes the first font's space for the no-break space
+    // that font lacks. It is Cantarell's here, 4.4 wide instead of 6.
+    assert!(close(block.width, 84.4));
+    assert_eq!(glyphs(&block), [[0, 10, 18, 34, 44, 52, 66, 76]]);
+    // `ab<b> </b>ab`
+    let spaced = |s: Style<'static>| s.word_spacing(10.0);
+    let block = with_span("ab ab", 2..3, spaced, &[], &options);
+    assert_eq!(glyphs(&block), [[0, 10, 18, 34, 44]]);
+    // A space that is kept at the end has it too.
+    let pre = options.clone().white_space(WhiteSpace::Pre);
+    assert!(close(of("ab ", &pre).width, 34.0));
+    // `tab-size: 2`: stops every two spaces, each with the word spacing.
+    let mut tabs = pre.clone();
+    tabs.tab_size = 2.0;
+    assert_eq!(glyphs(&of("a\tb", &tabs)), [[0, 10, 32]]);
+    // Lines have less room: "ab ab" is 52 wide.
+    let lines = |width| of("ab ab", &options.clone().width(width)).lines.len();
+    assert_eq!((lines(52.0), lines(51.0)), (1, 2));
+}
+
+/// None of these settings keeps spans from shaping together: `x<b>a</b>` is
+/// one ligature-like pair in this font.
+#[test]
+fn wrapping_does_not_change_shaping() {
+    let options = LayoutOptions::new(20.0);
+    let ids = |b: &Layout| -> Vec<_> {
+        let runs = b.lines[0].runs.iter();
+        runs.flat_map(|r| &r.glyphs).map(|g| g.id).collect()
+    };
+    let plain = ids(&laid("xa", &[], &options));
+    let style = |s: Style<'static>| {
+        s.word_spacing(3.0)
+            .white_space(WhiteSpace::Pre)
+            .word_break(WordBreak::KeepAll)
+            .overflow_wrap(OverflowWrap::Normal)
+    };
+    assert_eq!(ids(&with_span("xa", 1..2, style, &[], &options)), plain);
+}
+
+/// The base style's settings are the paragraph's, before the options'.
+#[test]
+fn the_base_style_sets_the_paragraph() {
+    let text = "ab ab";
+    let base = Style::new(stack(), 20.0).white_space(WhiteSpace::NoWrap);
+    let plain = Style::new(stack(), 20.0);
+    let of = |style| {
+        let spans = [Span::text(0..5, style)];
+        let block = layout_spans(text, &base, &spans, &[], &options_at(20.0));
+        block.unwrap().lines.len()
+    };
+    assert_eq!(of(plain), 1);
+    assert_eq!(of(plain.white_space(WhiteSpace::Normal)), 2);
 }

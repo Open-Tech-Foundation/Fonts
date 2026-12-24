@@ -170,6 +170,27 @@ let spans = [
 ];
 ```
 
+### White space and breaking
+
+`white_space`, `word_break`, `overflow_wrap` and `word_spacing` are those of
+CSS, and can differ by span:
+
+```rust
+use otf_fonts_layout::{InlineBox, Span, Style, WhiteSpace};
+
+let text = "call +1 555 0100 today";
+let style = Style::new(&regular, 12.0);
+let spans = [
+    Span::text(0..5, style),
+    Span::text(5..16, style.white_space(WhiteSpace::NoWrap)), // stays on one line
+    Span::text(16..text.len(), style),
+];
+// For each element that sets its own: which text it holds.
+let boxes = [InlineBox::new(5..16).white_space(WhiteSpace::NoWrap)];
+```
+
+Collapsing spaces, and turning line feeds into spaces, stays with the caller.
+
 ## API
 
 | Item | Purpose |
@@ -204,6 +225,7 @@ let spans = [
 | **Inline boxes** | A box's start edge stays with its first visible character and its end edge with its last, at every nesting level, so no break separates them; a box over several lines has its start on the first and its end on the last, or both on every line that shows some of it (`DecorationBreak::Clone`); edges sit on the paragraph's start and end sides; text does not shape across an edge |
 | **Spans** | Bidi and line breaking over the whole paragraph; spans whose styles shape alike shape together, so kerning and ligatures survive a colour change; the ellipsis is in the base style |
 | **Language** | Per span, else the paragraph's: language-specific glyphs, and for Chinese and Japanese the breaks of CSS `line-break: normal` (before small kana, `ー`, `〜`, `゠`); spans in different languages never shape together |
+| **Mixed settings** | After a space, the `white_space` of the space decides whether a line can wrap; between other characters, that of the innermost box around both that sets it, else the spans' if they agree, else the paragraph's (CSS Text 3 §5.1); for `word_break` and `overflow_wrap`, the text before decides |
 | **Tabs** | Stops every `tab_size` spaces of the first font of the tab's style |
 
 ## Features
