@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
-    Atom, BaselineShift, DecorationBreak, InlineBox, InlineEdge, LineHeight, OBJECT_REPLACEMENT,
-    OverflowWrap, Span, Style, WhiteSpace, WordBreak,
+    Atom, BaselineShift, DecorationBreak, InlineBox, InlineEdge, Layout, LineHeight,
+    OBJECT_REPLACEMENT, OverflowWrap, Span, Style, WhiteSpace, WordBreak,
 };
 use otf_fonts_shape::Shaper;
 
@@ -42,6 +42,15 @@ pub fn record(reached: bool) {
             tally.reached * 100 / tally.inputs
         );
     }
+}
+
+/// Whether a line of `text` wraps: another follows it without a hard break.
+pub fn wraps(text: &str, block: &Layout) -> bool {
+    let hard = [
+        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    let mut lines = block.lines.windows(2);
+    lines.any(|pair| !text[pair[0].range.clone()].ends_with(hard))
 }
 
 /// The committed fonts at a weight (Cantarell is variable).

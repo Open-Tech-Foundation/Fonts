@@ -1468,9 +1468,10 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   The `lines` fuzz target gives each line a random width, tries it narrower,
   and compares its glyphs with shaping it whole. It reports how many inputs
   gave three lines in two widths; it is over 90%.
-- **Fuzz reach.** Every fuzz target but `layout` and `layout_spans` counts the
-  inputs that reach what it tests, as its first lines define, and
-  `scripts/fuzz.sh` fails one under 20%. `load`, `probe`, `shape_font` and
+- **Fuzz reach.** Every fuzz target counts the inputs that reach what it
+  tests, as its first lines define, and `scripts/fuzz.sh` fails one under 20%
+  or without a count. `layout` counts texts that wrap, at 80%; `layout_spans`
+  those that wrap in two valid spans or more with a box on a line, at 61%. `load`, `probe`, `shape_font` and
   `shape_text` were at 80% or more. `woff` was at 0% and `subset` at 14%, as nearly
   every change to a compressed or a whole font file makes it unusable. `woff`
   now also packs a changed font, or changed WOFF2 data, without compression

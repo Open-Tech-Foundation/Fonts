@@ -56,6 +56,8 @@ versioning: [SemVer](https://semver.org/).
   shaping is not safe to break (D40).
 - **otf-fonts:** re-exports `Paragraph`, `LineOptions`, `LineLayout`,
   `OverflowWrap`, `WhiteSpace` and `ShapedParagraph`.
+- Every fuzz target reports how many inputs reach what it tests, and
+  `scripts/fuzz.sh` fails one under 20% or without a report (D40).
 
 ### Changed
 All of these are in **otf-fonts-layout**, and in **otf-fonts**, which

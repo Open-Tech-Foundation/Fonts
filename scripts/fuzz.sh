@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run every fuzz target briefly: a regression gate, not a discovery campaign.
 # `-max_total_time` bounds each run; any crash fails it, and so does a target
-# if under 20% of its inputs got as far as what it tests: each but `layout` and
-# `layout_spans` counts that, and says at its top what counts. The fonts in
+# if under 20% of its inputs got as far as what it tests, or if it does not
+# report that. Each says at its top what counts. The fonts in
 # corpus/fonts seed every target, with fuzz/seeds/<target> (the WOFF and
 # WOFF2 fixtures for `woff`). Needs cargo-fuzz and a nightly toolchain.
 #
@@ -26,15 +26,14 @@ for fuzz_target in load shape_font shape_text layout layout_spans lines subset p
         "corpus/$fuzz_target" "$root/corpus/fonts" "seeds/$fuzz_target" \
         -- -max_total_time="$seconds" -rss_limit_mb=2048 2>&1 | tee "$log"
     reach="$(sed -n 's/^reach: //p' "$log" | tail -n 1)"
-    if [ -n "$reach" ]; then
-        percent="${reach##*, }"
-        if [ "${percent%\%}" -lt 20 ]; then
-            echo "FAIL $fuzz_target: only $reach reached what it tests; 20% must"
-            exit 1
-        fi
-        echo "ok $fuzz_target: $reach reached what it tests"
-    elif [ "${fuzz_target#layout}" = "$fuzz_target" ]; then
+    if [ -z "$reach" ]; then
         echo "FAIL $fuzz_target: it did not report its reach"
         exit 1
     fi
+    percent="${reach##*, }"
+    if [ "${percent%\%}" -lt 20 ]; then
+        echo "FAIL $fuzz_target: only $reach reached what it tests; 20% must"
+        exit 1
+    fi
+    echo "ok $fuzz_target: $reach reached what it tests"
 done

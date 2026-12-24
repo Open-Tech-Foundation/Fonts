@@ -1,12 +1,15 @@
 //! Lay out hostile text with hostile options across the committed fonts.
 //! The first four bytes pick the width, alignment, line height, limits and
 //! language; the rest is the text. Lines must always tile the text in order.
+//!
+//! An input reaches the target if its text wraps.
 #![no_main]
 
 use std::sync::{Arc, OnceLock};
 
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_core::{Font, Variations};
+use otf_fonts_fuzz::{record, wraps};
 use otf_fonts_layout::{Align, LayoutOptions, LineHeight, layout};
 use otf_fonts_shape::Shaper;
 
@@ -29,8 +32,12 @@ fn stack() -> &'static [Shaper] {
 }
 
 fuzz_target!(|data: &[u8]| {
+    record(run(data));
+});
+
+fn run(data: &[u8]) -> bool {
     let Some((head, rest)) = data.split_first_chunk::<4>() else {
-        return;
+        return false;
     };
     // Bound the work: layout is linear, but a fuzzer run should stay short.
     let text = String::from_utf8_lossy(&rest[..rest.len().min(4096)]);
@@ -78,7 +85,7 @@ fuzz_target!(|data: &[u8]| {
         _ => Some("not a language!".to_owned()),
     };
     let Ok(block) = layout(stack(), &text, &options) else {
-        return;
+        return false;
     };
     let mut at = 0;
     for line in &block.lines {
@@ -90,4 +97,5 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(at, text.len());
     }
     assert!(block.height.is_finite() && block.width.is_finite());
-});
+    wraps(&text, &block)
+}

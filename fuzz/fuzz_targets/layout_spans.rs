@@ -11,10 +11,13 @@
 //! out with lines that tile the text, every run inside its span, every
 //! atom of the kept text placed once, and every box on exactly the lines
 //! that show it, inside the boxes around it.
+//!
+//! An input reaches the target if its spans are valid, there are two or more,
+//! its text wraps, and a box shows on a line.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use otf_fonts_fuzz::{boxes, is_inside, language, style, tiling, white_space};
+use otf_fonts_fuzz::{boxes, is_inside, language, record, style, tiling, white_space, wraps};
 use otf_fonts_layout::{
     Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, OverflowWrap,
     Span, Style, WhiteSpace, WordBreak, layout_spans,
@@ -37,8 +40,12 @@ fn raw(text: &str, params: &[u8]) -> Vec<Span<'static>> {
 }
 
 fuzz_target!(|data: &[u8]| {
+    record(run(data));
+});
+
+fn run(data: &[u8]) -> bool {
     let Some((head, rest)) = data.split_first_chunk::<3>() else {
-        return;
+        return false;
     };
     let n = usize::from(head[2] % 32).min(rest.len());
     let (params, rest) = rest.split_at(n);
@@ -92,7 +99,7 @@ fuzz_target!(|data: &[u8]| {
         Err(e) => {
             assert!(!valid, "valid spans failed: {e}");
             let _ = e.to_string();
-            return;
+            return false;
         }
     };
     let mut at = 0;
@@ -225,4 +232,5 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(placed, atoms, "every atom placed once");
     }
     assert!(block.height.is_finite() && block.width.is_finite());
-});
+    valid && spans.len() >= 2 && wraps(&text, &block) && pieces.iter().any(|&n| n > 0)
+}
