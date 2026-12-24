@@ -46,6 +46,10 @@ versioning: [SemVer](https://semver.org/).
   `Paragraph::line`. What they give is unchanged.
 
 ### Fixed
+- **otf-fonts-layout:** right-to-left text too wide for its line starts at
+  the right edge and overflows to the left, with every alignment. It started
+  at the left edge. As before, left-to-right text overflows to the right
+  (CSS Text 3 §6.1).
 - **otf-fonts-layout:** no line is wider than its width when it could have
   been shorter. Lines were fitted by the widths letters have in the whole
   paragraph, but a letter can be wider at the end of a line, without its

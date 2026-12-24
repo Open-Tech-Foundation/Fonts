@@ -1366,6 +1366,10 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   the line that is returned. CSS Text 3 §5: "the UA must minimize the amount
   of content overflowing a line". 0.9.1 did not check, so `tsr compare`
   allows, and counts, a line that is shorter where 0.9.1's overflowed.
+- **Text too wide for its line** is aligned to the start and overflows at the
+  end, whatever the alignment (CSS Text 3 §6.1), so right-to-left lines get a
+  negative `x`. 0.9.1 put them at 0; `tsr compare` moves its lines there
+  before comparing.
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as

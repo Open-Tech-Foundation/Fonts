@@ -19,7 +19,7 @@ use crate::{Align, Error, LayoutOptions, LineHeight, OverflowWrap};
 
 /// Slack when comparing widths, so rounding never pushes a fitting word to
 /// the next line.
-const EPSILON: f32 = 1e-3;
+pub(crate) const EPSILON: f32 = 1e-3;
 
 /// A paragraph (or several, split at hard breaks) prepared to be laid out one
 /// line at a time, each in a width of its own: text beside a float, in

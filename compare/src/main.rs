@@ -196,7 +196,7 @@ fn different(new: &str, old: &str) -> String {
 /// The same code for each version of the crates, whose types differ. In
 /// 0.9.1 `overflow_wrap` was a `bool`; its `true` is now `Anywhere`.
 macro_rules! version {
-    ($name:ident, $core:ident, $shape:ident, $layout:ident, $normal:expr, $anywhere:expr) => {
+    ($name:ident, $core:ident, $shape:ident, $layout:ident, $normal:expr, $anywhere:expr, $old:expr) => {
         mod $name {
             use super::{ROOT, Random, STACKS, Seen, SeenLine};
             use $core::{Font, Tag, Variations};
@@ -326,9 +326,35 @@ macro_rules! version {
                 o
             }
 
+            fn move_line(line: &mut Line, dx: f32) {
+                line.x = dx;
+                for glyph in line.runs.iter_mut().flat_map(|r| &mut r.glyphs) {
+                    glyph.x += dx;
+                }
+                for atom in &mut line.atoms {
+                    atom.x += dx;
+                }
+                for fragment in &mut line.boxes {
+                    fragment.x += dx;
+                    for edge in fragment.left.iter_mut().chain(&mut fragment.right) {
+                        edge.x += dx;
+                    }
+                }
+            }
+
             /// A block line by line, each written with `{:?}`, which gives a
             /// number so that it reads back to the same bits.
-            fn seen(text: &str, block: Layout, options: &LayoutOptions) -> Seen {
+            fn seen(text: &str, mut block: Layout, options: &LayoutOptions) -> Seen {
+                // 0.9.1 put text too wide at the left edge whatever its
+                // direction: move it as it is moved now, by the same sums.
+                if $old && let Some(width) = options.width {
+                    for line in &mut block.lines {
+                        let free = width - line.width;
+                        if line.direction == Direction::RightToLeft && free < -0.001 {
+                            move_line(line, free);
+                        }
+                    }
+                }
                 let line = |line: &Line| SeenLine {
                     end: line.range.end,
                     overflows: options.width.is_some_and(|w| line.width > w + 0.001),
@@ -393,9 +419,10 @@ version!(
     new_shape,
     new_layout,
     OverflowWrap::Normal,
-    OverflowWrap::Anywhere
+    OverflowWrap::Anywhere,
+    false
 );
-version!(old, old_core, old_shape, old_layout, false, true);
+version!(old, old_core, old_shape, old_layout, false, true, true);
 
 fn main() {
     let mut args = std::env::args().skip(1).map(|a| a.parse::<u64>().unwrap());

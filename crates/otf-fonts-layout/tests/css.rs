@@ -13,7 +13,10 @@
 use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Variations};
-use otf_fonts_layout::{Layout, LayoutOptions, Line, OverflowWrap, layout};
+use otf_fonts_layout::{
+    Align, InlineBox, InlineEdge, Layout, LayoutOptions, Line, OverflowWrap, Span, Style, layout,
+    layout_spans,
+};
 use otf_fonts_shape::Shaper;
 
 fn shaper(path: &str) -> Shaper {
@@ -113,4 +116,71 @@ fn no_line_is_wider_than_measured() {
         fits(&layout(noto(), text, &options).unwrap());
         fits(&layout(noto(), text, &options.no_wrap("…")).unwrap());
     }
+}
+
+// ----- Overflowing lines are start-aligned: CSS Text 3 §6.1 -----
+
+/// `<div style="width: 30px; text-align: …" dir="…">`
+///
+/// "If … the inline contents of a line box are too long to fit within it,
+/// then the contents are start-aligned: any content that doesn't fit
+/// overflows the line box's end edge."
+#[test]
+fn text_too_wide_starts_at_the_start_and_overflows_the_end() {
+    let hebrew = [stack()[2].clone()];
+    for align in [
+        Align::Start,
+        Align::End,
+        Align::Left,
+        Align::Right,
+        Align::Center,
+        Align::Justify,
+    ] {
+        let options = LayoutOptions::new(20.0).width(30.0).align(align);
+        let options = options.overflow_wrap(OverflowWrap::Normal);
+        let line = |stack, text, options: &LayoutOptions| {
+            let block = layout(stack, text, options).unwrap();
+            assert_eq!(block.lines.len(), 1);
+            block.lines[0].clone()
+        };
+        let first = |line: &Line| line.runs[0].glyphs[0].x;
+
+        let ltr = line(stack(), "aaaaaa", &options);
+        assert_eq!((ltr.x, first(&ltr), ltr.width), (0.0, 0.0, 60.0));
+
+        // Chrome: the last letter, on the left, from -30.56.
+        let rtl = line(&hebrew, "אבגדהו", &options);
+        assert!(close(rtl.x, -30.56), "{align:?}: {}", rtl.x);
+        assert!(close(rtl.x + rtl.width, 30.0));
+        assert_eq!(first(&rtl), rtl.x);
+        // `text-indent: 10px` takes from the right. Chrome: -40.56.
+        let indented = line(&hebrew, "אבגדהו", &options.clone().indent(10.0));
+        assert!(close(indented.x, -40.56), "{align:?}: {}", indented.x);
+
+        // Text that fits is aligned as before.
+        let x = match align {
+            Align::Left => 0.0,
+            Align::End => 0.0,
+            Align::Center => 2.0,
+            _ => 4.0,
+        };
+        let fits = line(&hebrew, "אב", &options.clone().width(28.1));
+        assert!(close(fits.x, x), "{align:?}: {}", fits.x);
+    }
+}
+
+/// `<div dir=rtl style="width: 30px"><span style="padding: 0 5px">`: boxes
+/// move with the text.
+#[test]
+fn boxes_overflow_with_their_text() {
+    let text = "אבגדהו";
+    let base = Style::new(stack(), 20.0);
+    let side = InlineEdge::new(0.0, 0.0, 5.0);
+    let boxes = [InlineBox::new(0..text.len()).edges(side, side)];
+    let options = LayoutOptions::new(20.0).width(30.0).align(Align::Left);
+    let options = options.overflow_wrap(OverflowWrap::Normal);
+    let spans = [Span::text(0..text.len(), base)];
+    let block = layout_spans(text, &base, &spans, &boxes, &options).unwrap();
+    let margin_box = block.lines[0].boxes[0].margin_box();
+    assert!(close(margin_box.end, 30.0) && close(margin_box.start, -40.56));
 }

@@ -8,7 +8,7 @@ use otf_fonts_shape::bidi::visual_order;
 use otf_fonts_shape::{Direction, Glyph, Shaper};
 
 use crate::boxes::{InlineBox, InlineEdge, Ordered};
-use crate::paragraph::{self, Paragraph};
+use crate::paragraph::{self, EPSILON, Paragraph};
 use crate::spans::{Atom, BaselineShift, Group, Prepared, Span, Style};
 use crate::{Align, Error, LayoutOptions, LineHeight};
 
@@ -50,7 +50,9 @@ pub struct Line {
     pub boxes: Vec<BoxFragment>,
     /// The paragraph's direction.
     pub direction: Direction,
-    /// Left edge of the line's content.
+    /// Left edge of the line's content. A line too wide for its width starts
+    /// at its paragraph's start and overflows at the end, whatever the
+    /// alignment: in right-to-left text, to the left.
     pub x: f32,
     /// Width of the content (and ellipsis).
     pub width: f32,
@@ -1099,8 +1101,16 @@ pub(crate) fn place_line(
 /// Moves a line placed at the left edge to where `align` puts it, in the
 /// `room` that starts at `left`.
 pub(crate) fn align_line(line: &mut Line, align: Align, room: f32, left: f32) {
-    let free = (room - line.width).max(0.0);
+    // Rounding alone, as of a justified line, is not overflow.
+    let free = match room - line.width {
+        free if free < -EPSILON => free,
+        free => free.max(0.0),
+    };
     let x = match (align, line.direction) {
+        // Too wide, it is aligned to the start and overflows at the end (CSS
+        // Text 3 §6.1).
+        (_, Direction::LeftToRight) if free < 0.0 => 0.0,
+        (_, Direction::RightToLeft) if free < 0.0 => free,
         (Align::Left, _)
         | (Align::Start | Align::Justify, Direction::LeftToRight)
         | (Align::End, Direction::RightToLeft) => 0.0,
