@@ -259,6 +259,7 @@ tsr subset        # check subsets with OTS, fontTools and hb-subset
 tsr pdf-cff       # render bare CFF subsets in PDFs with poppler and Ghostscript
 tsr test:system   # scan this machine's fonts, verify every face and its emoji font
 tsr apple-emoji   # Apple Color Emoji placement vs Core Text (macOS; Pillow, pyobjc)
+tsr bench         # what a line costs, by the length of its paragraph
 tsr fuzz          # a short run of every fuzz target (nightly + cargo-fuzz)
 tsr msrv          # build on Rust 1.98.1
 tsr deny          # licences, advisories and the single Fontations pin

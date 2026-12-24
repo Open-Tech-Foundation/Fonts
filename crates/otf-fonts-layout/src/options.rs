@@ -86,6 +86,11 @@ pub struct LayoutOptions {
     pub overflow_wrap: bool,
     /// Distance between tab stops, in spaces of the first font.
     pub tab_size: f32,
+    /// Space before the first line of the text, on the side of its
+    /// paragraph's start (CSS `text-indent`). The line has that much less
+    /// room; negative lets it start outside. Lines after a hard break are
+    /// not indented.
+    pub indent: f32,
 }
 
 impl LayoutOptions {
@@ -103,6 +108,7 @@ impl LayoutOptions {
             word_break: WordBreak::Normal,
             overflow_wrap: true,
             tab_size: 8.0,
+            indent: 0.0,
         }
     }
 
@@ -142,6 +148,13 @@ impl LayoutOptions {
     pub fn no_wrap(mut self, ellipsis: impl Into<String>) -> Self {
         self.wrap = false;
         self.ellipsis = Some(ellipsis.into());
+        self
+    }
+
+    /// Sets the first line's indent.
+    #[must_use]
+    pub fn indent(mut self, indent: f32) -> Self {
+        self.indent = indent;
         self
     }
 

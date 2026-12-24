@@ -98,6 +98,11 @@ run = "python3 scripts/check-woff.py"
 [tasks."release:clean"]
 run = "./scripts/check-clean-tree.sh"
 
+# What a line of a paragraph costs, by the paragraph's length (D40). Fails if
+# it grows with it.
+[tasks.bench]
+run = "cargo bench -p otf-fonts-layout --bench lines"
+
 # A short run per target: a regression gate, not a discovery campaign. Needs
 # cargo-fuzz and nightly.
 [tasks.fuzz]

@@ -112,6 +112,38 @@ for line in &block.lines {
 
 The positions are horizontal; the height comes from the box's own font.
 
+### One line at a time
+
+`Paragraph` prepares a text once and lays out each line in a width of its
+own, such as beside a float. Trying a line changes nothing, so it can be
+tried again when its height turns out to reach where there is less room:
+
+```rust
+use otf_fonts_layout::{LineOptions, Paragraph};
+
+// The same arguments as layout_spans.
+let paragraph = Paragraph::new(text, &base, &spans, &boxes, &options)?;
+let (mut at, mut top) = (0, 0.0);
+let (mut x, mut width) = room_between(top, top); // yours: free of floats
+while let Some(laid) = paragraph.line(at, &LineOptions::new(width).at(x, top))? {
+    let bottom = top + laid.line.height;
+    let beside = room_between(top, bottom);
+    if beside.1 < width {
+        (x, width) = beside;
+        continue;
+    }
+    // Draw laid.line. For the last line there is room for, set
+    // LineOptions::last, and it ends with the ellipsis if text is left.
+    at = laid.next;
+    top = bottom;
+    (x, width) = room_between(top, top);
+}
+```
+
+A line costs the same in a paragraph of any length: its glyphs come from the
+paragraph's, and only text at its ends is shaped again, where the break
+changes it.
+
 ### Language
 
 A style's `language` picks the font's glyphs and the line breaking rules for
@@ -134,7 +166,8 @@ let spans = [
 | --- | --- |
 | `layout` | Lay out text across a font stack, in one style |
 | `layout_spans`, `Span`, `Style`, `Atom` | Lay out a paragraph of mixed styles and inline objects; spans tile the text and carry a caller's tag |
-| `LayoutOptions` | Size and shaping, width, alignment, line height, line limit, ellipsis, wrapping, `word_break`, `overflow_wrap`, tab size |
+| `Paragraph`, `LineOptions`, `LineLayout` | Prepare a paragraph once, then lay out any line of it in any width |
+| `LayoutOptions` | Size and shaping, width, alignment, first line's indent, line height, line limit, ellipsis, wrapping, `word_break`, `overflow_wrap`, tab size |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |
@@ -144,7 +177,7 @@ let spans = [
 | `BoxFragment`, `PositionedEdge`, `EdgeSide` | A box's piece on a line: its margin, border, padding and content extents, and the edges it draws |
 | `DecorationBreak` | CSS `box-decoration-break`: a wrapped box's edges once (`Slice`) or on every line (`Clone`) |
 | `WordBreak` | CSS `word-break`: normal, break-all or keep-all |
-| `Error` | Shaping errors, invalid widths or spacing, invalid spans (`SpanProblem`) and invalid boxes (`BoxProblem`) |
+| `Error` | Shaping errors, invalid widths, spacing or line positions, invalid spans (`SpanProblem`) and invalid boxes (`BoxProblem`) |
 
 ## Behaviour
 

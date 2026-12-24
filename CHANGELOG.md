@@ -8,6 +8,30 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **otf-fonts-layout:** `Paragraph` prepares what `layout_spans` takes once
+  (bidi levels, break opportunities, shaping), and `Paragraph::line` lays
+  out one line at a time from any place in the text, each in its own width
+  (`LineOptions`), for text beside floats (D40). A line can be tried in one
+  width and again in another. It is broken, reordered, aligned, justified
+  and given its boxes, height and, if it is the last there is room for,
+  ellipsis as in `layout_spans`; `LineLayout` has it with where the next
+  line starts. Its glyphs come from the paragraph's: only text at its ends
+  is shaped again, where a break changes it. A paragraph can be shared
+  across threads.
+- **otf-fonts-layout:** `LayoutOptions::indent` (CSS `text-indent`) puts
+  space before the first line of the text.
+- **otf-fonts-layout:** `Error::InvalidPosition`, for a line asked for past
+  the end of the text or inside a character.
+- **otf-fonts-shape:** `ShapedParagraph` shapes a paragraph once and gives
+  its lines as `shape_segments` would, without shaping them whole (D40).
+- **otf-fonts:** re-exports `Paragraph`, `LineOptions`, `LineLayout` and
+  `ShapedParagraph`.
+
+### Changed
+- **otf-fonts-layout:** `layout` and `layout_spans` are loops over
+  `Paragraph::line`. What they give is unchanged.
+
 ## [0.9.1] - 2026-12-23
 
 ### Removed

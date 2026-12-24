@@ -329,8 +329,9 @@ pub(crate) struct Group<'a> {
 }
 
 /// Validated spans with their shaping groups, and the base style.
-pub(crate) struct Prepared<'s, 'a> {
-    pub spans: &'s [Span<'a>],
+#[derive(Clone, Debug)]
+pub(crate) struct Prepared<'a> {
+    pub spans: Vec<Span<'a>>,
     pub groups: Vec<Group<'a>>,
     /// The first group of each span; `None` for atoms.
     pub span_group: Vec<Option<usize>>,
@@ -348,19 +349,19 @@ const OPTIONAL_LIGATURES: [Tag; 4] = [
     Tag::new(b"hlig"),
 ];
 
-impl<'s, 'a> Prepared<'s, 'a> {
+impl<'a> Prepared<'a> {
     /// Groups `spans`, which with `base` must be valid ([`validate`]).
     pub fn new(
         base: &Style<'a>,
-        spans: &'s [Span<'a>],
-        boxes: &Boxes<'_>,
+        spans: Vec<Span<'a>>,
+        boxes: &Boxes,
         options: &LayoutOptions,
     ) -> Self {
         let paragraph = base.language.or(options.shape.language.as_deref());
         let mut groups: Vec<Group<'a>> = Vec::new();
         let mut span_group = Vec::with_capacity(spans.len());
         let mut joinable = false;
-        for span in spans {
+        for span in &spans {
             let Some(style) = span.style() else {
                 span_group.push(None);
                 joinable = false;

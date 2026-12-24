@@ -5,7 +5,8 @@ use core::ops::Range;
 use otf_fonts_core::Tag;
 
 use crate::bidi::{BidiParagraphs, visual_order};
-use crate::itemize::itemize;
+use crate::itemize::{Item, itemize};
+use crate::paragraph::shape_item;
 use crate::{Direction, Error, Glyph, ShapeOptions, Shaper};
 
 /// Text shaped across a font stack: runs in logical order, each with one
@@ -180,12 +181,28 @@ impl<'a> Segment<'a> {
 /// is [`Error::InvalidRange`]; one with no fonts is [`Error::NoFonts`].
 ///
 /// Runs come out in text order. To find a run's segment, look up its
-/// `range.start`.
+/// `range.start`. For many lines of one paragraph,
+/// [`ShapedParagraph`](crate::ShapedParagraph) gives the same without
+/// shaping each line whole.
 pub fn shape_segments(
     text: &str,
     line: Range<usize>,
     bidi: &BidiParagraphs,
     segments: &[Segment<'_>],
+) -> Result<ShapedText, Error> {
+    itemize_segments(text, line, bidi, segments, |item, shaper, options| {
+        shape_item(text, item.range.clone(), item, shaper, options)
+    })
+}
+
+/// Splits a line into items as [`shape_segments`] says, with the glyphs of
+/// each from `shape`, given the font and options of its segment.
+pub(crate) fn itemize_segments(
+    text: &str,
+    line: Range<usize>,
+    bidi: &BidiParagraphs,
+    segments: &[Segment<'_>],
+    mut shape: impl FnMut(&Item, &Shaper, &ShapeOptions) -> Result<Vec<Glyph>, Error>,
 ) -> Result<ShapedText, Error> {
     if text.get(line.clone()).is_none() {
         return Err(Error::InvalidRange);
@@ -212,13 +229,7 @@ pub fn shape_segments(
     for item in itemized.items {
         let segment = segments.get(item.segment).ok_or(Error::InvalidRange)?;
         let shaper = segment.stack.get(item.font).ok_or(Error::NoFonts)?;
-        let glyphs = shaper.shape_range(
-            text,
-            item.range.clone(),
-            Some(Direction::from_level(item.level)),
-            Some(item.script),
-            segment.options,
-        )?;
+        let glyphs = shape(&item, shaper, segment.options)?;
         runs.push(GlyphRun {
             font: item.font,
             range: item.range,

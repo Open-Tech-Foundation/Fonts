@@ -34,6 +34,7 @@ mod breaks;
 mod error;
 mod layout;
 mod options;
+mod paragraph;
 mod spans;
 
 pub use boxes::{BoxProblem, DecorationBreak, InlineBox, InlineEdge};
@@ -43,4 +44,5 @@ pub use layout::{
     PositionedRun, layout, layout_spans,
 };
 pub use options::{Align, LayoutOptions, LineHeight, WordBreak};
+pub use paragraph::{LineLayout, LineOptions, Paragraph};
 pub use spans::{Atom, BaselineShift, OBJECT_REPLACEMENT, Span, SpanKind, SpanProblem, Style};

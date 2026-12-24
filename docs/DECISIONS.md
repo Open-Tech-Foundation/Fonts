@@ -1295,3 +1295,72 @@ on an inline element, and `box-decoration-break: clone`.
   also gives invalid boxes, which must be errors. Every golden is
   unchanged;
   the `layout` target gives the paragraph a language.
+
+## D40: Paragraphs prepared once and laid out line by line (`Paragraph`)
+The OTF Web Browser sets text beside floats. There every line can have
+another width, and a line's height decides whether a float narrows it, so a
+line may have to be laid out twice. `layout_spans` has one width for all.
+- **`Paragraph::new`** takes what `layout_spans` takes and does, once, all
+  that does not depend on the width: validation, bidi levels, break
+  opportunities, shaping and measuring. It copies the spans, boxes and
+  options and borrows the text and what the styles refer to, so it has one
+  lifetime. It is immutable, `Send` and `Sync`; font metrics are read when a
+  line first needs them, behind a `OnceLock`.
+- **`Paragraph::line(at, options)`** gives the line that starts at byte `at`
+  and where the next one starts. There is no state to commit or roll back:
+  trying a line in another width is calling it again. The place is a plain
+  byte offset, as line breaking is greedy and needs nothing else of the
+  lines before; callers can keep it, and any character boundary will do.
+- **`LineOptions`** has the line's width, its left edge and top, and whether
+  it is the `last` there is room for. The paragraph's `width` and
+  `max_lines` are not used by `line`. The left edge is there since tab stops
+  are the block's, not the line's (CSS Text 3), and to spare callers moving
+  every glyph.
+- **The ellipsis** is only on a `last` line that text follows, so a caller
+  can pass `last` without knowing how much text is left.
+- **Indent.** `LayoutOptions::indent` is new, for both ways: the first line
+  of the text (byte 0), not of each paragraph after a hard break, as CSS
+  `text-indent` without `each-line`. The line has that much less room on its
+  paragraph's start side. `Layout::width` counts it.
+- **One implementation.** `layout` and `layout_spans` prepare a `Paragraph`
+  and loop over the same function; only alignment waits for the last line
+  when there is no width, as it needs the widest. Their output is the same to
+  the bit: some 190,000 random texts (5.3 million lines, nine fonts, random
+  styles, boxes and options) were laid out by 0.9.1 and by this and compared
+  whole. No golden moved.
+- **Reusing glyphs** (`ShapedParagraph` in `otf-fonts-shape`). Until now each
+  line was shaped whole after breaking. Now a line is still split into runs
+  anew, since where it ends decides its levels (rule L1) and the script of
+  punctuation at its start, but a run's glyphs are copied from the
+  paragraph's.
+  - Where the shaper says a break is safe (`unsafe_to_break` not set), which
+    is nearly every space, nothing is shaped. Otherwise the text from the
+    line's end to the first safe place inside it is.
+  - HarfBuzz says where a text can be cut, not where parts of two texts can
+    be joined. Its `UNSAFE_TO_CONCAT` flag, meant for that, also counts
+    rules that were tried and did not apply; in Noto Sans, which kerns the
+    space, it is on nearly every letter, and every line would be shaped
+    whole. So the new end is shaped at least 16 bytes past the join, and
+    must match the paragraph's glyphs there; if not, the join moves further
+    in, and at last the run is shaped whole.
+  - What that cannot see is a rule reaching over the join and those 16 bytes
+    that applies only because of where the line ends. None was found: tests
+    compare every possible line of texts in eight scripts with shaping it
+    whole.
+  - A run the paragraph does not have, such as a line of only digits out of
+    Arabic text, is shaped whole. That is never more than the line.
+- **Cost.** A line costs by its own length and, for finding places, the
+  logarithm of the paragraph's. In `cargo bench -p otf-fonts-layout`, a line
+  takes 4 to 11 microseconds, and a paragraph a thousand times longer adds
+  up to two thirds, from caches. `Boxes::on` finds the boxes of any line by the
+  box around each, where `layout_spans` used to sweep down the lines.
+- **Tests:** `tests/lines.rs` in `otf-fonts-layout`: widths that change by
+  line, and equal ones against `layout_spans`; trying again narrower;
+  right-to-left and mixed text; joined Arabic and a ligature at a break;
+  cloned and sliced boxes; an ellipsis on a chosen line; no width at all;
+  indents; threads. `tests/paragraph.rs` in `otf-fonts-shape` compares every
+  cut with shaping it whole, and a unit test counts the bytes shaped again.
+  The `lines` fuzz target gives each line a random width, tries it narrower,
+  and compares its glyphs with shaping it whole. It reports how many inputs
+  gave three lines in two widths, and `scripts/fuzz.sh` fails it under 20%;
+  it is over 90%.

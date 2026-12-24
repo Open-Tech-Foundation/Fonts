@@ -150,17 +150,19 @@ impl fmt::Display for BoxProblem {
 
 /// A box with the characters its edges stay with when it is sliced.
 #[derive(Clone, Debug)]
-pub(crate) struct Ordered<'b> {
+pub(crate) struct Ordered {
     /// Its place in the caller's list.
     pub index: usize,
-    pub inline: &'b InlineBox,
+    pub inline: InlineBox,
+    /// The place in the order of the box around it.
+    parent: Option<usize>,
     /// A byte of the first visible character.
     first_visible: usize,
     /// A byte of the last visible character.
     last_visible: usize,
 }
 
-impl Ordered<'_> {
+impl Ordered {
     /// Whether the box has its start and its end edge on a line that shows
     /// `content` and some of the box.
     pub fn edges_on(&self, content: &Range<usize>) -> (bool, bool) {
@@ -175,8 +177,9 @@ impl Ordered<'_> {
 }
 
 /// Validated boxes, outer before inner, with their edges ready to measure.
-pub(crate) struct Boxes<'b> {
-    pub order: Vec<Ordered<'b>>,
+#[derive(Clone, Debug)]
+pub(crate) struct Boxes {
+    pub order: Vec<Ordered>,
     /// Every place a box starts or ends, sorted.
     pub cuts: Vec<usize>,
     /// The cuts that text does not shape across, sorted.
@@ -191,8 +194,8 @@ pub(crate) struct Boxes<'b> {
     cloned_ends: Vec<(usize, f64)>,
 }
 
-impl<'b> Boxes<'b> {
-    pub fn new(text: &str, list: &'b [InlineBox]) -> Result<Self, Error> {
+impl Boxes {
+    pub fn new(text: &str, list: &[InlineBox]) -> Result<Self, Error> {
         validate(text, list)?;
         // White space, to find each box's visible ends without a scan of
         // its text: nested boxes may share long stretches.
@@ -222,14 +225,15 @@ impl<'b> Boxes<'b> {
                 (range.start, range.start)
             }
         };
-        let mut order: Vec<Ordered<'b>> = list
+        let mut order: Vec<Ordered> = list
             .iter()
             .enumerate()
             .map(|(index, inline)| {
                 let (first_visible, last_visible) = visible(&inline.range);
                 Ordered {
                     index,
-                    inline,
+                    inline: inline.clone(),
+                    parent: None,
                     first_visible,
                     last_visible,
                 }
@@ -237,14 +241,14 @@ impl<'b> Boxes<'b> {
             .collect();
         // Stable, so equal ranges keep the caller's order.
         order.sort_by_key(|b| (b.inline.range.start, Reverse(b.inline.range.end)));
-        check_nesting(&order)?;
+        nest(&mut order)?;
 
         let (mut cuts, mut unshaped, mut sliced) = (Vec::new(), Vec::new(), Vec::new());
         let (mut starts, mut ends) = (Vec::new(), Vec::new());
         for b in &order {
             let InlineBox {
                 range, start, end, ..
-            } = b.inline;
+            } = &b.inline;
             for (edge, at) in [(start, range.start), (end, range.end)] {
                 cuts.push(at);
                 if !edge.is_empty() {
@@ -303,6 +307,32 @@ impl<'b> Boxes<'b> {
         (sum(&self.cloned_starts, started) - sum(&self.cloned_ends, ended)) as f32
     }
 
+    /// The boxes with some of `content`, outer before inner.
+    pub fn on(&self, content: &Range<usize>) -> Vec<&Ordered> {
+        if content.is_empty() {
+            return Vec::new();
+        }
+        // The last box to start by there, and those around it, are all that
+        // can hold the first character.
+        let started = self
+            .order
+            .partition_point(|b| b.inline.range.start <= content.start);
+        let innermost = started.checked_sub(1).and_then(|i| self.order.get(i));
+        let mut on: Vec<&Ordered> =
+            core::iter::successors(innermost, |b| b.parent.and_then(|i| self.order.get(i)))
+                .filter(|b| b.inline.range.end > content.start)
+                .collect();
+        on.reverse();
+        on.extend(
+            self.order
+                .get(started..)
+                .unwrap_or_default()
+                .iter()
+                .take_while(|b| b.inline.range.start < content.end),
+        );
+        on
+    }
+
     /// The cuts strictly inside `range`.
     pub fn cuts_in(&self, range: &Range<usize>) -> &[usize] {
         inside(&self.cuts, range)
@@ -333,38 +363,6 @@ fn inside<'c>(cuts: &'c [usize], range: &Range<usize>) -> &'c [usize] {
     cuts.get(first..last).unwrap_or_default()
 }
 
-/// The boxes on each line, for lines visited top to bottom.
-pub(crate) struct Sweep<'o, 'b> {
-    rest: &'o [Ordered<'b>],
-    open: Vec<&'o Ordered<'b>>,
-}
-
-impl<'o, 'b> Sweep<'o, 'b> {
-    pub fn new(boxes: &'o Boxes<'b>) -> Self {
-        Self {
-            rest: &boxes.order,
-            open: Vec::new(),
-        }
-    }
-
-    /// The boxes with some of `content`, outer before inner. `content` must
-    /// not start before the last one.
-    pub fn on(&mut self, content: &Range<usize>) -> &[&'o Ordered<'b>] {
-        self.open.retain(|b| b.inline.range.end > content.start);
-        if content.is_empty() {
-            return &[];
-        }
-        let n = self
-            .rest
-            .partition_point(|b| b.inline.range.start < content.end);
-        let (new, rest) = self.rest.split_at(n);
-        self.rest = rest;
-        self.open
-            .extend(new.iter().filter(|b| b.inline.range.end > content.start));
-        &self.open
-    }
-}
-
 fn validate(text: &str, list: &[InlineBox]) -> Result<(), Error> {
     for (index, b) in list.iter().enumerate() {
         let range = &b.range;
@@ -384,18 +382,24 @@ fn validate(text: &str, list: &[InlineBox]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Each box, in order, is inside or after every box before it.
-fn check_nesting(order: &[Ordered<'_>]) -> Result<(), Error> {
-    let mut open: Vec<&Ordered<'_>> = Vec::new();
-    for b in order {
+/// Finds the box around each box of `order`: each must be inside or after
+/// every box before it.
+fn nest(order: &mut [Ordered]) -> Result<(), Error> {
+    let mut last: Option<usize> = None;
+    for i in 0..order.len() {
+        let Some((before, b)) = order
+            .split_at_mut_checked(i)
+            .and_then(|(before, rest)| Some((before, rest.first_mut()?)))
+        else {
+            break;
+        };
         let range = &b.inline.range;
-        while open
-            .last()
-            .is_some_and(|o| o.inline.range.end <= range.start)
+        while let Some(o) = last.and_then(|i| before.get(i))
+            && o.inline.range.end <= range.start
         {
-            open.pop();
+            last = o.parent;
         }
-        if let Some(outer) = open.last()
+        if let Some(outer) = last.and_then(|i| before.get(i))
             && outer.inline.range.end < range.end
         {
             return Err(Error::InvalidBox {
@@ -403,7 +407,8 @@ fn check_nesting(order: &[Ordered<'_>]) -> Result<(), Error> {
                 problem: BoxProblem::PartialOverlap { other: outer.index },
             });
         }
-        open.push(b);
+        b.parent = last;
+        last = Some(i);
     }
     Ok(())
 }
@@ -488,17 +493,18 @@ mod tests {
     }
 
     #[test]
-    fn sweep_gives_each_lines_boxes() {
+    fn any_line_finds_its_boxes() {
         let list = [0..9, 1..3, 4..8, 5..6].map(InlineBox::new);
         let boxes = Boxes::new("abcdefghijk", &list).unwrap();
-        let mut sweep = Sweep::new(&boxes);
-        let mut on =
-            |r: Range<usize>| -> Vec<usize> { sweep.on(&r).iter().map(|b| b.index).collect() };
+        let on = |r: Range<usize>| -> Vec<usize> { boxes.on(&r).iter().map(|b| b.index).collect() };
         assert_eq!(on(0..2), [0, 1]);
         assert_eq!(on(2..2), [0usize; 0]);
         assert_eq!(on(3..5), [0, 2]);
         assert_eq!(on(5..7), [0, 2, 3]);
         assert_eq!(on(7..11), [0, 2]);
         assert_eq!(on(10..11), [0usize; 0]);
+        // In any order.
+        assert_eq!(on(2..6), [0, 1, 2, 3]);
+        assert_eq!(on(3..4), [0]);
     }
 }

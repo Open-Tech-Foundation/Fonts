@@ -13,7 +13,9 @@ pub enum Error {
     Shape(otf_fonts_shape::Error),
     /// The width is negative, NaN or infinite.
     InvalidWidth(f32),
-    /// The line height or tab size is negative, NaN or infinite.
+    /// The line height or tab size is negative, NaN or infinite, or the
+    /// indent or a line's place ([`LineOptions`](crate::LineOptions)) is not
+    /// finite.
     InvalidSpacing(f32),
     /// A span is malformed, or the spans do not tile the text.
     InvalidSpan {
@@ -32,6 +34,9 @@ pub enum Error {
     },
     /// The base style of [`layout_spans`](crate::layout_spans) is unusable.
     InvalidBase(SpanProblem),
+    /// A line was asked for at a byte that is past the end of the text or
+    /// inside a character.
+    InvalidPosition(usize),
 }
 
 impl fmt::Display for Error {
@@ -39,9 +44,13 @@ impl fmt::Display for Error {
         match self {
             Self::Shape(e) => e.fmt(f),
             Self::InvalidWidth(w) => write!(f, "invalid layout width {w}"),
-            Self::InvalidSpacing(v) => write!(f, "invalid line height or tab size {v}"),
+            Self::InvalidSpacing(v) => write!(
+                f,
+                "invalid line height, tab size, indent or line position {v}"
+            ),
             Self::InvalidSpan { index, problem } => write!(f, "span {index}: {problem}"),
             Self::InvalidBox { index, problem } => write!(f, "inline box {index}: {problem}"),
+            Self::InvalidPosition(at) => write!(f, "no line can start at byte {at}"),
             Self::InvalidBase(problem) => write!(f, "base style: {problem}"),
         }
     }
