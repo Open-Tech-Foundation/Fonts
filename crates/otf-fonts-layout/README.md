@@ -202,6 +202,7 @@ Collapsing spaces, and turning line feeds into spaces, stays with the caller.
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |
+| `WholePixelMetrics` | A font's ascent, descent, line gap and leading as `LayoutOptions::whole_pixels` rounds them |
 | `PositionedAtom` | An inline object's place on its line |
 | `BaselineShift` | A text span's or atom's `vertical-align`: sub, super, middle or a length |
 | `InlineBox`, `InlineEdge` | Margin, border and padding around a range of the text; boxes nest |

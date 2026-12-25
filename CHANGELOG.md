@@ -93,6 +93,10 @@ Code still compiles, but may need a change to lay out right:
 - `InlineBox::inside(index)` is new. An empty box at the start or end of
   another box is outside it unless you call this with that box's index in the
   list. `BoxProblem::NotInside` is the error if it is not at that box.
+- `Atom::width` may be negative. Pass an object's width with its margins as it
+  is, without a floor of 0. `SpanProblem::InvalidAtom` no longer reports it.
+- `Line::content` can start after `Line::range` (see below). Take the text that
+  shows from `content`.
 - `Style::white_space`, `word_break`, `overflow_wrap` and `word_spacing` are
   new. Until you set them, every span has the paragraph's. A `word_spacing`
   that is not finite is `SpanProblem::InvalidWordSpacing`.
