@@ -164,6 +164,7 @@ pub struct LayoutOptions {
     /// gap is rounded on its own, and the space that the line height leaves
     /// above the text is rounded down; the rest of it is below. The height of
     /// a line is not rounded where [`line_height`](Self::line_height) sets it.
+    /// [`WholePixelMetrics`](crate::WholePixelMetrics) gives the same numbers.
     pub whole_pixels: bool,
 }
 

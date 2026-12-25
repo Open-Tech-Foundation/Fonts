@@ -8,6 +8,7 @@ use otf_fonts_shape::bidi::visual_order;
 use otf_fonts_shape::{Direction, Glyph, Shaper};
 
 use crate::boxes::{InlineBox, InlineEdge, Ordered};
+use crate::metrics::{WholePixelMetrics, extent};
 use crate::paragraph::{self, EPSILON, Paragraph};
 use crate::spans::{Atom, BaselineShift, Group, Prepared, Span, Style};
 use crate::{Align, Error, LayoutOptions, LineHeight};
@@ -551,39 +552,37 @@ impl FontCache<'_, '_> {
     }
 
     /// (ascent, descent as a positive distance, line gap) of a font of a
-    /// group. A font without usable metrics counts as 0.8 em up and 0.2 em
-    /// down.
-    fn vertical(&self, group: usize, font: usize) -> (f32, f32, f32) {
-        let size = self.prep.group(group).map_or(0.0, |g| g.style.size);
-        let (up, down, gap) = self
-            .metrics(group, font)
-            .map_or((0.8 * size, 0.2 * size, 0.0), |m| {
-                (m.ascent, -m.descent, m.line_gap)
-            });
-        match self.prep.whole_pixels {
-            true => (up.round(), down.round(), gap.round()),
-            false => (up, down, gap),
+    /// group, not rounded.
+    fn exact(&self, group: usize, font: usize) -> (f32, f32, f32) {
+        extent(self.metrics(group, font).as_ref(), self.size(group))
+    }
+
+    fn size(&self, group: usize) -> f32 {
+        self.prep.group(group).map_or(0.0, |g| g.style.size)
+    }
+
+    /// The ascent and the descent of a font of a group.
+    fn vertical(&self, group: usize, font: usize) -> (f32, f32) {
+        let exact = self.exact(group, font);
+        if self.prep.whole_pixels {
+            let whole = WholePixelMetrics::rounded(exact, self.size(group));
+            return (whole.ascent, whole.descent);
         }
+        (exact.0, exact.1)
     }
 
     /// (above, below, gap) of the baseline for the box of a font's text. With
-    /// whole pixels that is with the space `line_height` adds, less than a
-    /// pixel more of it below, and for each font on its own, as in Chrome;
-    /// otherwise [`line_boxes`] adds it, to all fonts together.
+    /// whole pixels that is with the space `line_height` adds, for each font
+    /// on its own, as in Chrome; otherwise [`line_boxes`] adds it, to all
+    /// fonts together.
     fn extent(&self, group: usize, font: usize, line_height: LineHeight) -> (f32, f32, f32) {
-        let (up, down, gap) = self.vertical(group, font);
+        let exact = self.exact(group, font);
         if !self.prep.whole_pixels {
-            return (up, down, gap);
+            return exact;
         }
-        let size = self.prep.group(group).map_or(0.0, |g| g.style.size);
-        let leading = match line_height {
-            LineHeight::Normal => gap,
-            LineHeight::Relative(f) => f * size - (up + down),
-            LineHeight::Fixed(h) => h - (up + down),
-        };
-        // Rounding of the size times a number is not a pixel less.
-        let above = (leading / 2.0 + EPSILON).floor();
-        (up + above, down + (leading - above), 0.0)
+        let whole = WholePixelMetrics::rounded(exact, self.size(group));
+        let (above, below) = whole.leading(line_height);
+        (whole.ascent + above, whole.descent + below, 0.0)
     }
 
     fn space_glyph(&self, group: usize, font: usize) -> Option<GlyphId> {
@@ -811,7 +810,7 @@ fn line_boxes(
     }
     for &(i, group, font) in &used {
         let raise = texts.get(i).map_or(0.0, |t| t.raise);
-        let (a, d, _) = fonts.vertical(group, font);
+        let (a, d) = fonts.vertical(group, font);
         ascent = ascent.max(a + raise);
         descent = descent.max(d - raise);
     }

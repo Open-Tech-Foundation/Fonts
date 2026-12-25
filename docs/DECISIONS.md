@@ -1474,6 +1474,9 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   - With `normal`, every font on the line has its own space above and below.
     Without the option the largest ascent, descent and gap are added up.
   - `vertical-align: middle` takes the middle of the box with that space.
+  - `WholePixelMetrics` has the rule, and layout uses it. It is public as
+    layout does not place everything: the browser needs the same numbers for
+    the backgrounds of inline boxes and for `vertical-align`.
   - Chrome on Linux also moves a pixel from the ascent to the descent if
     rounding made the descent smaller. We do not: it moves the text and not the
     lines.

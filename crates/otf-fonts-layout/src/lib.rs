@@ -33,6 +33,7 @@ mod boxes;
 mod breaks;
 mod error;
 mod layout;
+mod metrics;
 mod options;
 mod paragraph;
 mod spans;
@@ -44,6 +45,7 @@ pub use layout::{
     BoxFragment, EdgeSide, Layout, Line, PositionedAtom, PositionedEdge, PositionedGlyph,
     PositionedRun, layout, layout_spans,
 };
+pub use metrics::WholePixelMetrics;
 pub use options::{Align, LayoutOptions, LineHeight, OverflowWrap, WhiteSpace, WordBreak};
 pub use paragraph::{LineLayout, LineOptions, Paragraph};
 pub use spans::{Atom, BaselineShift, OBJECT_REPLACEMENT, Span, SpanKind, SpanProblem, Style};

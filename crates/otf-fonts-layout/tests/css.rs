@@ -15,7 +15,8 @@ use std::sync::OnceLock;
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_layout::{
     Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight,
-    LineOptions, OverflowWrap, Paragraph, Span, Style, WhiteSpace, WordBreak, layout, layout_spans,
+    LineOptions, OverflowWrap, Paragraph, Span, Style, WhiteSpace, WholePixelMetrics, WordBreak,
+    layout, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -1226,6 +1227,48 @@ fn line_metrics_in_whole_pixels() {
         // It is an option: without it, nothing is rounded.
         let exact = &layout(noto(), "a", &options).unwrap().lines[0];
         assert!(close(exact.ascent, 1.069 * size), "{}", exact.ascent);
+    }
+}
+
+/// What a caller gets for a font is what lines are laid out with: a line of
+/// one font is its ascent and descent with the space for the line height, and
+/// an inline box around its text goes from the ascent to the descent (CSS 2.1
+/// §10.6.1 and §10.8.1).
+#[test]
+fn whole_pixel_metrics_are_those_of_lines() {
+    use LineHeight::{Fixed, Normal, Relative};
+    let metrics = WholePixelMetrics::new(noto()[0].font(), 16.0);
+    let (ascent, descent, gap) = (metrics.ascent, metrics.descent, metrics.line_gap);
+    assert_eq!((ascent, descent, gap), (17.0, 5.0, 0.0));
+    assert_eq!(metrics.leading(Normal), (0.0, 0.0));
+    assert_eq!(metrics.leading(Fixed(24.0)), (1.0, 1.0));
+    assert_eq!(metrics.leading(Fixed(23.0)), (0.0, 1.0));
+    // Rounded down, not towards zero.
+    assert_eq!(metrics.leading(Fixed(17.0)), (-3.0, -2.0));
+    assert_eq!(metrics.leading(Relative(1.5)), (1.0, 1.0));
+
+    let with_gap = with_metrics("corpus/fonts/LongContext-Test.ttf", 900, 200, 330);
+    let got = WholePixelMetrics::new(with_gap.font(), 16.0);
+    assert_eq!((got.ascent, got.descent, got.line_gap), (14.0, 3.0, 5.0));
+    assert_eq!(got.leading(Normal), (2.0, 3.0));
+
+    for stack in [noto().to_vec(), vec![with_gap]] {
+        for size in [9.0, 13.3, 15.0, 16.0, 17.0, 40.5] {
+            let metrics = WholePixelMetrics::new(stack[0].font(), size);
+            for line_height in [Normal, Relative(1.2), Relative(0.0), Fixed(20.0)] {
+                let options = LayoutOptions::new(size).line_height(line_height);
+                let block = layout(&stack, "a", &options.whole_pixels(true)).unwrap();
+                let line = &block.lines[0];
+                let (above, below) = metrics.leading(line_height);
+                assert_eq!(
+                    (line.ascent, line.descent),
+                    (metrics.ascent, metrics.descent)
+                );
+                assert_eq!(line.baseline, metrics.ascent + above);
+                let height = (metrics.ascent + above) + (metrics.descent + below);
+                assert_eq!(line.height, height);
+            }
+        }
     }
 }
 

@@ -62,6 +62,9 @@ versioning: [SemVer](https://semver.org/).
   ascent, descent and line gap to whole pixels, and the space above the text
   down to one, so that lines are as high as in Chrome and their baselines are
   where Chrome has them (D40). It is off by default.
+- **otf-fonts-layout, otf-fonts:** `WholePixelMetrics` gives those numbers for
+  a font at a size: its ascent, descent and line gap, and the space above and
+  below for a `LineHeight` (D40).
 - Every fuzz target reports how many inputs reach what it tests, and
   `scripts/fuzz.sh` fails one under 20% or without a report (D40).
 

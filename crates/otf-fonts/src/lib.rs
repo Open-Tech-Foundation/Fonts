@@ -44,7 +44,7 @@ pub use otf_fonts_layout::{
     Error as LayoutError, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight,
     LineLayout, LineOptions, OBJECT_REPLACEMENT, OverflowWrap, Paragraph, PositionedAtom,
     PositionedEdge, PositionedGlyph, PositionedRun, Span, SpanKind, SpanProblem,
-    Style as SpanStyle, WhiteSpace, WordBreak, layout, layout_spans,
+    Style as SpanStyle, WhiteSpace, WholePixelMetrics, WordBreak, layout, layout_spans,
 };
 #[cfg(feature = "shape")]
 pub use otf_fonts_shape::{
