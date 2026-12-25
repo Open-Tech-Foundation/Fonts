@@ -1476,6 +1476,16 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   - *Spaces with padding after them* under `pre-wrap`, as in `<b
     style="padding-right:5px">ab </b>`. Chrome lets them hang where the line
     wraps. We keep them on the line, with their width (§8.2).
+- **Negative widths.** An object's margins can make its width negative, so a
+  longer line can be less wide. If the first word of a line does not fit and
+  cannot break, layout looks on as long as each place to wrap makes the line
+  narrower, and takes the first that fits: the whole of that fits, so nothing
+  has to wrap (CSS Text 3 §5). Elsewhere the first place that does not fit ends
+  the line, as in Chrome, and so the cost per line stays bounded. Two things
+  differ from Chrome 159: it has `words<img>` wrap before an object of negative
+  width after text, though not after another object; and its max-content width
+  of an object of 50 and one of -20 is 50, not 30. Ours is that of the line
+  without wrapping, and a block of 30 has that line.
 - **Whole-pixel line metrics** (`LayoutOptions::whole_pixels`) are what Chrome
   has, for the browser and Typeset, which compare with it. CSS 2.1 §10.8.1
   leaves the ascent and descent of a font to the browser, so this is an

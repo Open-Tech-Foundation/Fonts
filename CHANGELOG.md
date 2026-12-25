@@ -102,6 +102,8 @@ The same input can give other lines than in 0.9.1 (see Fixed for why):
 - A line can hold less text, where it overflowed before.
 - `Line::boxes` has pieces of boxes on empty lines and on lines of only
   spaces.
+- What follows a word too wide for its line stays with it if a negative margin
+  there brings the line back into its width.
 - A box that starts with the space a line wraps at, and whose start edge has no
   room there, starts on the next line without that space. The first of the two
   lines ends before the space, and `Line::content` of the second starts after
@@ -120,6 +122,9 @@ The same input can give other lines than in 0.9.1 (see Fixed for why):
 they did but for these.
 
 ### Fixed
+- **otf-fonts-layout:** a line whose first word is too wide goes on where a
+  negative margin after the word, or an object of negative width, brings it
+  back into its width (D40).
 - **otf-fonts-layout:** an `Atom` with a negative width, as an object with
   negative margins has, is laid out. It was `SpanProblem::InvalidAtom`, which
   is now only for measures that are not finite.

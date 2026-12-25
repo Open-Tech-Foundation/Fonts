@@ -1472,6 +1472,67 @@ fn an_object_of_negative_width_pulls_what_follows_back() {
     assert_eq!((block.lines[0].width, block.width), (-20.0, 0.0));
 }
 
+/// `words <b style="margin-left: -30px">I</b>` in 30 pixels: `words` is too
+/// wide, but the line with all of it is not, so there is nothing to wrap (CSS
+/// Text 3 §5). Chrome has one line as well.
+#[test]
+fn a_negative_margin_after_a_wide_word_brings_the_line_back() {
+    let pulled = |margin| {
+        let start = InlineEdge::new(margin, 0.0, 0.0);
+        [InlineBox::new(6..7).edges(start, InlineEdge::default())]
+    };
+    let normal = |width| {
+        let options = LayoutOptions::new(16.0).width(width);
+        options.overflow_wrap(OverflowWrap::Normal)
+    };
+    for width in [30.0, 40.0] {
+        let got = border_boxes("words I", &pulled(-30.0), &normal(width));
+        // The space is there now, unlike at the end of a line.
+        assert_boxes(&got, &[&[(20.22, 25.66)]], "back");
+    }
+    let right = normal(30.0).align(Align::Right);
+    let got = border_boxes("words I", &pulled(-30.0), &right);
+    assert_boxes(&got, &[&[(24.56, 30.0)]], "right");
+    // Not far enough, or not by a word that is as wide.
+    let got = border_boxes("words I", &pulled(-10.0), &normal(30.0));
+    assert_boxes(&got, &[&[], &[(-10.0, -4.56)]], "too wide");
+    // It goes on after that as far as there is room.
+    let got = border_boxes("words I I I", &pulled(-30.0), &normal(36.0));
+    assert_eq!(got.len(), 2);
+    let got = border_boxes("words I\nI", &pulled(-30.0), &normal(60.0));
+    assert_eq!(got.len(), 2);
+    // A word that may break does so first, as in Chrome.
+    let anywhere = LayoutOptions::new(16.0).width(30.0);
+    let got = border_boxes("words I", &pulled(-30.0), &anywhere);
+    assert_boxes(&got, &[&[], &[(-8.33, -2.89)]], "anywhere");
+}
+
+/// The same with objects: one of 50 pixels, and one of -20 by its margins.
+#[test]
+fn an_object_of_negative_width_brings_the_line_back() {
+    let normal = |width| {
+        let options = LayoutOptions::new(16.0).width(width);
+        options.overflow_wrap(OverflowWrap::Normal)
+    };
+    let two = "\u{fffc}\u{fffc}";
+    let three = "\u{fffc}\u{fffc}\u{fffc}";
+    for width in [30.0, 40.0] {
+        let got = with_objects(two, &[50.0, -20.0], &normal(width));
+        assert_objects(&got, &[(&[], &[0.0, 50.0])], "two");
+    }
+    let sizes = [50.0, -20.0, 10.0];
+    let got = with_objects(three, &sizes, &normal(40.0));
+    assert_objects(&got, &[(&[], &[0.0, 50.0, 30.0])], "three");
+    let got = with_objects(three, &sizes, &normal(30.0));
+    assert_objects(&got, &[(&[], &[0.0, 50.0]), (&[], &[0.0])], "narrow");
+    // Step by step.
+    let got = with_objects(three, &[50.0, -10.0, -10.0], &normal(30.0));
+    assert_eq!(got.len(), 1);
+    // After text too, where Chrome wraps before the object.
+    let got = with_objects("words\u{fffc}", &[-20.0], &normal(30.0));
+    assert_eq!((got.len(), got[0].1.len()), (1, 1));
+}
+
 // ----- Whole-pixel line metrics, as in Chrome -----
 
 /// The font at `path` with other vertical metrics, in thousandths of an em.

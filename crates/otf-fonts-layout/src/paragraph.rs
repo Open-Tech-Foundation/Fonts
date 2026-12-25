@@ -448,7 +448,8 @@ impl<'a> Paragraph<'a> {
 
     /// The line from `at` with as much text as there is room for: up to the
     /// last break opportunity that fits, else a part of the first word if it
-    /// may break, else that word.
+    /// may break, else that word, with what follows if that brings the line back
+    /// into its width.
     ///
     /// The widths of the text in the whole paragraph say what may fit. A line
     /// can be wider than that, where cutting the text undoes its kerning or
@@ -473,8 +474,8 @@ impl<'a> Paragraph<'a> {
         };
 
         let start = self.content_start(at);
-        let first = self.breaks.partition_point(|b| b.pos <= start);
-        let places = self.breaks.get(first..).unwrap_or_default();
+        let first_place = self.breaks.partition_point(|b| b.pos <= start);
+        let places = self.breaks.get(first_place..).unwrap_or_default();
         let mut count = 0;
         for b in places {
             if !may_fit(b.pos) {
@@ -500,9 +501,36 @@ impl<'a> Paragraph<'a> {
                 .filter(|&g| self.breaks_word_at(g, purpose))
         };
         let before_box = self.before_box(at, word);
+        // What makes the line narrower after a word that is too wide, as
+        // negative margins do, can bring it back.
+        let brought_back = || -> Result<Option<Set>, Error> {
+            let places = self.breaks.get(first_place..).unwrap_or_default();
+            let width = |b: &Break| self.measure(part, at, self.shown(at, b.pos).fixed, b.pos);
+            let narrower = places
+                .windows(2)
+                .take_while(|two| match two {
+                    [a, b] => !a.mandatory && !may_fit(a.pos) && width(b) < width(a),
+                    _ => false,
+                })
+                .count();
+            let rest = places.get(narrower..).unwrap_or_default();
+            if narrower == 0 || rest.first().is_none_or(|b| !may_fit(b.pos)) {
+                return Ok(None);
+            }
+            let mut ended = false;
+            let fitting = rest
+                .iter()
+                .take_while(|b| {
+                    let fits = !ended && may_fit(b.pos);
+                    ended |= b.mandatory;
+                    fits
+                })
+                .count();
+            longest(rest.get(..fitting).unwrap_or_default(), |b| b.pos, max, set)
+        };
         let others = count > 1 || before_box.is_some();
         let Some(first) = inside().next().or(others.then_some(word)) else {
-            return set(word);
+            return brought_back()?.map_or_else(|| set(word), Ok);
         };
         let pieces = places.get(..count).unwrap_or_default();
         if let Some(line) = longest(pieces, |b| b.pos, max, set)? {
@@ -514,6 +542,9 @@ impl<'a> Paragraph<'a> {
             if line.fits(max) {
                 return Ok(line);
             }
+        }
+        if first == word {
+            return brought_back()?.map_or_else(|| set(word), Ok);
         }
         // Keep at least one cluster per line.
         let pieces: Vec<usize> = inside().take_while(|&g| may_fit(g)).collect();
