@@ -223,7 +223,16 @@ fn run(data: &[u8]) -> bool {
         block.unwrap().width
     };
     let max = paragraph.max_content_width().unwrap();
-    assert_eq!(max, block_width(options.clone()));
+    // Unless something has a negative width: then a piece can be wider.
+    let whole = block_width(options.clone());
+    let positive = boxes
+        .iter()
+        .all(|b| b.start.width() >= 0.0 && b.end.width() >= 0.0)
+        && spans.iter().all(|s| match &s.kind {
+            SpanKind::Text(s) => s.letter_spacing >= 0.0 && s.word_spacing >= 0.0,
+            SpanKind::Atom(a) => a.width >= 0.0,
+        });
+    assert!(max == whole || (!positive && max > whole));
     {
         let min = paragraph.min_content_width().unwrap();
         // The breaks of `BreakWord` do not count in it.

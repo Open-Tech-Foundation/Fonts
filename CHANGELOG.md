@@ -33,7 +33,8 @@ versioning: [SemVer](https://semver.org/).
   widest piece that no line break divides, and the widest line between hard
   breaks, with the edges of inline boxes and the indent. As in CSS, breaks
   inside words count in the first with `OverflowWrap::Anywhere`, not with
-  `BreakWord`.
+  `BreakWord`. The second is no less than the widest piece, which something of
+  negative width can make wider than the line, as in Chrome (D40).
 - **otf-fonts-layout:** `LayoutOptions::indent` (CSS `text-indent`) puts
   space before the first line of the text.
 - **otf-fonts-layout:** `WhiteSpace` says what happens to spaces at the end

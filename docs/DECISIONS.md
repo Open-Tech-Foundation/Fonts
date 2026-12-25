@@ -1481,11 +1481,9 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   cannot break, layout looks on as long as each place to wrap makes the line
   narrower, and takes the first that fits: the whole of that fits, so nothing
   has to wrap (CSS Text 3 §5). Elsewhere the first place that does not fit ends
-  the line, as in Chrome, and so the cost per line stays bounded. Two things
-  differ from Chrome 159: it has `words<img>` wrap before an object of negative
-  width after text, though not after another object; and its max-content width
-  of an object of 50 and one of -20 is 50, not 30. Ours is that of the line
-  without wrapping, and a block of 30 has that line.
+  the line, as in Chrome, and so the cost per line stays bounded. One thing
+  differs from Chrome 159: it has `words<img>` wrap before an object of negative
+  width after text, though not after another object.
 - **Whole-pixel line metrics** (`LayoutOptions::whole_pixels`) are what Chrome
   has, for the browser and Typeset, which compare with it. CSS 2.1 §10.8.1
   leaves the ascent and descent of a font to the browser, so this is an
@@ -1508,6 +1506,13 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as
   the lines do, and are not kept.
+  With something of negative width a line can be narrower than a piece of it:
+  objects of 50 and -20 make a line of 30. CSS Sizing 3 does not settle what the
+  max-content width is then. Chrome 159 always has the larger of the line
+  without wrapping and its widest piece between places to wrap, 50 here, so
+  `max_content_width` is that too, and can be more than the width of a block
+  laid out without one. With `nowrap` there is only the line. The smallest
+  width is still that of the block at width 0.
 - **`overflow_wrap` is an enum,** `OverflowWrap`, with the values of CSS Text
   3: `Normal`, `Anywhere` and `BreakWord`. It was a `bool` (D38), which had
   no way to say whether its breaks count in the smallest width. `Anywhere`

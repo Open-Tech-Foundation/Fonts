@@ -1533,6 +1533,78 @@ fn an_object_of_negative_width_brings_the_line_back() {
     assert_eq!((got.len(), got[0].1.len()), (1, 1));
 }
 
+/// The max-content width of objects of 50 and -20 is 50, as in Chrome, though
+/// their line is 30 wide: the larger of the line without wrapping and its widest
+/// piece between places to wrap. CSS Sizing 3 §5.1 does not say what a negative
+/// width does there. All of these are Chrome's.
+#[test]
+fn the_max_content_width_is_no_less_than_a_piece() {
+    use OverflowWrap::{Anywhere, BreakWord, Normal};
+    let object = "\u{fffc}";
+    let max = |parts: &[(&str, f32)], boxes: &[InlineBox], options: &LayoutOptions| {
+        let base = Style::new(noto(), 16.0);
+        let (mut text, mut spans) = (String::new(), Vec::new());
+        for (part, width) in parts {
+            let range = text.len()..text.len() + part.len();
+            text += part;
+            spans.push(match *part == object {
+                true => Span::atom(range, Atom::new(*width, 5.0, 0.0)),
+                false => Span::text(range, base),
+            });
+        }
+        let paragraph = Paragraph::new(&text, &base, &spans, boxes, options).unwrap();
+        paragraph.max_content_width().unwrap()
+    };
+    let normal = LayoutOptions::new(16.0).overflow_wrap(Normal);
+    let objects = |widths: &[f32], options: &LayoutOptions| {
+        let parts: Vec<(&str, f32)> = widths.iter().map(|w| (object, *w)).collect();
+        max(&parts, &[], options)
+    };
+    for (widths, want) in [
+        (&[50.0, -20.0][..], 50.0),
+        (&[50.0, -20.0, 10.0], 50.0),
+        (&[50.0, -20.0, 30.0], 60.0),
+        (&[50.0, -20.0, -20.0, 60.0], 70.0),
+        (&[50.0, -60.0], 50.0),
+        (&[50.0, -60.0, 60.0], 60.0),
+        (&[-20.0], 0.0),
+        (&[-20.0, 10.0], 10.0),
+        (&[-20.0, 10.0, 50.0], 50.0),
+        (&[10.0, -30.0, 10.0, 50.0], 50.0),
+    ] {
+        for wrap in [Normal, Anywhere, BreakWord] {
+            let got = objects(widths, &normal.clone().overflow_wrap(wrap));
+            assert_eq!(got, want, "{widths:?} {wrap:?}");
+        }
+    }
+    // Without wrapping there is only the line.
+    let no_wrap = normal.clone().white_space(WhiteSpace::NoWrap);
+    assert_eq!(objects(&[50.0, -20.0], &no_wrap), 30.0);
+    // The indent is before the first piece.
+    let mut indented = normal.clone();
+    indented.indent = -15.0;
+    assert_eq!(objects(&[50.0, -20.0], &indented), 35.0);
+    assert_eq!(objects(&[-20.0, 50.0], &indented), 50.0);
+
+    // Between text, and with a margin.
+    let parts = [("ab", 0.0), (object, -20.0), ("cd", 0.0)];
+    assert!(close(max(&parts, &[], &normal), 18.83));
+    let start = InlineEdge::new(-30.0, 0.0, 0.0);
+    let pulled = [InlineBox::new(6..7).edges(start, InlineEdge::default())];
+    for (wrap, want) in [(Normal, 46.06), (BreakWord, 46.06), (Anywhere, 25.66)] {
+        let options = normal.clone().overflow_wrap(wrap);
+        let got = max(&[("words I", 0.0)], &pulled, &options);
+        assert!(close(got, want), "{wrap:?}: {got}");
+    }
+    let got = max(&[("words I word", 0.0)], &pulled, &normal);
+    assert!(close(got, 68.2), "{got}");
+    let base = Style::new(noto(), 16.0).word_spacing(-30.0);
+    let spans = [Span::text(0..7, base)];
+    let paragraph = Paragraph::new("words I", &base, &spans, &[], &normal).unwrap();
+    let got = paragraph.max_content_width().unwrap();
+    assert!(close(got, 46.06), "{got}");
+}
+
 // ----- Whole-pixel line metrics, as in Chrome -----
 
 /// The font at `path` with other vertical metrics, in thousandths of an em.
