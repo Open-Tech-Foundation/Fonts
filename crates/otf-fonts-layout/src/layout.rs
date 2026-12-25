@@ -403,7 +403,7 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
 /// not partly overlap; a malformed or overlapping box is
 /// [`Error::InvalidBox`]. A box's start edge sits before its text and its
 /// end edge after it, on the paragraph's start and end sides, and no line
-/// break separates an edge from the box's first or last visible character.
+/// break separates an edge from the box's first or its last visible character.
 /// A box that wraps has its edges once, or with
 /// [`DecorationBreak::Clone`](crate::DecorationBreak::Clone) on every line
 /// that shows some of it, a line cut by the ellipsis included. An empty line

@@ -510,9 +510,12 @@ fn no_break_separates_an_edge_from_its_character() {
     assert!(close(line.boxes[0].x, 0.0));
     assert!(close(line.runs[0].glyphs[0].x, 10.0));
 
-    // Also when the box starts with the space the line breaks at.
+    // If the box starts with the space the line breaks at, it stays there.
+    let options = options.width(width_of("ab") + 11.0);
     let block = boxed(text, &[InlineBox::new(2..5).edges(wide, none)], &options);
-    assert_eq!(fragments(&block), [vec![], vec![(0, BOTH.to_vec())]]);
+    let [start, end] = BOTH.map(|side| vec![(0, vec![side])]);
+    assert_eq!(fragments(&block), [start, end]);
+    assert!(close(block.lines[0].width, width_of("ab") + 10.0));
 
     // The end edge of "ab" stays on its line and pushes "cd" down.
     let block = boxed(text, &[InlineBox::new(0..3).edges(none, wide)], &options);
@@ -1312,5 +1315,6 @@ fn boxes_side_by_side_around_atoms_wrap_apart() {
         .iter()
         .map(|l| l.boxes.iter().map(|f| f.index).collect())
         .collect();
-    assert_eq!(order, [[3, 0], [3, 1], [3, 2]]);
+    // The last starts with the space after the object.
+    assert_eq!(order, [vec![3, 0], vec![3, 1, 2], vec![3, 2]]);
 }

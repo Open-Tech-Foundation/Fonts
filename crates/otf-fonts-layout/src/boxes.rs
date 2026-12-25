@@ -69,13 +69,14 @@ pub enum DecorationBreak {
 /// Boxes may nest to any depth, but two boxes never partly overlap. List
 /// them in any order; of two with the same range, the earlier is the outer.
 ///
-/// The start edge stays with the box's first visible character and the end
-/// edge with its last, so no line break separates them: spaces hanging at
-/// the end of a line are not visible. A hard break counts as visible if
-/// nothing else on its line is in the box: a box starting with a line break
-/// starts on the line that ends there, and one over an empty line has a piece
-/// on it, without any width of its own. If the box holds only spaces, both
-/// edges stay with the first. Text never shapes across an edge that has any
+/// The start edge stays with the box's first character, and the end edge with
+/// its last visible one, so no line break separates them: spaces at the end
+/// of a line are not visible. A box that starts with the space a line wraps
+/// at starts on that line, and its start edge takes room there. So does a box
+/// that starts with a line break. For the end edge a hard break counts as
+/// visible if nothing else on its line is in the box, so one over an empty
+/// line has a piece on it, without any width of its own. If the box holds only
+/// spaces, both edges stay with the first. Text never shapes across an edge that has any
 /// width, nor joins a ligature across the end of any box with text.
 ///
 /// The range may be empty, for a box without content such as a padded
@@ -350,7 +351,7 @@ struct Solid(Vec<RangeInclusive<usize>>);
 
 impl Solid {
     /// The empty boxes of `order` have their places.
-    fn new(order: &[Ordered]) -> Self {
+    fn new(text: &str, order: &[Ordered]) -> Self {
         let mut places: Vec<RangeInclusive<usize>> = Vec::new();
         for b in order {
             let range = &b.inline.range;
@@ -361,7 +362,15 @@ impl Solid {
                 if (start || end) && b.first < range.start {
                     places.push(range.start..=range.start);
                 }
-            } else if end {
+                continue;
+            }
+            // Its start is after text on the line if that goes on with a space
+            // or a break.
+            let rest = text.get(range.start..).unwrap_or_default();
+            if start && rest.starts_with(char::is_whitespace) {
+                places.push(range.start..=range.start);
+            }
+            if end {
                 let first = match b.inline.decoration_break {
                     DecorationBreak::Clone => range.start + 1,
                     DecorationBreak::Slice => range.end,
@@ -417,7 +426,7 @@ impl Boxes {
                 (b.first, b.last) = (stays_with, stays_with);
             }
         }
-        let solid = Solid::new(&order);
+        let solid = Solid::new(text, &order);
         let white_space = box_white_space(&order);
         let spaces = match list.is_empty() {
             true => Spaces::default(),
@@ -640,7 +649,8 @@ impl Spaces {
     }
 
     /// A byte of the characters that the start and the end edge of a box over
-    /// `range` stay with.
+    /// `range` stay with. The first is on the line that the box starts on, also
+    /// if it is a space that line ends with, as in Chrome.
     fn edges(&self, range: &Range<usize>) -> (usize, usize) {
         let stretch = |at: usize| {
             let i = self.stretches.partition_point(|s| s.end <= at);
@@ -650,12 +660,6 @@ impl Spaces {
             let i = self.breaks.partition_point(|&b| b < at);
             self.breaks.get(i..).unwrap_or_default()
         };
-        let first =
-            stretch(range.start).map_or(range.start, |s| match breaks_from(range.start).first() {
-                Some(&b) if b < s.end.min(range.end) => b,
-                _ if s.end < range.end => s.end,
-                _ => range.start,
-            });
         let end = range.end.saturating_sub(1);
         let last = stretch(end).map_or(end, |s| {
             let from = s.start.max(range.start);
@@ -670,7 +674,7 @@ impl Spaces {
                 _ => range.start,
             }
         });
-        (first, last)
+        (range.start, last)
     }
 }
 
@@ -826,16 +830,16 @@ mod tests {
     }
 
     #[test]
-    fn edges_stay_with_visible_characters() {
+    fn edges_stay_with_the_first_and_the_last_visible_character() {
         let anchors = |text: &str, range| {
             let list = [InlineBox::new(range)];
             let boxes = Boxes::new(text, &list, |_| WhiteSpace::Normal).unwrap();
             let b = &boxes.order[0];
             (b.first, b.last)
         };
-        assert_eq!(anchors(" ab ", 0..4), (1, 2));
+        assert_eq!(anchors(" ab ", 0..4), (0, 2));
         assert_eq!(anchors("ab", 0..2), (0, 1));
-        assert_eq!(anchors("a  b", 1..4), (3, 3));
+        assert_eq!(anchors("a  b", 1..4), (1, 3));
         assert_eq!(anchors("a  b", 0..2), (0, 0));
         // Only white space, all of a stretch or part of one.
         assert_eq!(anchors("a   b", 1..4), (1, 1));
@@ -848,8 +852,8 @@ mod tests {
         assert_eq!(anchors("ab\n", 0..3), (0, 1));
         assert_eq!(anchors("a\nb", 1..2), (1, 1));
         assert_eq!(anchors("a\n\n", 0..3), (0, 2));
-        assert_eq!(anchors("a \n b", 1..4), (2, 2));
-        assert_eq!(anchors("\r\na\r\n", 0..5), (1, 2));
+        assert_eq!(anchors("a \n b", 1..4), (1, 2));
+        assert_eq!(anchors("\r\na\r\n", 0..5), (0, 2));
         assert_eq!(anchors("a\r\n", 1..2), (1, 1));
     }
 
@@ -911,12 +915,12 @@ mod tests {
         let of = |text: &str, range, around: &[InlineBox]| {
             anchors(text, range, WhiteSpace::PreWrap, around)
         };
-        assert_eq!(of("a b", 1..3, &[]), (2, 2));
+        assert_eq!(of("a b", 1..3, &[]), (1, 2));
         assert_eq!(of("ab  c", 0..4, &[]), (0, 1));
         // The padding of another box is after the spaces, so they show.
         let clone = wide(0..3, 1.0).decoration_break(DecorationBreak::Clone);
         assert_eq!(of("a b", 1..3, &[clone]), (1, 2));
-        assert_eq!(of("a b", 1..3, &[wide(0..3, 1.0)]), (2, 2));
+        assert_eq!(of("a b", 1..3, &[wide(0..3, 1.0)]), (1, 2));
         assert_eq!(of("a  b", 1..4, &[wide(2..2, 1.0)]), (1, 3));
     }
 

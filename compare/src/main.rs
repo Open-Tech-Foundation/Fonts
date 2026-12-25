@@ -142,6 +142,8 @@ pub struct Seen {
     moved: u64,
     /// Boxes left out, as they have moved since.
     left_out: u64,
+    /// Boxes that start later, after spaces.
+    shortened: u64,
 }
 
 pub struct SeenLine {
@@ -175,7 +177,8 @@ const ROUNDING: f32 = 0.003;
 /// A difference that is meant. Two more are made equal before comparing, and
 /// counted: right-to-left lines that overflow are moved to the right edge
 /// (item 2, CSS Text 3 §6.1), and no box is put where item 3 moves it (see
-/// [`moves_box`]).
+/// [`moves_box`]). A box that starts with spaces before text starts after
+/// them, as its start edge is on the line of the first now (D38).
 #[derive(Copy, Clone, Debug, PartialEq)]
 enum Accepted {
     /// Item 1: 0.9.1's line overflows, and this one ends earlier.
@@ -382,12 +385,18 @@ macro_rules! version {
                 style
             }
 
-            fn boxes(r: &mut Random, text: &str, places: &[usize]) -> (Vec<InlineBox>, u64) {
+            fn boxes(r: &mut Random, text: &str, places: &[usize]) -> (Vec<InlineBox>, u64, u64) {
                 let mut out: Vec<InlineBox> = Vec::new();
-                let mut left_out = 0;
+                let (mut left_out, mut shortened) = (0, 0);
                 for _ in 0..r.below(4) * 2 {
                     let (a, b) = (r.pick(places), r.pick(places));
-                    let (a, b) = (a.min(b), a.max(b));
+                    let (mut a, b) = (a.min(b), a.max(b));
+                    let covered = &text[a..b];
+                    let after_spaces = b - covered.trim_start().len();
+                    let starts_later = a < after_spaces && after_spaces < b;
+                    if starts_later && !moves_box(covered) {
+                        a = after_spaces;
+                    }
                     let crosses = |o: &InlineBox| {
                         let o = &o.range;
                         (o.start < a && a < o.end && o.end < b)
@@ -400,6 +409,7 @@ macro_rules! version {
                         left_out += 1;
                         continue;
                     }
+                    shortened += u64::from(starts_later);
                     let mut edge = || match r.below(3) {
                         0 => InlineEdge::default(),
                         _ => {
@@ -413,7 +423,7 @@ macro_rules! version {
                     out.push(new.decoration_break(mode));
                 }
                 debug_assert!(out.iter().all(|b| b.range.end <= text.len()));
-                (out, left_out)
+                (out, left_out, shortened)
             }
 
             fn options(r: &mut Random) -> LayoutOptions {
@@ -517,6 +527,7 @@ macro_rules! version {
                     rest: format!("{rest:?}"),
                     moved,
                     left_out: 0,
+                    shortened: 0,
                 }
             }
 
@@ -556,7 +567,7 @@ macro_rules! version {
                         spans.push(Span::text(range, last));
                     }
                 }
-                let (boxes, left_out) = boxes(r, text, &places);
+                let (boxes, left_out, shortened) = boxes(r, text, &places);
                 let mut options = options(r);
                 options.width = options.width.map(|w| (w + probe.nudge).max(0.0));
                 if probe.uncut {
@@ -567,6 +578,7 @@ macro_rules! version {
                 let plain = layout(&stacks[r.below(stacks.len())], text, &options);
                 let mut seen = [styled, plain].map(|block| seen(text, block.unwrap(), &options));
                 seen[0].left_out = left_out;
+                seen[0].shortened = shortened;
                 seen
             }
         }
@@ -590,7 +602,7 @@ fn main() {
     let seed = args.next().unwrap_or(1);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (new, old) = (new::stacks(), old::stacks());
-    let [texts, lines, moved, left_out, not_compared] = [0; 5].map(AtomicU64::new);
+    let [texts, lines, moved, left_out, shortened, not_compared] = [0; 6].map(AtomicU64::new);
     let accepted = ACCEPTED.map(|_| AtomicU64::new(0));
     let add = |to: &AtomicU64, n: u64| {
         to.fetch_add(n, Ordering::Relaxed);
@@ -622,6 +634,7 @@ fn main() {
             add(&lines, got.lines.len() as u64);
             add(&moved, want.moved);
             add(&left_out, want.left_out);
+            add(&shortened, want.shortened);
         }
         add(&texts, 1);
     };
@@ -656,6 +669,10 @@ fn main() {
     println!(
         "{:>9}  item 3: boxes left out, over an empty line",
         count(&left_out)
+    );
+    println!(
+        "{:>9}  D38: boxes that start after their first spaces",
+        count(&shortened)
     );
     println!(
         "not compared: {} lines, after one that ends elsewhere",
@@ -693,6 +710,7 @@ mod tests {
             rest: String::new(),
             moved: 0,
             left_out: 0,
+            shortened: 0,
         }
     }
 

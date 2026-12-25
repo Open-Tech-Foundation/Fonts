@@ -99,6 +99,8 @@ The same input can give other lines than in 0.9.1 (see Fixed for why):
 - A line can hold less text, where it overflowed before.
 - `Line::boxes` has pieces of boxes on empty lines and on lines of only
   spaces.
+- A box that starts with the space a line wraps at has its first piece, with
+  its start edge, on that line and not on the next. The edge takes room there.
 - With an empty box that has edges, a line can come after the end of the text:
   its range is empty, and `LineLayout::next` is one past the text's length.
 
@@ -106,6 +108,8 @@ The same input can give other lines than in 0.9.1 (see Fixed for why):
 they did but for these.
 
 ### Fixed
+- **otf-fonts-layout:** a box that starts with the space a line wraps at starts
+  on that line, as in Chrome (CSS Text 3 §5.1 and §4.1.2, D38).
 - **otf-fonts-layout:** a line break is content of the inline box it is in,
   as in browsers. A box that starts with one starts on the line it ends, with
   its start edge there; a box that holds only one has a piece with both

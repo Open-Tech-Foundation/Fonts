@@ -1151,13 +1151,20 @@ against Chrome.
     and of equal ranges the earlier is the outer, so document order always
     works. An empty box is an error, as an empty span is.
   - **Breaking.** At every level, the start edge counts with the box's
-    first visible character and the end edge with its last (trailing white
-    space hangs at a line end, and the edge stays with the text before
-    it), in measuring and placing alike. So no line break separates an
+    first character and the end edge with its last visible one (trailing
+    white space hangs at a line end, and the edge stays with the text
+    before it), in measuring and placing alike. So no line break separates an
     edge from its character: a start edge wraps with the first word, and
-    an end edge too wide for the line pushes its last word down. A box
-    that starts with the space a line breaks at starts on the next line;
-    before 0.9 its start edge was lost.
+    an end edge too wide for the line pushes its last word down.
+  - **A box that starts with the space a line breaks at** starts on the
+    line that holds the space, with its start edge there, as in Chrome:
+    `some words that are[ longerwords]`. The edge takes room on that line,
+    so if it does not fit, `are` wraps with it. CSS Text 3 suggests this
+    without saying it: the break is after the space (§5.1), so the box is
+    open before it, and the space is removed only once the line is broken
+    (§4.1.2). In 0.9 the box started on the next line, and before that its
+    start edge was lost. `tsr compare` starts such boxes after the space,
+    and counts them.
   - **Slicing.** A box over several lines gets its start edge only on its
     first line and its end edge only on its last (CSS's default
     `box-decoration-break: slice`); D39 adds `clone`.
@@ -1269,8 +1276,8 @@ on an inline element, and `box-decoration-break: clone`.
   - They take room: every place a line could end is measured with both
     edges of each cloned box on the line, so the end edge never overflows.
     Nested boxes add up, and a cloned box takes room only on its lines.
-  - "Shows" means visible text: a line where only the box's trailing
-    spaces hang, or an empty line inside it, has no fragment.
+  - "Shows" counts the space that the box starts with, also if the line
+    ends there (D38), and since D40 an empty line inside the box.
   - A line cut by the ellipsis closes its cloned boxes, inner first,
     before the ellipsis, which belongs to the block. A sliced box cut
     there is left open, as its end is not shown.
@@ -1338,8 +1345,9 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   - rounding: 0.9.1 gives the same line in a width 0.003 more or less. More
     than one in a thousand texts fails.
 
-  Two more are made equal first, and counted: right-to-left lines that
-  overflow are moved to the right edge, and no box is put over an empty line.
+  Three more are made equal first, and counted: right-to-left lines that
+  overflow are moved to the right edge, no box is put over an empty line, and
+  one that starts with spaces starts after them (D38).
   Lines after one that ends elsewhere hold other text, so they are counted and
   not compared.
 - **Reusing glyphs** (`ShapedParagraph` in `otf-fonts-shape`). Until now each
@@ -1383,7 +1391,7 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   end, whatever the alignment (CSS Text 3 §6.1), so right-to-left lines get a
   negative `x`. 0.9.1 put them at 0.
 - **Line breaks in boxes.** Every box edge stays with one character, which
-  puts it on that character's line. That was a visible one (D38), so a box
+  puts it on that character's line. That was a visible one, so a box
   starting with a line break started a line late, and one holding nothing
   else was lost. A break now counts if nothing else on its line is in the
   box, since a preserved line feed is content (CSS Text 3 §4.1.3). A box
@@ -1492,8 +1500,9 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   gave three lines in two widths; it is over 90%.
 - **Fuzz reach.** Every fuzz target counts the inputs that reach what it
   tests, as its first lines define, and `scripts/fuzz.sh` fails one under 20%
-  or without a count. `layout` counts texts that wrap, at 80%; `layout_spans`
-  those that wrap in two valid spans or more with a box on a line, at 61%. `load`, `probe`, `shape_font` and
+  or without a count. `layout` counts texts that wrap, at 61 to 80%;
+  `layout_spans` those that wrap in two valid spans or more with a box on a
+  line, at 51 to 61%. `load`, `probe`, `shape_font` and
   `shape_text` were at 80% or more. `woff` was at 0% and `subset` at 14%, as nearly
   every change to a compressed or a whole font file makes it unusable. `woff`
   now also packs a changed font, or changed WOFF2 data, without compression

@@ -1086,6 +1086,90 @@ fn hanging_spaces_are_in_their_box() {
     assert_boxes(&got, &[&[(41.266, 200.0)], &[]], "right to left");
 }
 
+/// `some words that are<b style="padding: 0 5px"> longerwords</b>`: the box
+/// starts with the space the line wraps at, so it starts on that line, with
+/// its start edge there. A break is after the space (CSS Text 3 §5.1) and the
+/// space is removed or hangs only then (§4.1.2), which suggests it. Positions
+/// as in Chrome.
+#[test]
+fn a_box_starts_at_the_space_a_line_wraps_at() {
+    let text = "some words that are longerwords";
+    let options = LayoutOptions::new(16.0).width(200.0);
+    let right = options.clone().align(Align::Right);
+    let hang = right.clone().white_space(WhiteSpace::PreWrap);
+    let mut rtl = options.clone();
+    rtl.shape.direction = Some(otf_fonts_shape::Direction::RightToLeft);
+    let center = options.clone().align(Align::Center);
+    let side = InlineEdge::new(0.0, 0.0, 5.0);
+    let bold = InlineBox::new(19..31).edges(side, side);
+    let clone = bold.clone().decoration_break(DecorationBreak::Clone);
+    for (what, of_box, options, first, second) in [
+        ("left", &bold, &options, (154.563, 159.563), (0.0, 100.219)),
+        ("right", &bold, &right, (195.0, 200.0), (99.781, 200.0)),
+        (
+            "center",
+            &bold,
+            &center,
+            (174.781, 179.781),
+            (49.891, 150.109),
+        ),
+        ("pre-wrap", &bold, &hang, (195.0, 204.172), (99.781, 200.0)),
+        ("clone", &clone, &right, (190.0, 200.0), (94.781, 200.0)),
+        ("rtl", &bold, &rtl, (40.438, 45.438), (99.781, 200.0)),
+    ] {
+        let got = border_boxes(text, std::slice::from_ref(of_box), options);
+        assert_boxes(&got, &[&[first], &[second]], what);
+    }
+    // `<b><i> longer</i>words</b>`, both with the padding.
+    let nested = [bold.clone(), InlineBox::new(19..26).edges(side, side)];
+    let got = border_boxes(text, &nested, &right);
+    let first = [(190.0, 200.0), (195.0, 200.0)];
+    let second = [(94.766, 200.0), (94.766, 148.938)];
+    assert_boxes(&got, &[&first, &second], "nested");
+    // Without edges it is there too, without any width.
+    let got = border_boxes(text, &[InlineBox::new(19..31)], &right);
+    assert_boxes(&got, &[&[(200.0, 200.0)], &[(104.781, 200.0)]], "bare");
+
+    // The edge takes room: without enough for it, `are` goes down as well.
+    for width in [155.0, 158.0] {
+        let got = border_boxes(
+            text,
+            std::slice::from_ref(&bold),
+            &options.clone().width(width),
+        );
+        assert_boxes(&got, &[&[], &[(24.297, 133.688)]], "narrow");
+    }
+    let got = border_boxes(
+        text,
+        std::slice::from_ref(&bold),
+        &options.clone().width(160.0),
+    );
+    assert_boxes(&got, &[&[(154.563, 159.563)], &[(0.0, 100.219)]], "wide");
+
+    // Cut before the space, the box is not on the line.
+    let cut = border_boxes(text, &[bold], &options.clone().max_lines(1, "…"));
+    assert_boxes(&cut, &[&[]], "ellipsis");
+}
+
+/// `ab <span style="padding-left: 5px"> bbbb</span>` under `pre-wrap`: the
+/// first space has padding between it and the edge of the line, so it does not
+/// hang (§8.2). The second has none. Chrome lets both hang.
+#[test]
+fn padding_before_the_last_space_keeps_the_others() {
+    let text = "ab  bbbb";
+    let options = options_at(35.0).white_space(WhiteSpace::PreWrap);
+    let left = InlineEdge::new(0.0, 0.0, 5.0);
+    let of_box = InlineBox::new(3..8).edges(left, InlineEdge::default());
+    let block = laid(text, &[of_box], &options);
+    assert_eq!(contents(text, &block), ["ab  ", "bbbb"]);
+    assert!(close(block.lines[0].width, 18.0 + 6.0 + 5.0));
+    assert_eq!(rects(&block), [["0[24..35"], ["0 0..32]"]]);
+    // If the line wraps before the box, nothing is after the space.
+    let of_box = InlineBox::new(3..7).edges(left, InlineEdge::default());
+    let block = laid("ab bbbb", &[of_box], &options);
+    assert!(close(block.lines[0].width, 18.0));
+}
+
 // ----- Whole-pixel line metrics, as in Chrome -----
 
 /// The font at `path` with other vertical metrics, in thousandths of an em.
