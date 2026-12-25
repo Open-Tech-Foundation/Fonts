@@ -1309,6 +1309,100 @@ fn a_break_in_nested_boxes_of_a_right_to_left_line() {
     }
 }
 
+/// `word<span style="padding-left: 19px"> word</span>`: where the edge has no
+/// room after the word, the line ends before the box, and the box is on the
+/// next line whole, without the space it starts with. CSS Text 3 §5.1 allows a
+/// break there and at no better place, and Chrome has the same.
+#[test]
+fn a_box_whose_start_edge_does_not_fit_starts_on_the_next_line() {
+    let edge = |width| InlineEdge::new(0.0, 0.0, width);
+    let none = InlineEdge::default();
+    let of_box = InlineBox::new(4..9).edges(edge(19.0), none);
+    let normal = |width| {
+        let options = LayoutOptions::new(16.0).width(width);
+        options.overflow_wrap(OverflowWrap::Normal)
+    };
+    let lay = |b: &InlineBox, options: &LayoutOptions| {
+        border_boxes("word word", std::slice::from_ref(b), options)
+    };
+    let moved: [&[(f32, f32)]; 2] = [&[], &[(0.0, 57.39)]];
+    for width in [39.0, 50.0, 57.3] {
+        assert_boxes(&lay(&of_box, &normal(width)), &moved, "moves");
+        // Rather than break the word.
+        let anywhere = LayoutOptions::new(16.0).width(width);
+        let got = lay(&of_box, &anywhere);
+        assert!(got[0].is_empty() && !got[1].is_empty(), "{got:?}");
+    }
+    // It fits, or the word does not fit without it either.
+    for width in [58.0, 38.0] {
+        let want: [&[(f32, f32)]; 2] = [&[(38.39, 57.39)], &[(0.0, 38.39)]];
+        assert_boxes(&lay(&of_box, &normal(width)), &want, "stays");
+    }
+    let clone = of_box.clone().edges(edge(19.0), edge(19.0));
+    let clone = clone.decoration_break(DecorationBreak::Clone);
+    let got = lay(&clone, &normal(50.0));
+    assert_boxes(&got, &[&[], &[(0.0, 76.39)]], "clone");
+    // Kept spaces are on the first line.
+    let got = lay(&of_box, &normal(50.0).white_space(WhiteSpace::PreWrap));
+    assert!(!got[0].is_empty());
+    // A box of only the space stays by the word.
+    let only = InlineBox::new(4..5).edges(edge(19.0), none);
+    let got = lay(&only, &normal(50.0));
+    assert_boxes(&got, &[&[(38.39, 57.39)], &[]], "only a space");
+    // Boxes in each other move together.
+    let inner = InlineBox::new(4..9).edges(edge(10.0), none);
+    let outer = InlineBox::new(4..9).edges(edge(9.0), none);
+    let got = border_boxes("word word", &[outer, inner], &normal(50.0));
+    assert_boxes(&got, &[&[], &[(0.0, 57.39), (9.0, 57.39)]], "nested");
+    // An earlier place to wrap comes first.
+    let later = InlineBox::new(6..11).edges(edge(19.0), none);
+    let got = border_boxes("a word word", std::slice::from_ref(&later), &normal(63.0));
+    let want: [&[(f32, f32)]; 3] = [&[], &[(38.39, 57.39)], &[(0.0, 38.39)]];
+    assert_boxes(&got, &want, "earlier");
+    let got = border_boxes("a word word", &[later], &normal(51.0));
+    assert_boxes(&got, &[&[], &[], &[(0.0, 57.39)]], "earlier, narrow");
+}
+
+/// What the lines around such a box say of the text, one line at a time.
+#[test]
+fn the_line_of_a_moved_box_starts_after_its_space() {
+    let text = "word word";
+    let base = Style::new(noto(), 16.0);
+    let spans = [Span::text(0..9, base)];
+    let edge = InlineEdge::new(0.0, 0.0, 19.0);
+    let boxes = [InlineBox::new(4..9).edges(edge, InlineEdge::default())];
+    let options = LayoutOptions::new(16.0)
+        .align(Align::Right)
+        .overflow_wrap(OverflowWrap::Normal);
+    let paragraph = Paragraph::new(text, &base, &spans, &boxes, &options).unwrap();
+    let line = |at, width| {
+        let laid = paragraph.line(at, &LineOptions::new(width)).unwrap();
+        laid.unwrap()
+    };
+    let first = line(0, 50.0);
+    assert_eq!((first.next, first.line.content.clone()), (4, 0..4));
+    assert!(close(first.line.x, 11.61), "{}", first.line.x);
+    let second = line(4, 60.0);
+    assert_eq!((second.next, second.line.range.clone()), (9, 4..9));
+    assert_eq!(second.line.content, 5..9);
+    assert!(close(second.line.width, 57.39));
+    // The same place at another width has more of the line before.
+    assert_eq!(line(0, 60.0).next, 5);
+    // The widest that cannot wrap has the word and the edge, as in Chrome.
+    assert!(close(paragraph.min_content_width().unwrap(), 57.39));
+
+    // Cut on the line of the box.
+    let text = "word word word";
+    let spans = [Span::text(0..14, base)];
+    let mut options = options;
+    options.ellipsis = Some("\u{2026}".to_owned());
+    let paragraph = Paragraph::new(text, &base, &spans, &boxes, &options).unwrap();
+    let options = LineOptions::new(50.0).last(true);
+    let cut = paragraph.line(4, &options).unwrap().unwrap().line;
+    assert!(cut.ellipsis && cut.width <= 50.0, "{}", cut.width);
+    assert!(cut.content.start == 5 && cut.content.end > 5);
+}
+
 // ----- Whole-pixel line metrics, as in Chrome -----
 
 /// The font at `path` with other vertical metrics, in thousandths of an em.

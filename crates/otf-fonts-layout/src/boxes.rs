@@ -513,6 +513,27 @@ impl Boxes {
             - self.cloned_ends.before(line.start + 1)
     }
 
+    /// Where boxes start in `range`, in order.
+    pub fn starts_in(&self, range: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+        let first = (self.order).partition_point(|b| b.inline.range.start < range.start);
+        let boxes = self.order.get(first..).unwrap_or_default().iter();
+        boxes
+            .map(|b| b.inline.range.start)
+            .take_while(move |&start| start < range.end)
+    }
+
+    /// Whether a box that starts at `at` with an edge has text from `text` on.
+    pub fn edge_before(&self, at: usize, text: usize) -> bool {
+        let first = (self.order).partition_point(|b| b.inline.range.start < at);
+        let mut boxes = (self.order.get(first..).unwrap_or_default().iter())
+            .map(|b| &b.inline)
+            .take_while(|b| b.range.start == at);
+        boxes.any(|b| {
+            let cloned = b.decoration_break == DecorationBreak::Clone && !b.end.is_empty();
+            text < b.range.end && (cloned || !b.start.is_empty())
+        })
+    }
+
     /// The boxes on `line`, the text of a line with the spaces and the break
     /// that end it, outer before inner.
     pub fn on(&self, line: &Range<usize>) -> Vec<&Ordered> {

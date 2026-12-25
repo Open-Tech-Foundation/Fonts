@@ -1315,6 +1315,7 @@ fn boxes_side_by_side_around_atoms_wrap_apart() {
         .iter()
         .map(|l| l.boxes.iter().map(|f| f.index).collect())
         .collect();
-    // The last starts with the space after the object.
-    assert_eq!(order, [vec![3, 0], vec![3, 1, 2], vec![3, 2]]);
+    // The last starts with the space after the object, and its edges have no
+    // room there.
+    assert_eq!(order, [vec![3, 0], vec![3, 1], vec![3, 2]]);
 }

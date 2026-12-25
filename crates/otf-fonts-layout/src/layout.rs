@@ -39,7 +39,9 @@ pub struct Line {
     /// paragraph break that ends it.
     pub range: Range<usize>,
     /// The part of [`range`](Self::range) that is drawn: without the break and
-    /// without any text an ellipsis replaced. Whether it has the spaces at the
+    /// without any text an ellipsis replaced. It starts later than the range
+    /// where a box starts with the spaces the line before wrapped at, and its
+    /// start edge had no room there. Whether it has the spaces at the
     /// end is up to [`WhiteSpace`](crate::WhiteSpace).
     pub content: Range<usize>,
     /// The runs, in visual order (left to right on the line).

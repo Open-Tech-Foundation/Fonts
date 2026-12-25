@@ -1165,6 +1165,12 @@ against Chrome.
     (§4.1.2). In 0.9 the box started on the next line, and before that its
     start edge was lost. `tsr compare` starts such boxes after the space,
     and counts them.
+    Where there is no earlier place to wrap, and the word has room but the
+    edge has not, the line ends before the box, and the box starts on the
+    next line without the space: `word[ word]`. Chrome has the same, and
+    before that the edge overflowed. §5.1 has a break at a box's start be
+    before its edge. It holds for whatever is in the box; Chrome leaves
+    the edge where it overflows if an image follows the space.
   - **Slicing.** A box over several lines gets its start edge only on its
     first line and its end edge only on its last (CSS's default
     `box-decoration-break: slice`); D39 adds `clone`.

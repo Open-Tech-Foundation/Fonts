@@ -11,7 +11,7 @@ use otf_fonts_shape::{
 
 use crate::boxes::{Boxes, InlineBox, Ordered};
 use crate::breaks::{
-    Break, NO_BREAK_SPACE, Rules, break_opportunities, breaks_after_spaces, is_hard_break,
+    Break, NO_BREAK_SPACE, Rules, break_opportunities, breaks_after_spaces, is_hard_break, is_space,
 };
 use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line, word_space,
@@ -463,8 +463,7 @@ impl<'a> Paragraph<'a> {
         let max = self.room(at, options);
         let may_fit = |end: usize| {
             max.is_none_or(|max| {
-                let content = at..self.shown(at, end).fixed;
-                self.measure(part, content, end) <= max + EPSILON
+                self.measure(part, at, self.shown(at, end).fixed, end) <= max + EPSILON
             })
         };
         let set = |end: usize| {
@@ -473,7 +472,8 @@ impl<'a> Paragraph<'a> {
             self.set(part, at..end, shown, Vec::new(), cut, options)
         };
 
-        let first = self.breaks.partition_point(|b| b.pos <= at);
+        let start = self.content_start(at);
+        let first = self.breaks.partition_point(|b| b.pos <= start);
         let places = self.breaks.get(first..).unwrap_or_default();
         let mut count = 0;
         for b in places {
@@ -492,19 +492,28 @@ impl<'a> Paragraph<'a> {
         };
         // Between grapheme clusters, for a word too wide on its own.
         let inside = || {
-            let first = self.graphemes.partition_point(|&g| g <= at);
+            let first = self.graphemes.partition_point(|&g| g <= start);
             let inside = self.graphemes.get(first..).unwrap_or_default().iter();
             inside
                 .copied()
                 .take_while(|&g| g < word)
                 .filter(|&g| self.breaks_word_at(g, purpose))
         };
-        let Some(first) = inside().next().or((count > 1).then_some(word)) else {
+        let before_box = self.before_box(at, word);
+        let others = count > 1 || before_box.is_some();
+        let Some(first) = inside().next().or(others.then_some(word)) else {
             return set(word);
         };
         let pieces = places.get(..count).unwrap_or_default();
         if let Some(line) = longest(pieces, |b| b.pos, max, set)? {
             return Ok(line);
+        }
+        // Without the start edge of a box at the space after the word.
+        if let Some(end) = before_box {
+            let line = set(end)?;
+            if line.fits(max) {
+                return Ok(line);
+            }
         }
         // Keep at least one cluster per line.
         let pieces: Vec<usize> = inside().take_while(|&g| may_fit(g)).collect();
@@ -525,6 +534,34 @@ impl<'a> Paragraph<'a> {
             return set(word);
         }
         line.map_or_else(|| set(cut), Ok)
+    }
+
+    /// Where the text shown on the line that starts at `at` starts. That is
+    /// after the spaces there if the line before ended before them, for a box
+    /// that starts with them and whose edge had no room.
+    fn content_start(&self, at: usize) -> usize {
+        let rest = self.text.get(at..).unwrap_or_default();
+        let before = self.text.get(..at).unwrap_or_default();
+        if !rest.starts_with(is_space) || before.is_empty() || before.ends_with(is_hard_break) {
+            return at;
+        }
+        let removed = |i: usize| {
+            use WhiteSpace::{Normal, PreLine};
+            matches!(self.wrapping.at(i).white_space, Normal | PreLine)
+        };
+        let shown = |&(i, c): &(usize, char)| !is_space(c) || !removed(at + i);
+        match rest.char_indices().find(shown) {
+            Some((i, c)) if !is_hard_break(c) && self.boxes.edge_before(at, at + i) => at + i,
+            _ => at,
+        }
+    }
+
+    /// Where a line from `at` can end before the spaces that end the word up to
+    /// `word`: at a box that starts there with an edge.
+    fn before_box(&self, at: usize, word: usize) -> Option<usize> {
+        let spaces = self.shown(at, word).fixed.max(at + 1)..word;
+        let mut starts = self.boxes.starts_in(spaces);
+        starts.find(|&p| self.content_start(p) > p)
     }
 
     /// What a line over `at..end` shows of the spaces and the break at its end
@@ -561,11 +598,12 @@ impl<'a> Paragraph<'a> {
         }
     }
 
-    /// The width of a line that shows `content` and ends at `end`, by the
-    /// widths of the text in the whole paragraph.
-    fn measure(&self, part: &Part, content: Range<usize>, end: usize) -> f32 {
-        let edges = self.boxes.width_on(&(content.start..end));
-        (part.measure.width(content) + edges) as f32
+    /// The width of a line over `at..end` that shows its text up to `shown`, by
+    /// the widths of the text in the whole paragraph.
+    fn measure(&self, part: &Part, at: usize, shown: usize, end: usize) -> f32 {
+        let start = self.content_start(at);
+        let edges = self.boxes.width_on(&(at..end));
+        (part.measure.width(start..shown.max(start)) + edges) as f32
     }
 
     /// The line `at..end` cut before its end, with the ellipsis.
@@ -583,7 +621,8 @@ impl<'a> Paragraph<'a> {
         let mark: f32 = ellipsis.iter().map(LineRun::width).sum();
         // The latest grapheme boundary the ellipsis fits after, without the
         // spaces before it.
-        let lo = self.graphemes.partition_point(|&g| g <= at);
+        let start = self.content_start(at);
+        let lo = self.graphemes.partition_point(|&g| g <= start);
         let hi = self.graphemes.partition_point(|&g| g <= all);
         let inside = self.graphemes.get(lo..hi).unwrap_or_default();
         let content_end = |g: &usize| visible_end(self.text, at, *g);
@@ -591,7 +630,7 @@ impl<'a> Paragraph<'a> {
             .iter()
             .rposition(|g| {
                 let end = content_end(g);
-                self.measure(part, at..end, end) <= room - mark + EPSILON
+                self.measure(part, at, end, end) <= room - mark + EPSILON
             })
             .map_or(0, |i| i + 1);
         let pieces = inside.get(..count).unwrap_or_default();
@@ -626,7 +665,8 @@ impl<'a> Paragraph<'a> {
             },
             top: options.top,
         };
-        let content = at..content_end;
+        let start = self.content_start(at);
+        let content = start..content_end.max(start);
         let mut runs = Vec::new();
         let mut missing = Vec::new();
         if !content.is_empty() {

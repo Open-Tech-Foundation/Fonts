@@ -102,6 +102,10 @@ The same input can give other lines than in 0.9.1 (see Fixed for why):
 - A line can hold less text, where it overflowed before.
 - `Line::boxes` has pieces of boxes on empty lines and on lines of only
   spaces.
+- A box that starts with the space a line wraps at, and whose start edge has no
+  room there, starts on the next line without that space. The first of the two
+  lines ends before the space, and `Line::content` of the second starts after
+  it: later than `Line::range`, which it never did before.
 - A box that goes on over a hard break has a piece at the break, with its end
   edge if it ends there. That is apart from the text before it where the text
   is in the other direction than the paragraph.
@@ -116,6 +120,9 @@ The same input can give other lines than in 0.9.1 (see Fixed for why):
 they did but for these.
 
 ### Fixed
+- **otf-fonts-layout:** the start edge of a box that starts with a space no
+  longer overflows the line before if the word there fits without it. The box
+  starts on the next line (D38).
 - **otf-fonts-layout:** a hard break in a box is at the end of the line in the
   paragraph's direction, so in a right-to-left paragraph a box over
   left-to-right text and the break after it ends at the left (UAX #9 L1, D38).
