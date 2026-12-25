@@ -144,6 +144,8 @@ pub struct Seen {
     left_out: u64,
     /// Boxes that start later, after spaces.
     shortened: u64,
+    /// It was given no width.
+    natural: bool,
 }
 
 pub struct SeenLine {
@@ -155,6 +157,8 @@ pub struct SeenLine {
     /// It shows no text, and is not just a line break.
     blank: bool,
     tabs: bool,
+    /// It leaves out a no-break space at its end.
+    no_break_space: bool,
     /// How many pieces of boxes it has.
     boxes: usize,
     /// Everything but the boxes, where it starts and its width.
@@ -169,6 +173,8 @@ pub struct Probe {
     nudge: f32,
     /// Without a limit on lines and an ellipsis.
     uncut: bool,
+    /// In a width that fits everything, where there is none.
+    wide: bool,
 }
 
 /// How far the rounding of 0.9.1's sums can be off.
@@ -192,13 +198,16 @@ enum Accepted {
     /// Item 3: a line of only spaces has boxes that 0.9.1 left out. Nothing
     /// else on it differs.
     BlankLineBoxes,
+    /// The line ends with a no-break space, which 0.9.1 left out: it shows
+    /// more text and ends at the same place, or it ends earlier, or it is cut.
+    NoBreakSpace,
     /// 0.9.1 gives this line too in a width that is [`ROUNDING`] more or less:
     /// it summed long texts with less precision.
     Rounding,
 }
 
 /// Each with what is printed for it.
-const ACCEPTED: [(Accepted, &str); 5] = [
+const ACCEPTED: [(Accepted, &str); 6] = [
     (
         Accepted::Shorter,
         "item 1: a line that overflowed is shorter",
@@ -214,6 +223,10 @@ const ACCEPTED: [(Accepted, &str); 5] = [
     (
         Accepted::BlankLineBoxes,
         "item 3: a line of spaces has its boxes",
+    ),
+    (
+        Accepted::NoBreakSpace,
+        "a no-break space at the end of a line is kept",
     ),
     (
         Accepted::Rounding,
@@ -275,13 +288,19 @@ fn accept(i: usize, a: &SeenLine, b: &SeenLine, probe: impl Fn(Probe) -> Seen) -
     if b.overflows && same_end && a.ellipsis && a.content_end <= b.content_end {
         return Some(Accepted::CutShorter);
     }
+    if b.no_break_space && (a.end < b.end || (same_end && a.content_end > b.content_end)) {
+        return Some(Accepted::NoBreakSpace);
+    }
+    if b.no_break_space && same_end && a.ellipsis && !b.ellipsis && !a.overflows {
+        return Some(Accepted::NoBreakSpace);
+    }
     if same_end && b.tabs && b.ellipsis && !a.ellipsis && !a.overflows {
         return Some(Accepted::NotCut);
     }
     if a.end < b.end && a.ellipsis && b.ellipsis {
         let uncut = probe(Probe {
             uncut: true,
-            nudge: 0.0,
+            ..Probe::default()
         });
         if uncut.lines.get(i).is_some_and(|l| l.overflows) {
             return Some(Accepted::CutShorter);
@@ -290,7 +309,7 @@ fn accept(i: usize, a: &SeenLine, b: &SeenLine, probe: impl Fn(Probe) -> Seen) -
     let rounded = [ROUNDING, -ROUNDING].into_iter().any(|nudge| {
         let near = probe(Probe {
             nudge,
-            uncut: false,
+            ..Probe::default()
         });
         near.lines.get(i).is_some_and(|l| {
             (l.end, l.content_end, l.ellipsis) == (a.end, a.content_end, a.ellipsis)
@@ -324,12 +343,24 @@ fn moves_box(text: &str) -> bool {
     lines.any(|line| line.trim().is_empty())
 }
 
+/// How much of the end of a box over this text is a no-break space and what
+/// follows it. The end edge stayed with the text before it, and is now after
+/// it, so the box ends before it.
+fn no_break_spaces(text: &str) -> usize {
+    let end = text.trim_end().len();
+    let spaces = &text[end..];
+    match spaces.find('\u{a0}') {
+        Some(at) if end > 0 => spaces.len() - at,
+        _ => 0,
+    }
+}
+
 /// The same code for each version of the crates, whose types differ. In
 /// 0.9.1 `overflow_wrap` was a `bool`; its `true` is now `Anywhere`.
 macro_rules! version {
     ($name:ident, $core:ident, $shape:ident, $layout:ident, $normal:expr, $anywhere:expr, $old:expr) => {
         mod $name {
-            use super::{Probe, ROOT, Random, STACKS, Seen, SeenLine, moves_box};
+            use super::{Probe, ROOT, Random, STACKS, Seen, SeenLine, moves_box, no_break_spaces};
             use $core::{Font, Tag, Variations};
             use $layout::*;
             use $shape::{Direction, Feature, Shaper};
@@ -390,7 +421,9 @@ macro_rules! version {
                 let (mut left_out, mut shortened) = (0, 0);
                 for _ in 0..r.below(4) * 2 {
                     let (a, b) = (r.pick(places), r.pick(places));
-                    let (mut a, b) = (a.min(b), a.max(b));
+                    let (mut a, mut b) = (a.min(b), a.max(b));
+                    let ends_earlier = no_break_spaces(&text[a..b]);
+                    b -= ends_earlier;
                     let covered = &text[a..b];
                     let after_spaces = b - covered.trim_start().len();
                     let starts_later = a < after_spaces && after_spaces < b;
@@ -409,7 +442,7 @@ macro_rules! version {
                         left_out += 1;
                         continue;
                     }
-                    shortened += u64::from(starts_later);
+                    shortened += u64::from(starts_later || ends_earlier > 0);
                     let mut edge = || match r.below(3) {
                         0 => InlineEdge::default(),
                         _ => {
@@ -500,6 +533,7 @@ macro_rules! version {
                         }
                     }
                 }
+                let natural = options.width.is_none();
                 let line = |line: &Line| SeenLine {
                     end: line.range.end,
                     content_end: line.content.end,
@@ -508,6 +542,7 @@ macro_rules! version {
                     blank: line.content.is_empty()
                         && !text[line.range.clone()].starts_with(['\n', '\u{2029}']),
                     tabs: text[line.range.clone()].contains('\t'),
+                    no_break_space: text[line.content.end..line.range.end].contains('\u{a0}'),
                     boxes: line.boxes.len(),
                     bare: {
                         let mut bare = line.clone();
@@ -524,6 +559,7 @@ macro_rules! version {
                 };
                 Seen {
                     lines,
+                    natural,
                     rest: format!("{rest:?}"),
                     moved,
                     left_out: 0,
@@ -570,6 +606,9 @@ macro_rules! version {
                 let (boxes, left_out, shortened) = boxes(r, text, &places);
                 let mut options = options(r);
                 options.width = options.width.map(|w| (w + probe.nudge).max(0.0));
+                if probe.wide {
+                    options.width = options.width.or(Some(100_000.0));
+                }
                 if probe.uncut {
                     options.max_lines = None;
                     options.ellipsis = None;
@@ -602,22 +641,49 @@ fn main() {
     let seed = args.next().unwrap_or(1);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (new, old) = (new::stacks(), old::stacks());
-    let [texts, lines, moved, left_out, shortened, not_compared] = [0; 6].map(AtomicU64::new);
+    let [
+        texts,
+        lines,
+        moved,
+        left_out,
+        shortened,
+        widened,
+        not_compared,
+    ] = [0; 7].map(AtomicU64::new);
     let accepted = ACCEPTED.map(|_| AtomicU64::new(0));
     let add = |to: &AtomicU64, n: u64| {
         to.fetch_add(n, Ordering::Relaxed);
     };
     let run = |seed: u64| {
         let mut r = Random(seed | 1);
-        let text = random_text(&mut r);
+        let mut text = random_text(&mut r);
+        // A line that keeps one can end elsewhere, and those after it are not
+        // compared, so most texts have none.
+        if !r.one_in(4) {
+            text = text.replace('\u{a0}', "x");
+        }
         let old_block = |probe| old::describe(&old, &text, r.clone(), probe);
         let got = new::describe(&new, &text, r.clone(), Probe::default());
         let want = old_block(Probe::default());
         for (k, (got, want)) in got.iter().zip(&want).enumerate() {
+            // Without a width the block is as wide as its widest line, which
+            // a no-break space makes wider, and lines are aligned in that.
+            let wide = want.natural && want.lines.iter().any(|l| l.no_break_space);
             let probe = |probe| {
-                let [styled, plain] = old_block(probe);
+                let [styled, plain] = old_block(Probe { wide, ..probe });
                 if k == 0 { styled } else { plain }
             };
+            let in_wide = wide.then(|| {
+                add(&widened, 1);
+                let probe_new = Probe {
+                    wide,
+                    ..Probe::default()
+                };
+                let [styled, plain] = new::describe(&new, &text, r.clone(), probe_new);
+                let got = if k == 0 { styled } else { plain };
+                (got, probe(Probe::default()))
+            });
+            let (got, want) = in_wide.as_ref().map_or((got, want), |(a, b)| (a, b));
             match compare(got, want, probe) {
                 Ok(outcome) => {
                     for why in outcome.accepted {
@@ -671,8 +737,12 @@ fn main() {
         count(&left_out)
     );
     println!(
-        "{:>9}  D38: boxes that start after their first spaces",
+        "{:>9}  D38, no-break spaces: boxes that start after their first spaces, or end before those",
         count(&shortened)
+    );
+    println!(
+        "{:>9}  blocks without a width laid out in a wide one, for a no-break space",
+        count(&widened)
     );
     println!(
         "not compared: {} lines, after one that ends elsewhere",
@@ -698,6 +768,7 @@ mod tests {
             ellipsis: false,
             blank: false,
             tabs: false,
+            no_break_space: false,
             boxes: 0,
             bare: format!("bare {end}"),
             all: format!("line {end}"),
@@ -707,6 +778,7 @@ mod tests {
     fn block(lines: Vec<SeenLine>) -> Seen {
         Seen {
             lines,
+            natural: false,
             rest: String::new(),
             moved: 0,
             left_out: 0,
@@ -792,6 +864,28 @@ mod tests {
         let new = block(vec![blank(2, "x"), after("a")]);
         let old = block(vec![blank(0, "x"), after("b")]);
         assert!(compare(&new, &old, |_| block(vec![])).is_err());
+    }
+
+    #[test]
+    fn a_no_break_space_only_where_the_old_line_dropped_one() {
+        let old = |dropped| SeenLine {
+            content_end: 3,
+            no_break_space: dropped,
+            all: "old".to_owned(),
+            ..line(5)
+        };
+        let of = |new, dropped| one(new, old(dropped), || line(9));
+        assert_eq!(of(line(5), true), Some(Accepted::NoBreakSpace));
+        assert_eq!(of(line(2), true), Some(Accepted::NoBreakSpace));
+        assert_eq!(of(line(5), false), None);
+        assert_eq!(of(line(2), false), None);
+        // More text, or the same in another way, is something else.
+        assert_eq!(of(line(7), true), None);
+        let same = SeenLine {
+            content_end: 3,
+            ..line(5)
+        };
+        assert_eq!(of(same, true), None);
     }
 
     #[test]

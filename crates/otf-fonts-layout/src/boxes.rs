@@ -632,8 +632,9 @@ impl Spaces {
                 }
             } else {
                 let kept = match white_space(i) {
+                    _ if c == NO_BREAK_SPACE => true,
                     WhiteSpace::Pre | WhiteSpace::BreakSpaces => true,
-                    WhiteSpace::PreWrap => c == NO_BREAK_SPACE || solid.within(end..=white_end),
+                    WhiteSpace::PreWrap => solid.within(end..=white_end),
                     WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine => false,
                 };
                 if kept {

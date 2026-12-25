@@ -1342,6 +1342,8 @@ line may have to be laid out twice. `layout_spans` has one width for all.
     ellipsis, and a line with tabs that 0.9.1 cut though it fits;
   - the boxes on a line of only spaces, which 0.9.1 left out, with all else
     on that line the same;
+  - a no-break space at the end of a line, which 0.9.1 left out, so that the
+    line has more text up to the same end, or ends earlier;
   - rounding: 0.9.1 gives the same line in a width 0.003 more or less. More
     than one in a thousand texts fails.
 
@@ -1420,7 +1422,8 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   line and in the boxes around them, whose backgrounds go on under them, also
   where the line wraps. `break-spaces` breaks after each space, but
   not before a hard break, as in Chrome. An ellipsis still comes right after
-  the text, whatever the spaces. Positions are Chrome's, but for spaces with
+  the text, whatever the spaces. A no-break space is not white space (§4) and
+  is kept at the end of any line; until now it was removed. Positions are Chrome's, but for spaces with
   padding after them (see below).
 - **Settings by span.** `white_space`, `word_break`, `overflow_wrap` and
   `word_spacing` are on `Style`, as they are inherited in CSS; the first three

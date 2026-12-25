@@ -63,7 +63,8 @@ pub enum OverflowWrap {
 ///
 /// The text is laid out as it is given: the caller collapses spaces and turns
 /// line feeds into spaces for the values that do so in CSS. A hard break left
-/// in the text always ends the line.
+/// in the text always ends the line. A no-break space is no space here: it is
+/// kept, with its width, whatever the value.
 ///
 /// | Value | Wraps | Spaces at the end of a line |
 /// |---|---|---|

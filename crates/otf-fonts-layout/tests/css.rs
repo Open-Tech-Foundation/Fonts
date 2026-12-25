@@ -1171,6 +1171,53 @@ fn padding_before_the_last_space_keeps_the_others() {
     assert!(close(block.lines[0].width, 18.0));
 }
 
+/// `<b>word&nbsp;</b>`: a no-break space is not white space in CSS (CSS Text 3
+/// §4), so it is neither removed nor hangs at the end of a line, whatever
+/// `white-space` is (§4.1.3). 42.5 pixels as in Chrome, and not 38.4.
+#[test]
+fn a_no_break_space_at_the_end_keeps_its_width() {
+    use WhiteSpace::{BreakSpaces, NoWrap, Normal, Pre, PreLine, PreWrap};
+    let right = |white_space, width| {
+        LayoutOptions::new(16.0)
+            .width(width)
+            .align(Align::Right)
+            .white_space(white_space)
+    };
+    let boxed = |text: &str, options: &LayoutOptions| {
+        border_boxes(text, &[InlineBox::new(0..text.len())], options)
+    };
+    let max = |text: &str, white_space| {
+        let base = Style::new(noto(), 16.0);
+        let spans = [Span::text(0..text.len(), base)];
+        let options = LayoutOptions::new(16.0).white_space(white_space);
+        let paragraph = Paragraph::new(text, &base, &spans, &[], &options).unwrap();
+        paragraph.max_content_width().unwrap()
+    };
+    for white_space in [Normal, PreLine, NoWrap, Pre, PreWrap, BreakSpaces] {
+        let options = right(white_space, 200.0);
+        let what = format!("{white_space:?}");
+        for (text, from, width) in [
+            ("word\u{a0}", 157.453, 42.547),
+            ("word\u{a0}\u{a0}", 153.281, 46.719),
+            // The space before it is not at the end of the line.
+            ("word \u{a0}", 153.281, 46.719),
+        ] {
+            assert_boxes(&boxed(text, &options), &[&[(from, 200.0)]], &what);
+            assert!(close(max(text, white_space), width), "{what} {text:?}");
+        }
+        // Before a hard break.
+        let got = border_boxes("word\u{a0}\nx", &[InlineBox::new(0..6)], &options);
+        assert_boxes(&got, &[&[(157.453, 200.0)], &[]], &what);
+    }
+    // A space after it is as any other.
+    let got = boxed("word\u{a0} ", &right(Normal, 200.0));
+    assert_boxes(&got, &[&[(157.453, 200.0)]], "space after");
+    let got = boxed("word\u{a0} word", &right(Normal, 50.0));
+    assert_boxes(&got, &[&[(7.453, 50.0)], &[(11.609, 50.0)]], "wraps");
+    let got = boxed("word\u{a0} word", &right(PreWrap, 50.0));
+    assert_boxes(&got, &[&[(7.453, 54.172)], &[(11.609, 50.0)]], "hangs");
+}
+
 // ----- Whole-pixel line metrics, as in Chrome -----
 
 /// The font at `path` with other vertical metrics, in thousandths of an em.

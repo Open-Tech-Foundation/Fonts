@@ -11,7 +11,7 @@ use otf_fonts_shape::{
 
 use crate::boxes::{Boxes, InlineBox, Ordered};
 use crate::breaks::{
-    Break, Rules, break_opportunities, breaks_after_spaces, is_hard_break, is_space,
+    Break, NO_BREAK_SPACE, Rules, break_opportunities, breaks_after_spaces, is_hard_break,
 };
 use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line, word_space,
@@ -533,7 +533,8 @@ impl<'a> Paragraph<'a> {
         let text = self.text.get(at..end).unwrap_or_default();
         let (mut fixed, mut hangs_to) = (end, None);
         for (i, c) in text.char_indices().rev() {
-            if !c.is_whitespace() {
+            // A no-break space is no white space in CSS (CSS Text 3 §4).
+            if !c.is_whitespace() || c == NO_BREAK_SPACE {
                 break;
             }
             let after = at + i + c.len_utf8();
@@ -541,7 +542,7 @@ impl<'a> Paragraph<'a> {
                 match self.wrapping.at(at + i).white_space {
                     WhiteSpace::Pre | WhiteSpace::BreakSpaces => break,
                     WhiteSpace::PreWrap => {
-                        if !is_space(c) || self.boxes.is_solid(after..=end) {
+                        if self.boxes.is_solid(after..=end) {
                             break;
                         }
                         hangs_to.get_or_insert(after);
@@ -1159,9 +1160,10 @@ fn shape_parts(
     Ok((parts, joined))
 }
 
-/// Where `text[start..end]` ends without trailing whitespace and breaks.
+/// Where `text[start..end]` ends without the spaces and breaks at its end.
 fn visible_end(text: &str, start: usize, end: usize) -> usize {
     text.get(start..end).map_or(start, |s| {
-        start + s.trim_end_matches(char::is_whitespace).len()
+        let hidden = |c: char| c.is_whitespace() && c != NO_BREAK_SPACE;
+        start + s.trim_end_matches(hidden).len()
     })
 }
