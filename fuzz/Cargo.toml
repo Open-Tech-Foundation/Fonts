@@ -57,6 +57,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "lines"
+path = "fuzz_targets/lines.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "subset"
 path = "fuzz_targets/subset.rs"
 test = false

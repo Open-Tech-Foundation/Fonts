@@ -3,9 +3,10 @@
 
 use core::cmp::Reverse;
 use core::fmt;
-use core::ops::Range;
+use core::ops::{Range, RangeInclusive};
 
-use crate::Error;
+use crate::breaks::{NO_BREAK_SPACE, is_hard_break};
+use crate::{Error, WhiteSpace};
 
 /// The space at one end of an inline box (CSS's margin, border and
 /// padding), from the outside in.
@@ -68,15 +69,27 @@ pub enum DecorationBreak {
 /// Boxes may nest to any depth, but two boxes never partly overlap. List
 /// them in any order; of two with the same range, the earlier is the outer.
 ///
-/// The start edge stays with the box's first visible character and the end
-/// edge with its last, so no line break separates them: spaces hanging at
-/// the end of a line are not visible. If the box holds only white space,
-/// both stay with its first character. Text never shapes across an edge that
-/// has any width, nor joins a ligature across the end of any box.
+/// The start edge stays with the box's first character, and the end edge with
+/// its last visible one, so no line break separates them: spaces at the end
+/// of a line are not visible. A box that starts with the space a line wraps
+/// at starts on that line, and its start edge takes room there. So does a box
+/// that starts with a line break. For the end edge a hard break counts as
+/// visible if nothing else on its line is in the box, so one over an empty
+/// line has a piece on it, without any width of its own. If the box holds only
+/// spaces, both edges stay with the first. Text never shapes across an edge that has any
+/// width, nor joins a ligature across the end of any box with text.
+///
+/// The range may be empty, for a box without content such as a padded
+/// `<span></span>`: it takes the room of its edges, both on one line. It is no
+/// place to break a line, and stays with the text before it; after a hard
+/// break, and at the start of the text or of the box it is in, with what
+/// follows. At the start or the end of another box it is outside it, unless
+/// [`inside`](Self::inside) says otherwise; of several at one place, the
+/// earlier in the list comes first.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct InlineBox {
-    /// The byte range of the text; not empty, on character boundaries.
+    /// The byte range of the text, on character boundaries.
     pub range: Range<usize>,
     /// Margin, border and padding before the box's text, on the side of the
     /// paragraph's start (left in left-to-right text).
@@ -85,6 +98,22 @@ pub struct InlineBox {
     pub end: InlineEdge,
     /// Whether every line the box wraps onto has both edges.
     pub decoration_break: DecorationBreak,
+    /// For a box with an empty range: the index in the list of the box it is
+    /// in. A range does not say it at the start or the end of that box, where
+    /// `<b>a<i></i></b>` and `<b>a</b><i></i>` have the same ones. If that box
+    /// is empty too, it must come first in the list. Not used for a box with
+    /// text.
+    pub inside: Option<usize>,
+    /// The `white-space` of the box itself. It says only whether a line can
+    /// wrap between two spans in the box, or before and after a box or an
+    /// inline object in it: in CSS, the nearest element that holds both sides
+    /// decides that (CSS Text 3 §5.1), which spans do not show. The text's own
+    /// is in its [`Style`](crate::Style).
+    ///
+    /// Set it on the box of each element that has another `white-space` than
+    /// the one around it. If `None`, spans on both sides that agree decide,
+    /// and between spans that differ the paragraph does.
+    pub white_space: Option<WhiteSpace>,
 }
 
 impl InlineBox {
@@ -95,6 +124,8 @@ impl InlineBox {
             start: InlineEdge::default(),
             end: InlineEdge::default(),
             decoration_break: DecorationBreak::Slice,
+            inside: None,
+            white_space: None,
         }
     }
 
@@ -103,6 +134,20 @@ impl InlineBox {
     pub fn edges(mut self, start: InlineEdge, end: InlineEdge) -> Self {
         self.start = start;
         self.end = end;
+        self
+    }
+
+    /// Puts a box with an empty range inside the box at `index` of the list.
+    #[must_use]
+    pub fn inside(mut self, index: usize) -> Self {
+        self.inside = Some(index);
+        self
+    }
+
+    /// Sets the `white-space` of the box itself.
+    #[must_use]
+    pub fn white_space(mut self, white_space: WhiteSpace) -> Self {
+        self.white_space = Some(white_space);
         self
     }
 
@@ -118,8 +163,6 @@ impl InlineBox {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum BoxProblem {
-    /// The range is empty.
-    Empty,
     /// The range ends past the text, or before it starts.
     OutOfRange,
     /// The range splits a character.
@@ -127,6 +170,13 @@ pub enum BoxProblem {
     /// The box starts inside another and ends outside it.
     PartialOverlap {
         /// The index of the other box.
+        other: usize,
+    },
+    /// The box has an empty range and says it is [`inside`](InlineBox::inside)
+    /// one that it is not in: there is none with that index, its range does
+    /// not touch this one's, or another box is between them.
+    NotInside {
+        /// The index it gives.
         other: usize,
     },
     /// An edge's margin is not finite, or its border or padding is negative
@@ -137,10 +187,10 @@ pub enum BoxProblem {
 impl fmt::Display for BoxProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Empty => f.write_str("empty range"),
             Self::OutOfRange => f.write_str("range outside the text"),
             Self::NotCharBoundary => f.write_str("range splits a character"),
             Self::PartialOverlap { other } => write!(f, "partly overlaps inline box {other}"),
+            Self::NotInside { other } => write!(f, "is not inside inline box {other}"),
             Self::InvalidEdge => {
                 f.write_str("edge margin not finite, or border or padding negative")
             }
@@ -148,164 +198,405 @@ impl fmt::Display for BoxProblem {
     }
 }
 
-/// A box with the characters its edges stay with when it is sliced.
+/// A box with the characters its edges stay with.
 #[derive(Clone, Debug)]
-pub(crate) struct Ordered<'b> {
+pub(crate) struct Ordered {
     /// Its place in the caller's list.
     pub index: usize,
-    pub inline: &'b InlineBox,
-    /// A byte of the first visible character.
-    first_visible: usize,
-    /// A byte of the last visible character.
-    last_visible: usize,
+    pub inline: InlineBox,
+    /// Its place in the order.
+    pub place: usize,
+    /// The place in the order of the box around it.
+    pub parent: Option<usize>,
+    /// A byte of the character its start edge stays with. The box is on no
+    /// line before that one's.
+    first: usize,
+    /// A byte of the character its end edge stays with.
+    last: usize,
 }
 
-impl Ordered<'_> {
-    /// Whether the box has its start and its end edge on a line that shows
-    /// `content` and some of the box.
-    pub fn edges_on(&self, content: &Range<usize>) -> (bool, bool) {
+impl Ordered {
+    /// Whether some of the box is on `line`, the text of a line with the
+    /// spaces and the break that end it.
+    fn is_on(&self, line: &Range<usize>) -> bool {
+        self.first < line.end && self.end() > line.start
+    }
+
+    /// Where the lines it is on end.
+    fn end(&self) -> usize {
+        self.inline.range.end.max(self.last.saturating_add(1))
+    }
+
+    /// Whether the box has its start and its end edge on `line`, which it is
+    /// on.
+    pub fn edges_on(&self, line: &Range<usize>) -> (bool, bool) {
         match self.inline.decoration_break {
             DecorationBreak::Clone => (true, true),
-            DecorationBreak::Slice => (
-                content.contains(&self.first_visible),
-                content.contains(&self.last_visible),
-            ),
+            DecorationBreak::Slice => (line.contains(&self.first), line.contains(&self.last)),
         }
     }
 }
 
 /// Validated boxes, outer before inner, with their edges ready to measure.
-pub(crate) struct Boxes<'b> {
-    pub order: Vec<Ordered<'b>>,
+#[derive(Clone, Debug)]
+pub(crate) struct Boxes {
+    pub order: Vec<Ordered>,
     /// Every place a box starts or ends, sorted.
     pub cuts: Vec<usize>,
+    /// The cuts that no cluster of glyphs may cross: all but those of empty
+    /// boxes without edges.
+    pub apart: Vec<usize>,
+    solid: Solid,
+    /// The `white-space` of the boxes, if any has one: at every place one
+    /// starts or ends.
+    white_space: Vec<BoxWhiteSpace>,
+    /// The text ends in a hard break, or is empty, and an empty box with edges
+    /// follows, so it has one more line for that.
+    pub line_after_text: bool,
     /// The cuts that text does not shape across, sorted.
     pub unshaped: Vec<usize>,
-    /// The widths of the edges placed once, each with the byte of its
-    /// character, sorted.
-    pub sliced: Vec<(usize, f32)>,
-    /// The boxes with both edges on every line: where they start, sorted,
-    /// each with the width of the edges of all boxes up to it.
-    cloned_starts: Vec<(usize, f64)>,
+    /// The bytes that edges placed once stay with.
+    sliced: Widths,
+    /// The boxes with both edges on every line, by where they start.
+    cloned_starts: Widths,
     /// The same by where they end.
-    cloned_ends: Vec<(usize, f64)>,
+    cloned_ends: Widths,
 }
 
-impl<'b> Boxes<'b> {
-    pub fn new(text: &str, list: &'b [InlineBox]) -> Result<Self, Error> {
-        validate(text, list)?;
-        // White space, to find each box's visible ends without a scan of
-        // its text: nested boxes may share long stretches.
-        let mut spaces: Vec<Range<usize>> = Vec::new();
-        if !list.is_empty() {
-            for (i, c) in text.char_indices().filter(|(_, c)| c.is_whitespace()) {
-                let end = i + c.len_utf8();
-                match spaces.last_mut() {
-                    Some(last) if last.end == i => last.end = end,
-                    _ => spaces.push(i..end),
+/// Widths at places in the text, sorted, each with the sum of all up to it.
+#[derive(Clone, Debug)]
+struct Widths(Vec<(usize, f64)>);
+
+impl Widths {
+    fn new(mut list: Vec<(usize, f64)>) -> Self {
+        list.sort_by_key(|w| w.0);
+        let mut sum = 0.0;
+        for (_, width) in &mut list {
+            sum += *width;
+            *width = sum;
+        }
+        Self(list)
+    }
+
+    /// The sum of those at places before `at`.
+    fn before(&self, at: usize) -> f64 {
+        let count = self.0.partition_point(|w| w.0 < at);
+        let last = count.checked_sub(1).and_then(|i| self.0.get(i));
+        last.map_or(0.0, |w| w.1)
+    }
+}
+
+/// The `white-space` of the boxes around a place in the text.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct AroundPlace {
+    /// That of the innermost box that says it and has text on both sides.
+    pub of_box: Option<WhiteSpace>,
+    /// A box that says it starts or ends here.
+    pub at_an_end: bool,
+}
+
+/// The same from one place where a box that says it starts or ends to the
+/// next.
+#[derive(Copy, Clone, Debug)]
+struct BoxWhiteSpace {
+    at: usize,
+    /// That of the innermost box with text on both sides of `at`.
+    across: Option<WhiteSpace>,
+    /// That of the innermost box after `at`.
+    after: Option<WhiteSpace>,
+}
+
+fn box_white_space(order: &[Ordered]) -> Vec<BoxWhiteSpace> {
+    let mut out: Vec<BoxWhiteSpace> = Vec::new();
+    // The boxes around the last place, each with where it ends.
+    let mut open: Vec<(usize, WhiteSpace)> = Vec::new();
+    let close = |open: &mut Vec<(usize, WhiteSpace)>, out: &mut Vec<BoxWhiteSpace>, to: usize| {
+        while let Some(&(at, _)) = open.last().filter(|o| o.0 <= to) {
+            while open.last().is_some_and(|o| o.0 == at) {
+                open.pop();
+            }
+            let around = open.last().map(|o| o.1);
+            out.push(BoxWhiteSpace {
+                at,
+                across: around,
+                after: around,
+            });
+        }
+    };
+    for b in order {
+        let range = &b.inline.range;
+        let Some(own) = b.inline.white_space.filter(|_| !range.is_empty()) else {
+            continue;
+        };
+        close(&mut open, &mut out, range.start);
+        let around = open.last().map(|o| o.1);
+        match out.last_mut() {
+            Some(last) if last.at == range.start => last.after = Some(own),
+            _ => out.push(BoxWhiteSpace {
+                at: range.start,
+                across: around,
+                after: Some(own),
+            }),
+        }
+        open.push((range.end, own));
+    }
+    close(&mut open, &mut out, usize::MAX);
+    out
+}
+
+/// Where a line can end with padding or a border after its text, sorted and
+/// apart: spaces before that cannot hang (CSS Text 3 §8.2).
+#[derive(Clone, Debug)]
+struct Solid(Vec<RangeInclusive<usize>>);
+
+impl Solid {
+    /// The empty boxes of `order` have their places.
+    fn new(text: &str, order: &[Ordered]) -> Self {
+        let mut places: Vec<RangeInclusive<usize>> = Vec::new();
+        for b in order {
+            let range = &b.inline.range;
+            let is_solid = |e: &InlineEdge| e.border + e.padding != 0.0;
+            let (start, end) = (is_solid(&b.inline.start), is_solid(&b.inline.end));
+            if range.is_empty() {
+                // It has both edges after the text, if it is on that line.
+                if (start || end) && b.first < range.start {
+                    places.push(range.start..=range.start);
                 }
+                continue;
+            }
+            // Its start is after text on the line if that goes on with a space
+            // or a break.
+            let rest = text.get(range.start..).unwrap_or_default();
+            if start && rest.starts_with(char::is_whitespace) {
+                places.push(range.start..=range.start);
+            }
+            if end {
+                let first = match b.inline.decoration_break {
+                    DecorationBreak::Clone => range.start + 1,
+                    DecorationBreak::Slice => range.end,
+                };
+                places.push(first..=range.end);
             }
         }
-        let visible = |range: &Range<usize>| {
-            let after = |at: usize| spaces.partition_point(|s| s.end <= at);
-            let first = spaces
-                .get(after(range.start))
-                .filter(|s| s.start <= range.start)
-                .map_or(range.start, |s| s.end);
-            let last = spaces
-                .get(after(range.end.saturating_sub(1)))
-                .filter(|s| s.start < range.end)
-                .map_or(range.end, |s| s.start);
-            if first < last {
-                (first, last - 1)
-            } else {
-                (range.start, range.start)
+        places.sort_unstable_by_key(|s| *s.start());
+        places.dedup_by(|next, last| {
+            let meets = next.start() <= last.end();
+            if meets && next.end() > last.end() {
+                *last = *last.start()..=*next.end();
             }
-        };
-        let mut order: Vec<Ordered<'b>> = list
-            .iter()
-            .enumerate()
-            .map(|(index, inline)| {
-                let (first_visible, last_visible) = visible(&inline.range);
-                Ordered {
-                    index,
-                    inline,
-                    first_visible,
-                    last_visible,
-                }
-            })
-            .collect();
-        // Stable, so equal ranges keep the caller's order.
-        order.sort_by_key(|b| (b.inline.range.start, Reverse(b.inline.range.end)));
-        check_nesting(&order)?;
+            meets
+        });
+        Self(places)
+    }
 
-        let (mut cuts, mut unshaped, mut sliced) = (Vec::new(), Vec::new(), Vec::new());
+    fn within(&self, places: RangeInclusive<usize>) -> bool {
+        let i = self.0.partition_point(|s| s.end() < places.start());
+        self.0.get(i).is_some_and(|s| s.start() <= places.end())
+    }
+}
+
+impl Boxes {
+    /// `text_white_space` gives that of the character at a byte of `text`.
+    pub fn new(
+        text: &str,
+        list: &[InlineBox],
+        text_white_space: impl Fn(usize) -> WhiteSpace,
+    ) -> Result<Self, Error> {
+        validate(text, list)?;
+        let mut order = nest(list)?;
+        let line_after_text = ends_lines(text, text.len())
+            && list
+                .iter()
+                .any(|b| b.range.start == text.len() && !(b.start.is_empty() && b.end.is_empty()));
+        for i in 0..order.len() {
+            let Some(b) = order.get(i) else { break };
+            let at = b.inline.range.start;
+            if !b.inline.range.is_empty() {
+                continue;
+            }
+            let around = b.parent.and_then(|p| order.get(p));
+            let stays_with = match around {
+                Some(o) if o.inline.range.is_empty() => o.first,
+                Some(o) if o.inline.range.start == at => at,
+                _ if !ends_lines(text, at) => at - 1,
+                _ if at == text.len() && !line_after_text => usize::MAX,
+                _ => at,
+            };
+            if let Some(b) = order.get_mut(i) {
+                (b.first, b.last) = (stays_with, stays_with);
+            }
+        }
+        let solid = Solid::new(text, &order);
+        let white_space = box_white_space(&order);
+        let spaces = match list.is_empty() {
+            true => Spaces::default(),
+            false => Spaces::new(text, text_white_space, &solid),
+        };
+        for b in &mut order {
+            if !b.inline.range.is_empty() {
+                (b.first, b.last) = spaces.edges(&b.inline.range);
+            }
+        }
+        // A box is on every line that a box inside it is on.
+        for i in (0..order.len()).rev() {
+            let Some(&Ordered {
+                parent: Some(parent),
+                first,
+                last,
+                ..
+            }) = order.get(i)
+            else {
+                continue;
+            };
+            if first == usize::MAX {
+                continue;
+            }
+            if let Some(parent) = order.get_mut(parent) {
+                parent.first = parent.first.min(first);
+                parent.last = parent.last.max(last);
+            }
+        }
+
+        let (mut cuts, mut apart) = (Vec::new(), Vec::new());
+        let (mut unshaped, mut sliced) = (Vec::new(), Vec::new());
         let (mut starts, mut ends) = (Vec::new(), Vec::new());
         for b in &order {
             let InlineBox {
                 range, start, end, ..
-            } = b.inline;
+            } = &b.inline;
             for (edge, at) in [(start, range.start), (end, range.end)] {
                 cuts.push(at);
                 if !edge.is_empty() {
                     unshaped.push(at);
                 }
-            }
-            match b.inline.decoration_break {
-                DecorationBreak::Slice => {
-                    sliced.push((b.first_visible, start.width()));
-                    sliced.push((b.last_visible, end.width()));
+                if !(edge.is_empty() && range.is_empty()) {
+                    apart.push(at);
                 }
+            }
+            let (start, end) = (f64::from(start.width()), f64::from(end.width()));
+            match b.inline.decoration_break {
+                DecorationBreak::Slice => sliced.extend([(b.first, start), (b.last, end)]),
                 DecorationBreak::Clone => {
-                    let width = f64::from(start.width()) + f64::from(end.width());
-                    starts.push((range.start, width));
-                    ends.push((range.end, width));
+                    starts.push((b.first, start + end));
+                    ends.push((b.end(), start + end));
                 }
             }
         }
-        cuts.sort_unstable();
-        cuts.dedup();
-        unshaped.sort_unstable();
-        unshaped.dedup();
-        sliced.sort_by_key(|s| s.0);
-        ends.sort_by_key(|e| e.0);
-        for list in [&mut starts, &mut ends] {
-            let mut sum = 0.0;
-            for (_, width) in list {
-                sum += *width;
-                *width = sum;
-            }
+        for cuts in [&mut cuts, &mut apart, &mut unshaped] {
+            cuts.sort_unstable();
+            cuts.dedup();
         }
         Ok(Self {
             order,
             cuts,
+            apart,
+            solid,
+            white_space,
+            line_after_text,
             unshaped,
-            sliced,
-            cloned_starts: starts,
-            cloned_ends: ends,
+            sliced: Widths::new(sliced),
+            cloned_starts: Widths::new(starts),
+            cloned_ends: Widths::new(ends),
         })
     }
 
-    /// The width of the edges that repeat on every line, on a line showing
-    /// the text from byte `a` to byte `b`.
-    pub fn cloned_width(&self, a: usize, b: usize) -> f32 {
-        if a >= b || self.cloned_starts.is_empty() {
+    /// The width of the edges on `line`, the text of a line with the spaces
+    /// and the break that end it.
+    pub fn width_on(&self, line: &Range<usize>) -> f64 {
+        if line.is_empty() || self.order.is_empty() {
             return 0.0;
         }
-        // The boxes that start before `b`, without those that end by `a`.
-        let sum = |list: &[(usize, f64)], n: usize| {
-            n.checked_sub(1)
-                .and_then(|i| list.get(i))
-                .map_or(0.0, |e| e.1)
-        };
-        let started = self.cloned_starts.partition_point(|s| s.0 < b);
-        let ended = self.cloned_ends.partition_point(|e| e.0 <= a);
-        (sum(&self.cloned_starts, started) - sum(&self.cloned_ends, ended)) as f32
+        // Those on every line: of the boxes that start before the line's end,
+        // without those that end by its start.
+        self.sliced.before(line.end) - self.sliced.before(line.start)
+            + self.cloned_starts.before(line.end)
+            - self.cloned_ends.before(line.start + 1)
+    }
+
+    /// Where boxes start in `range`, in order.
+    pub fn starts_in(&self, range: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+        let first = (self.order).partition_point(|b| b.inline.range.start < range.start);
+        let boxes = self.order.get(first..).unwrap_or_default().iter();
+        boxes
+            .map(|b| b.inline.range.start)
+            .take_while(move |&start| start < range.end)
+    }
+
+    /// Whether a box that starts at `at` with an edge has text from `text` on.
+    pub fn edge_before(&self, at: usize, text: usize) -> bool {
+        let first = (self.order).partition_point(|b| b.inline.range.start < at);
+        let mut boxes = (self.order.get(first..).unwrap_or_default().iter())
+            .map(|b| &b.inline)
+            .take_while(|b| b.range.start == at);
+        boxes.any(|b| {
+            let cloned = b.decoration_break == DecorationBreak::Clone && !b.end.is_empty();
+            text < b.range.end && (cloned || !b.start.is_empty())
+        })
+    }
+
+    /// The boxes on `line`, the text of a line with the spaces and the break
+    /// that end it, outer before inner.
+    pub fn on(&self, line: &Range<usize>) -> Vec<&Ordered> {
+        if line.is_empty() {
+            return Vec::new();
+        }
+        // Of those that start before the line, only the last and the ones
+        // around it can go on into it.
+        let started = self
+            .order
+            .partition_point(|b| b.inline.range.start < line.start);
+        let innermost = started.checked_sub(1).and_then(|i| self.order.get(i));
+        let mut on: Vec<&Ordered> =
+            core::iter::successors(innermost, |b| b.parent.and_then(|i| self.order.get(i)))
+                .filter(|b| b.is_on(line))
+                .collect();
+        on.reverse();
+        on.extend(
+            self.order
+                .get(started..)
+                .unwrap_or_default()
+                .iter()
+                // An empty box at the end can stay with the text before it.
+                .take_while(|b| b.inline.range.start <= line.end)
+                .filter(|b| b.is_on(line)),
+        );
+        on
     }
 
     /// The cuts strictly inside `range`.
     pub fn cuts_in(&self, range: &Range<usize>) -> &[usize] {
         inside(&self.cuts, range)
+    }
+
+    /// Some box says its `white-space`.
+    pub fn have_white_space(&self) -> bool {
+        !self.white_space.is_empty()
+    }
+
+    /// The `white-space` of the boxes around the place `pos`.
+    pub fn white_space_at(&self, pos: usize) -> AroundPlace {
+        let i = self.white_space.partition_point(|w| w.at <= pos);
+        match i.checked_sub(1).and_then(|i| self.white_space.get(i)) {
+            Some(w) if w.at == pos => AroundPlace {
+                of_box: w.across,
+                at_an_end: true,
+            },
+            w => AroundPlace {
+                of_box: w.and_then(|w| w.after),
+                at_an_end: false,
+            },
+        }
+    }
+
+    /// Whether a line can have the padding or the border of a box at one of
+    /// `places`.
+    pub fn is_solid(&self, places: RangeInclusive<usize>) -> bool {
+        self.solid.within(places)
+    }
+
+    /// The cuts strictly inside `range` that no cluster may cross.
+    pub fn apart_in(&self, range: &Range<usize>) -> &[usize] {
+        inside(&self.apart, range)
     }
 
     /// The cuts strictly inside `range` that text does not shape across.
@@ -333,36 +624,84 @@ fn inside<'c>(cuts: &'c [usize], range: &Range<usize>) -> &'c [usize] {
     cuts.get(first..last).unwrap_or_default()
 }
 
-/// The boxes on each line, for lines visited top to bottom.
-pub(crate) struct Sweep<'o, 'b> {
-    rest: &'o [Ordered<'b>],
-    open: Vec<&'o Ordered<'b>>,
+/// Where a text has spaces and hard breaks, to find each box's visible ends
+/// without a scan of its text: nested boxes may share long stretches.
+#[derive(Default)]
+struct Spaces {
+    /// The stretches of spaces and hard breaks, without the spaces that are
+    /// kept: those are visible.
+    stretches: Vec<Range<usize>>,
+    /// The hard breaks: the last character of each.
+    breaks: Vec<usize>,
 }
 
-impl<'o, 'b> Sweep<'o, 'b> {
-    pub fn new(boxes: &'o Boxes<'b>) -> Self {
-        Self {
-            rest: &boxes.order,
-            open: Vec::new(),
+impl Spaces {
+    fn new(text: &str, white_space: impl Fn(usize) -> WhiteSpace, solid: &Solid) -> Self {
+        let (mut stretches, mut breaks) = (Vec::<Range<usize>>::new(), Vec::new());
+        // Where the white space that a character is in ends.
+        let mut white_end = 0;
+        for (i, c) in text.char_indices().filter(|(_, c)| c.is_whitespace()) {
+            let end = i + c.len_utf8();
+            if end > white_end {
+                let rest = text.get(end..).unwrap_or_default();
+                let visible = |c: char| !c.is_whitespace() || c == NO_BREAK_SPACE;
+                white_end = end + rest.find(visible).unwrap_or(rest.len());
+            }
+            if is_hard_break(c) {
+                if !(c == '\r' && text.get(end..).is_some_and(starts_with_lf)) {
+                    breaks.push(i);
+                }
+            } else {
+                let kept = match white_space(i) {
+                    _ if c == NO_BREAK_SPACE => true,
+                    WhiteSpace::Pre | WhiteSpace::BreakSpaces => true,
+                    WhiteSpace::PreWrap => solid.within(end..=white_end),
+                    WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine => false,
+                };
+                if kept {
+                    continue;
+                }
+            }
+            match stretches.last_mut() {
+                Some(last) if last.end == i => last.end = end,
+                _ => stretches.push(i..end),
+            }
         }
+        Self { stretches, breaks }
     }
 
-    /// The boxes with some of `content`, outer before inner. `content` must
-    /// not start before the last one.
-    pub fn on(&mut self, content: &Range<usize>) -> &[&'o Ordered<'b>] {
-        self.open.retain(|b| b.inline.range.end > content.start);
-        if content.is_empty() {
-            return &[];
-        }
-        let n = self
-            .rest
-            .partition_point(|b| b.inline.range.start < content.end);
-        let (new, rest) = self.rest.split_at(n);
-        self.rest = rest;
-        self.open
-            .extend(new.iter().filter(|b| b.inline.range.end > content.start));
-        &self.open
+    /// A byte of the characters that the start and the end edge of a box over
+    /// `range` stay with. The first is on the line that the box starts on, also
+    /// if it is a space that line ends with, as in Chrome.
+    fn edges(&self, range: &Range<usize>) -> (usize, usize) {
+        let stretch = |at: usize| {
+            let i = self.stretches.partition_point(|s| s.end <= at);
+            self.stretches.get(i).filter(|s| s.start <= at)
+        };
+        let breaks_from = |at: usize| {
+            let i = self.breaks.partition_point(|&b| b < at);
+            self.breaks.get(i..).unwrap_or_default()
+        };
+        let end = range.end.saturating_sub(1);
+        let last = stretch(end).map_or(end, |s| {
+            let from = s.start.max(range.start);
+            let breaks = breaks_from(from);
+            let count = breaks.partition_point(|&b| b < range.end);
+            // Text before the stretch has the first break on its line. The
+            // others end lines with nothing else of the box.
+            let text_before = s.start > range.start;
+            match count.checked_sub(1).and_then(|i| breaks.get(i)) {
+                Some(&b) if count > 1 || !text_before => b,
+                _ if text_before => s.start - 1,
+                _ => range.start,
+            }
+        });
+        (range.start, last)
     }
+}
+
+fn starts_with_lf(text: &str) -> bool {
+    text.starts_with('\n')
 }
 
 fn validate(text: &str, list: &[InlineBox]) -> Result<(), Error> {
@@ -370,8 +709,6 @@ fn validate(text: &str, list: &[InlineBox]) -> Result<(), Error> {
         let range = &b.range;
         let problem = if range.start > range.end || range.end > text.len() {
             BoxProblem::OutOfRange
-        } else if range.is_empty() {
-            BoxProblem::Empty
         } else if !(text.is_char_boundary(range.start) && text.is_char_boundary(range.end)) {
             BoxProblem::NotCharBoundary
         } else if !(b.start.is_valid() && b.end.is_valid()) {
@@ -384,28 +721,96 @@ fn validate(text: &str, list: &[InlineBox]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Each box, in order, is inside or after every box before it.
-fn check_nesting(order: &[Ordered<'_>]) -> Result<(), Error> {
-    let mut open: Vec<&Ordered<'_>> = Vec::new();
-    for b in order {
-        let range = &b.inline.range;
-        while open
-            .last()
-            .is_some_and(|o| o.inline.range.end <= range.start)
-        {
-            open.pop();
-        }
-        if let Some(outer) = open.last()
-            && outer.inline.range.end < range.end
-        {
-            return Err(Error::InvalidBox {
-                index: b.index,
-                problem: BoxProblem::PartialOverlap { other: outer.index },
-            });
-        }
-        open.push(b);
+/// `at` is the start of the text, or after a hard break.
+fn ends_lines(text: &str, at: usize) -> bool {
+    let (before, after) = (text.get(..at), text.get(at..));
+    match before.and_then(|t| t.chars().next_back()) {
+        None => true,
+        Some('\r') => !after.is_some_and(starts_with_lf),
+        Some(c) => is_hard_break(c),
     }
-    Ok(())
+}
+
+/// The boxes of `list`, outer before inner and in the order they start, each
+/// with the one around it. A box must be inside or after every box that starts
+/// before it.
+fn nest(list: &[InlineBox]) -> Result<Vec<Ordered>, Error> {
+    // By where they start. An empty box is after those that end there and
+    // before those that start there. Stable, so equal ranges keep the
+    // caller's order.
+    let mut sorted: Vec<usize> = (0..list.len()).collect();
+    sorted.sort_by_key(|&i| {
+        let range = list.get(i).map_or(0..0, |b| b.range.clone());
+        (range.start, !range.is_empty(), Reverse(range.end))
+    });
+    let mut parents: Vec<Option<usize>> = vec![None; list.len()];
+    let around = |parents: &[Option<usize>], i: usize| parents.get(i).copied().flatten();
+    let mut last: Option<usize> = None;
+    for &i in &sorted {
+        let Some(b) = list.get(i) else { continue };
+        let range = &b.range;
+        while let Some(o) = last
+            && list.get(o).is_some_and(|o| o.range.end <= range.start)
+        {
+            last = around(&parents, o);
+        }
+        let fail = |problem| Err(Error::InvalidBox { index: i, problem });
+        let mut parent = last;
+        if range.is_empty() {
+            if let Some(other) = b.inside {
+                // It touches the other's end, or the other is around it.
+                let ok = list.get(other).is_some_and(|o| {
+                    let touches = o.range.start == range.start || o.range.end == range.start;
+                    match o.range.is_empty() {
+                        true => touches && other < i,
+                        false => touches || last == Some(other),
+                    }
+                });
+                if !ok {
+                    return fail(BoxProblem::NotInside { other });
+                }
+                parent = Some(other);
+            }
+        } else {
+            if let Some(other) = last
+                && list.get(other).is_some_and(|o| o.range.end < range.end)
+            {
+                return fail(BoxProblem::PartialOverlap { other });
+            }
+            last = Some(i);
+        }
+        if let Some(slot) = parents.get_mut(i) {
+            *slot = parent;
+        }
+    }
+
+    // Each box with those inside it after it, in order.
+    let mut held: Vec<Vec<usize>> = vec![Vec::new(); list.len()];
+    let mut next = Vec::new();
+    for &i in sorted.iter().rev() {
+        match around(&parents, i).and_then(|p| held.get_mut(p)) {
+            Some(held) => held.push(i),
+            None => next.push(i),
+        }
+    }
+    let mut places = vec![0; list.len()];
+    let mut order = Vec::with_capacity(list.len());
+    while let Some(i) = next.pop() {
+        let Some(inline) = list.get(i) else { continue };
+        if let Some(slot) = places.get_mut(i) {
+            *slot = order.len();
+        }
+        order.push(Ordered {
+            index: i,
+            inline: inline.clone(),
+            place: order.len(),
+            parent: around(&parents, i).and_then(|p| places.get(p).copied()),
+            first: 0,
+            last: 0,
+        });
+        next.append(held.get_mut(i).unwrap_or(&mut Vec::new()));
+    }
+    Ok(order)
 }
 
 #[cfg(test)]
@@ -420,7 +825,7 @@ mod tests {
     #[test]
     fn boxes_sort_outer_first_and_keep_equal_ones_in_order() {
         let list = [2..4, 0..6, 2..5, 2..5, 5..6].map(InlineBox::new);
-        let boxes = Boxes::new("abcdef", &list).unwrap();
+        let boxes = Boxes::new("abcdef", &list, |_| WhiteSpace::Normal).unwrap();
         let order: Vec<usize> = boxes.order.iter().map(|b| b.index).collect();
         assert_eq!(order, [1, 2, 3, 0, 4]);
         assert_eq!(boxes.cuts, [0, 2, 4, 5, 6]);
@@ -437,7 +842,7 @@ mod tests {
         ] {
             let list: Vec<InlineBox> = list.into_iter().map(InlineBox::new).collect();
             assert_eq!(
-                Boxes::new("abcdef", &list).err(),
+                Boxes::new("abcdef", &list, |_| WhiteSpace::Normal).err(),
                 Some(Error::InvalidBox {
                     index,
                     problem: BoxProblem::PartialOverlap { other }
@@ -447,22 +852,160 @@ mod tests {
     }
 
     #[test]
-    fn edges_stay_with_visible_characters() {
+    fn edges_stay_with_the_first_and_the_last_visible_character() {
         let anchors = |text: &str, range| {
             let list = [InlineBox::new(range)];
-            let boxes = Boxes::new(text, &list).unwrap();
+            let boxes = Boxes::new(text, &list, |_| WhiteSpace::Normal).unwrap();
             let b = &boxes.order[0];
-            (b.first_visible, b.last_visible)
+            (b.first, b.last)
         };
-        assert_eq!(anchors(" ab ", 0..4), (1, 2));
+        assert_eq!(anchors(" ab ", 0..4), (0, 2));
         assert_eq!(anchors("ab", 0..2), (0, 1));
-        assert_eq!(anchors("a  b", 1..4), (3, 3));
+        assert_eq!(anchors("a  b", 1..4), (1, 3));
         assert_eq!(anchors("a  b", 0..2), (0, 0));
         // Only white space, all of a stretch or part of one.
         assert_eq!(anchors("a   b", 1..4), (1, 1));
         assert_eq!(anchors("a   b", 2..3), (2, 2));
         // The last byte of a longer character.
         assert_eq!(anchors("é ", 0..3), (0, 1));
+        // A break is on the line of the text before it, if that is in the
+        // box, or else counts on its own.
+        assert_eq!(anchors("\nab", 0..3), (0, 2));
+        assert_eq!(anchors("ab\n", 0..3), (0, 1));
+        assert_eq!(anchors("a\nb", 1..2), (1, 1));
+        assert_eq!(anchors("a\n\n", 0..3), (0, 2));
+        assert_eq!(anchors("a \n b", 1..4), (1, 2));
+        assert_eq!(anchors("\r\na\r\n", 0..5), (0, 2));
+        assert_eq!(anchors("a\r\n", 1..2), (1, 1));
+    }
+
+    #[test]
+    fn empty_boxes_stay_with_the_text_before() {
+        let anchor = |text: &str, list: &[InlineBox]| {
+            let boxes = Boxes::new(text, list, |_| WhiteSpace::Normal).unwrap();
+            let last = boxes.order.iter().find(|b| b.index == list.len() - 1);
+            last.map(|b| (b.first, b.last)).unwrap()
+        };
+        let empty = |at: usize| wide(at..at, 1.0);
+        assert_eq!(anchor("ab", &[empty(0)]), (0, 0));
+        assert_eq!(anchor("ab", &[empty(1)]), (0, 0));
+        assert_eq!(anchor("a b", &[empty(2)]), (1, 1));
+        // After a hard break, with what follows; not inside CR LF.
+        assert_eq!(anchor("a\nb", &[empty(2)]), (2, 2));
+        assert_eq!(anchor("a\r\nb", &[empty(2)]), (1, 1));
+        assert_eq!(anchor("a\r\nb", &[empty(3)]), (3, 3));
+        // At the start of the box it is in, and outside it.
+        assert_eq!(
+            anchor("a b", &[wide(2..3, 1.0), empty(2).inside(0)]),
+            (2, 2)
+        );
+        assert_eq!(anchor("a b", &[wide(2..3, 1.0), empty(2)]), (1, 1));
+        assert_eq!(anchor("a b", &[empty(2), empty(2).inside(0)]), (1, 1));
+        // A line after the text, only for edges.
+        assert!(
+            Boxes::new("", &[empty(0)], |_| WhiteSpace::Normal)
+                .unwrap()
+                .line_after_text
+        );
+        assert!(
+            Boxes::new("a\n", &[empty(2)], |_| WhiteSpace::Normal)
+                .unwrap()
+                .line_after_text
+        );
+        assert!(
+            !Boxes::new("a", &[empty(1)], |_| WhiteSpace::Normal)
+                .unwrap()
+                .line_after_text
+        );
+        let bare = [InlineBox::new(2..2)];
+        let boxes = Boxes::new("a\n", &bare, |_| WhiteSpace::Normal).unwrap();
+        assert!(!boxes.line_after_text);
+        assert!(boxes.on(&(0..2)).is_empty());
+    }
+
+    #[test]
+    fn edges_stay_with_spaces_that_are_kept() {
+        let anchors = |text: &str, range, white_space, around: &[InlineBox]| {
+            let list = [&[InlineBox::new(range)][..], around].concat();
+            let boxes = Boxes::new(text, &list, |_| white_space).unwrap();
+            let b = boxes.order.iter().find(|b| b.index == 0).unwrap();
+            (b.first, b.last)
+        };
+        for white_space in [WhiteSpace::Pre, WhiteSpace::BreakSpaces] {
+            assert_eq!(anchors(" ab ", 0..4, white_space, &[]), (0, 3));
+        }
+        let of = |text: &str, range, around: &[InlineBox]| {
+            anchors(text, range, WhiteSpace::PreWrap, around)
+        };
+        assert_eq!(of("a b", 1..3, &[]), (1, 2));
+        assert_eq!(of("ab  c", 0..4, &[]), (0, 1));
+        // The padding of another box is after the spaces, so they show.
+        let clone = wide(0..3, 1.0).decoration_break(DecorationBreak::Clone);
+        assert_eq!(of("a b", 1..3, &[clone]), (1, 2));
+        assert_eq!(of("a b", 1..3, &[wide(0..3, 1.0)]), (1, 2));
+        assert_eq!(of("a  b", 1..4, &[wide(2..2, 1.0)]), (1, 3));
+    }
+
+    #[test]
+    fn empty_boxes_sort_between_their_neighbours() {
+        let empty = |at: usize| InlineBox::new(at..at);
+        let order = |list: &[InlineBox]| -> Vec<(usize, Option<usize>)> {
+            let boxes = Boxes::new("abcdef", list, |_| WhiteSpace::Normal).unwrap();
+            let index = |p: usize| boxes.order[p].index;
+            let of = |b: &Ordered| (b.index, b.parent.map(index));
+            boxes.order.iter().map(of).collect()
+        };
+        // Outside both, in the first, in the second, and in a box inside.
+        let two = [InlineBox::new(0..3), InlineBox::new(3..6)];
+        let with = |b: InlineBox| order(&[two[0].clone(), two[1].clone(), b]);
+        assert_eq!(with(empty(3)), [(0, None), (2, None), (1, None)]);
+        assert_eq!(
+            with(empty(3).inside(0)),
+            [(0, None), (2, Some(0)), (1, None)]
+        );
+        assert_eq!(
+            with(empty(3).inside(1)),
+            [(0, None), (1, None), (2, Some(1))]
+        );
+        assert_eq!(with(empty(1)), [(0, None), (2, Some(0)), (1, None)]);
+        // In each other, and in the order of the list.
+        assert_eq!(
+            order(&[empty(1), empty(1), empty(1).inside(0)]),
+            [(0, None), (2, Some(0)), (1, None)]
+        );
+    }
+
+    #[test]
+    fn the_innermost_box_around_a_place_has_its_white_space() {
+        use WhiteSpace::{NoWrap, Normal, Pre};
+        let set = |range, ws| InlineBox::new(range).white_space(ws);
+        let of = |list: &[InlineBox]| -> Vec<(Option<WhiteSpace>, bool)> {
+            let boxes = Boxes::new("abcdefgh", list, |_| Normal).unwrap();
+            let at = |p| boxes.white_space_at(p);
+            (0..=8).map(at).map(|w| (w.of_box, w.at_an_end)).collect()
+        };
+        // Two that touch inside another, one ending with it, and one that
+        // says nothing.
+        let list = [set(1..7, NoWrap), set(2..4, Pre), set(4..7, Normal)];
+        let want = [
+            (None, false),
+            (None, true),
+            (Some(NoWrap), true),
+            (Some(Pre), false),
+            (Some(NoWrap), true),
+            (Some(Normal), false),
+            (Some(Normal), false),
+            (None, true),
+            (None, false),
+        ];
+        assert_eq!(of(&list), want);
+        let bare = [&list[..], &[InlineBox::new(2..3)]].concat();
+        assert_eq!(of(&bare), want);
+        assert!(
+            of(&[InlineBox::new(0..8)])
+                .iter()
+                .all(|w| *w == (None, false))
+        );
     }
 
     #[test]
@@ -473,7 +1016,7 @@ mod tests {
             wide(3..4, 100.0).decoration_break(DecorationBreak::Clone),
             wide(0..9, 1000.0),
         ];
-        let boxes = Boxes::new("abcdefghijk", &list).unwrap();
+        let boxes = Boxes::new("abcdefghijk", &list, |_| WhiteSpace::Normal).unwrap();
         for (a, b, width) in [
             (0, 11, 222.0),
             (0, 3, 2.0),
@@ -483,22 +1026,26 @@ mod tests {
             (9, 11, 0.0),
             (4, 4, 0.0),
         ] {
-            assert_eq!(boxes.cloned_width(a, b), width, "{a}..{b}");
+            // Those of the sliced one are at bytes 0 and 8.
+            let once = [0, 8].iter().filter(|e| (a..b).contains(*e)).count();
+            let all = width + 1000.0 * once as f64;
+            assert_eq!(boxes.width_on(&(a..b)), all, "{a}..{b}");
         }
     }
 
     #[test]
-    fn sweep_gives_each_lines_boxes() {
+    fn any_line_finds_its_boxes() {
         let list = [0..9, 1..3, 4..8, 5..6].map(InlineBox::new);
-        let boxes = Boxes::new("abcdefghijk", &list).unwrap();
-        let mut sweep = Sweep::new(&boxes);
-        let mut on =
-            |r: Range<usize>| -> Vec<usize> { sweep.on(&r).iter().map(|b| b.index).collect() };
+        let boxes = Boxes::new("abcdefghijk", &list, |_| WhiteSpace::Normal).unwrap();
+        let on = |r: Range<usize>| -> Vec<usize> { boxes.on(&r).iter().map(|b| b.index).collect() };
         assert_eq!(on(0..2), [0, 1]);
         assert_eq!(on(2..2), [0usize; 0]);
         assert_eq!(on(3..5), [0, 2]);
         assert_eq!(on(5..7), [0, 2, 3]);
         assert_eq!(on(7..11), [0, 2]);
         assert_eq!(on(10..11), [0usize; 0]);
+        // In any order.
+        assert_eq!(on(2..6), [0, 1, 2, 3]);
+        assert_eq!(on(3..4), [0]);
     }
 }

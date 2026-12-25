@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "alloc-no-stdlib"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
-
-[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -19,15 +13,6 @@ name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
-
-[[package]]
-name = "brotli-decompressor"
-version = "6.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50986a054f56ca3e15382f3c09abee2bf494c00311b238daae118a06bc1c15f1"
-dependencies = [
- "alloc-no-stdlib",
-]
 
 [[package]]
 name = "bytemuck"
@@ -285,16 +270,13 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "otf-compress"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fd6ebd219587a8678e7c9bc25e2bba2c26162bdb92cbdd0e853129c9bacd965"
-dependencies = [
- "brotli-decompressor",
-]
+checksum = "b30e24eadf8e9f33c6dfcb34ae77ea1e7581cf4926b737c26c7c1c9c9bcd8baf"
 
 [[package]]
 name = "otf-fonts-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "read-fonts",
  "skrifa",
@@ -315,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-layout"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "icu_locale_core",
  "icu_properties",
@@ -326,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-shape"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "harfrust",
  "icu_properties",
@@ -338,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-subset"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "otf-fonts-core",
  "read-fonts",
@@ -347,14 +329,14 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-system"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "otf-fonts-core",
 ]
 
 [[package]]
 name = "otf-fonts-woff"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "otf-compress",
 ]

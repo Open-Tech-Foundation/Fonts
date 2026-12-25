@@ -1,12 +1,15 @@
 //! Lay out hostile text with hostile options across the committed fonts.
 //! The first four bytes pick the width, alignment, line height, limits and
 //! language; the rest is the text. Lines must always tile the text in order.
+//!
+//! An input reaches the target if its text wraps.
 #![no_main]
 
 use std::sync::{Arc, OnceLock};
 
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_core::{Font, Variations};
+use otf_fonts_fuzz::{record, wraps};
 use otf_fonts_layout::{Align, LayoutOptions, LineHeight, layout};
 use otf_fonts_shape::Shaper;
 
@@ -29,8 +32,12 @@ fn stack() -> &'static [Shaper] {
 }
 
 fuzz_target!(|data: &[u8]| {
+    record(run(data));
+});
+
+fn run(data: &[u8]) -> bool {
     let Some((head, rest)) = data.split_first_chunk::<4>() else {
-        return;
+        return false;
     };
     // Bound the work: layout is linear, but a fuzzer run should stay short.
     let text = String::from_utf8_lossy(&rest[..rest.len().min(4096)]);
@@ -58,7 +65,14 @@ fuzz_target!(|data: &[u8]| {
     if head[3] & 2 != 0 {
         options = options.no_wrap("...");
     }
-    options.overflow_wrap = head[3] & 4 == 0;
+    if head[3] & 2 == 0 {
+        options.white_space = otf_fonts_fuzz::white_space(head[2] ^ head[1]);
+    }
+    options.overflow_wrap = match (head[3] & 4 == 0, head[3] & 0x80 == 0) {
+        (false, _) => otf_fonts_layout::OverflowWrap::Normal,
+        (true, true) => otf_fonts_layout::OverflowWrap::Anywhere,
+        (true, false) => otf_fonts_layout::OverflowWrap::BreakWord,
+    };
     options.word_break = match (head[3] >> 3) % 3 {
         0 => otf_fonts_layout::WordBreak::Normal,
         1 => otf_fonts_layout::WordBreak::BreakAll,
@@ -70,17 +84,22 @@ fuzz_target!(|data: &[u8]| {
         2 => Some("tr".to_owned()),
         _ => Some("not a language!".to_owned()),
     };
+    options.whole_pixels = otf_fonts_fuzz::whole_pixels(head[2]);
     let Ok(block) = layout(stack(), &text, &options) else {
-        return;
+        return false;
     };
     let mut at = 0;
     for line in &block.lines {
         assert_eq!(line.range.start, at, "lines must tile the text");
         assert!(line.content.end <= line.range.end);
         at = line.range.end;
+        if options.whole_pixels {
+            assert!(line.ascent.fract() == 0.0 && line.descent.fract() == 0.0);
+        }
     }
     if !block.truncated {
         assert_eq!(at, text.len());
     }
     assert!(block.height.is_finite() && block.width.is_finite());
-});
+    wraps(&text, &block)
+}

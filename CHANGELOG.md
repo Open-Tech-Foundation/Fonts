@@ -8,6 +8,166 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+### Added
+- **otf-fonts-layout:** `Style::white_space`, `word_break`, `overflow_wrap`
+  and `word_spacing` differ by span, as these CSS properties do inside a
+  paragraph (CSS Text 3 §3, §5 and §7.1, D40). A span that sets none of the
+  first three takes the base style's, then those of `LayoutOptions`. None of
+  them keeps spans from shaping together. After a space, the `white-space` of
+  the space decides whether a line can wrap; between two other characters,
+  that of the nearest element that holds both (§5.1), which
+  `InlineBox::white_space` tells. For `word_break` and `overflow_wrap`, which
+  CSS leaves open there, the text before decides, as in Chrome.
+- **otf-fonts-layout:** `Paragraph` prepares what `layout_spans` takes once
+  (bidi levels, break opportunities, shaping), and `Paragraph::line` lays
+  out one line at a time from any place in the text, each in its own width
+  (`LineOptions`), for text beside floats (D40). A line can be tried in one
+  width and again in another. It is broken, reordered, aligned, justified
+  and given its boxes, height and, if it is the last there is room for,
+  ellipsis as in `layout_spans`; `LineLayout` has it with where the next
+  line starts. Its glyphs come from the paragraph's; it is shaped again
+  only if it starts or ends where a break changes the shaping. A paragraph
+  can be shared across threads.
+- **otf-fonts-layout:** `Paragraph::min_content_width` and
+  `Paragraph::max_content_width` (CSS min-content and max-content): the
+  widest piece that no line break divides, and the widest line between hard
+  breaks, with the edges of inline boxes and the indent. As in CSS, breaks
+  inside words count in the first with `OverflowWrap::Anywhere`, not with
+  `BreakWord`. Where something of negative width or a negative indent
+  takes a line back, the first is as far as the text reaches at width 0, and
+  the second is no less: both are 50 for objects of 50 and -60 (D40).
+- **otf-fonts-layout:** `LayoutOptions::indent` (CSS `text-indent`) puts
+  space before the first line of the text.
+- **otf-fonts-layout:** `WhiteSpace` says what happens to spaces at the end
+  of a line, as CSS `white-space` does (CSS Text 3 §3 and §4.1.3, D40).
+  Under `Pre` and `BreakSpaces` they are kept and take up room, in the line
+  and in the content widths, and under `BreakSpaces` a line can break after
+  each. Under `PreWrap` they hang: where a line wraps they stick out of it,
+  without counting in its width, but are in `Line::content` and in the inline
+  boxes around them. Before a hard break or the end of the text they take the
+  room there is.
+  `Normal`, the default, lays out as before.
+- **otf-fonts-layout:** an `InlineBox` may have an empty range, for a padded
+  `<span></span>`: it takes the room of its edges, and no line breaks between
+  it and the text before it (CSS 2.1 §9.4.2, CSS Text 3 §5.1, D40).
+  `InlineBox::inside` puts one at the start or the end of another box inside
+  that box. After a hard break at the end of the text, and in empty text, an
+  empty box with edges has a line of its own.
+- **otf-fonts-layout:** `Error::InvalidPosition`, for a line asked for past
+  the end of the text or inside a character.
+- **otf-fonts-shape:** `ShapedParagraph` shapes a paragraph once and gives
+  its lines as `shape_segments` would, shaping again only those cut where
+  shaping is not safe to break (D40).
+- **otf-fonts:** re-exports `Paragraph`, `LineOptions`, `LineLayout`,
+  `OverflowWrap`, `WhiteSpace` and `ShapedParagraph`.
+- **otf-fonts-layout:** `LayoutOptions::whole_pixels` rounds each font's
+  ascent, descent and line gap to whole pixels, and the space above the text
+  down to one, so that lines are as high as in Chrome and their baselines are
+  where Chrome has them (D40). It is off by default.
+- **otf-fonts-layout, otf-fonts:** `WholePixelMetrics` gives those numbers for
+  a font at a size: its ascent, descent and line gap, and the space above and
+  below for a `LineHeight` (D40).
+- Every fuzz target reports how many inputs reach what it tests, and
+  `scripts/fuzz.sh` fails one under 20% or without a report (D40).
+
+### Changed
+All of these are in **otf-fonts-layout**, and in **otf-fonts**, which
+re-exports it. The release that has them must be 0.10.0.
+
+Breaking, as code that uses them no longer compiles:
+- **(breaking)** `LayoutOptions::wrap`, a `bool`, is now `white_space`, a
+  `WhiteSpace`. Write `WhiteSpace::Normal` for `true` and `WhiteSpace::NoWrap`
+  for `false`. The `no_wrap` method is as it was.
+- **(breaking)** `LayoutOptions::overflow_wrap` is an `OverflowWrap` instead
+  of a `bool`, with the values of CSS Text 3 (D40). Write `Normal` for
+  `false`, and `Anywhere` or `BreakWord` for `true`: both break lines as
+  `true` did, and only `Anywhere` makes `min_content_width` smaller. The
+  default, `Anywhere`, lays out as before. There is a builder method of the
+  same name.
+- **(breaking)** `BoxProblem::Empty` is gone. Remove it where you match on it,
+  and any code that drops empty boxes: they are laid out now.
+
+Code still compiles, but may need a change to lay out right:
+- `InlineBox::white_space` is new. Set it on the box of every element with a
+  `white-space` of its own. Spans do not tell which element holds both sides
+  of a place between two of them; without it, spans that agree decide there,
+  and otherwise the paragraph.
+- `InlineBox::inside(index)` is new. An empty box at the start or end of
+  another box is outside it unless you call this with that box's index in the
+  list. `BoxProblem::NotInside` is the error if it is not at that box.
+- `Atom::width` may be negative. Pass an object's width with its margins as it
+  is, without a floor of 0. `SpanProblem::InvalidAtom` no longer reports it.
+- `Line::content` can start after `Line::range` (see below). Take the text that
+  shows from `content`.
+- `Style::white_space`, `word_break`, `overflow_wrap` and `word_spacing` are
+  new. Until you set them, every span has the paragraph's. A `word_spacing`
+  that is not finite is `SpanProblem::InvalidWordSpacing`.
+
+The same input can give other lines than in 0.9.1 (see Fixed for why):
+- A right-to-left line that is too wide has a negative `x`.
+- A line can hold less text, where it overflowed before.
+- `Line::boxes` has pieces of boxes on empty lines and on lines of only
+  spaces.
+- What follows a word too wide for its line stays with it if a negative margin
+  there brings the line back into its width.
+- A box that starts with the space a line wraps at, and whose start edge has no
+  room there, starts on the next line without that space. The first of the two
+  lines ends before the space, and `Line::content` of the second starts after
+  it: later than `Line::range`, which it never did before.
+- A box that goes on over a hard break has a piece at the break, with its end
+  edge if it ends there. That is apart from the text before it where the text
+  is in the other direction than the paragraph.
+- A no-break space at the end of a line keeps its width, and is in
+  `Line::content`.
+- A box that starts with the space a line wraps at has its first piece, with
+  its start edge, on that line and not on the next. The edge takes room there.
+- With an empty box that has edges, a line can come after the end of the text:
+  its range is empty, and `LineLayout::next` is one past the text's length.
+
+`layout` and `layout_spans` are now loops over `Paragraph::line`, and give what
+they did but for these.
+
+**otf-fonts-woff** uses `otf-compress` 0.4, whose Brotli decoder is its own
+code. `brotli-decompressor` and `alloc-no-stdlib` are no longer dependencies.
+WOFF and WOFF2 files decode to the same bytes (D24).
+
+### Fixed
+- **otf-fonts-layout:** a line whose first word is too wide goes on where a
+  negative margin after the word, or an object of negative width, brings it
+  back into its width (D40).
+- **otf-fonts-layout:** an `Atom` with a negative width, as an object with
+  negative margins has, is laid out. It was `SpanProblem::InvalidAtom`, which
+  is now only for measures that are not finite.
+- **otf-fonts-layout:** the start edge of a box that starts with a space no
+  longer overflows the line before if the word there fits without it. The box
+  starts on the next line (D38).
+- **otf-fonts-layout:** a hard break in a box is at the end of the line in the
+  paragraph's direction, so in a right-to-left paragraph a box over
+  left-to-right text and the break after it ends at the left (UAX #9 L1, D38).
+- **otf-fonts-layout:** a no-break space at the end of a line, or before an
+  ellipsis, keeps its width. It was removed like a space (CSS Text 3 §4, D40).
+- **otf-fonts-layout:** a box that starts with the space a line wraps at starts
+  on that line, as in Chrome (CSS Text 3 §5.1 and §4.1.2, D38).
+- **otf-fonts-layout:** a line break is content of the inline box it is in,
+  as in browsers. A box that starts with one starts on the line it ends, with
+  its start edge there; a box that holds only one has a piece with both
+  edges; and an empty line inside a box has a piece of it, with both edges if
+  the box is cloned. Those edges take room on their line. A box over only
+  spaces that hang at the end of a line is no longer lost (CSS Text 3
+  §4.1.3, CSS 2.1 §9.4.2, D40).
+- **otf-fonts-layout:** right-to-left text too wide for its line starts at
+  the right edge and overflows to the left, with every alignment. It started
+  at the left edge. As before, left-to-right text overflows to the right
+  (CSS Text 3 §6.1).
+- **otf-fonts-layout:** no line is wider than its width when it could have
+  been shorter. Lines were fitted by the widths letters have in the whole
+  paragraph, but a letter can be wider at the end of a line, without its
+  kerning with the next one: `word` at 17 pixels gave `or`, 17.306 wide, on
+  a line of 17. The line as it is drawn decides now (CSS Text 3 §5), also
+  for the text before an ellipsis and for lines with tabs (D40).
+
 ## [0.9.1] - 2026-12-23
 
 ### Removed

@@ -10,8 +10,8 @@ use std::sync::OnceLock;
 use otf_fonts_core::{Font, Metrics, Variations};
 use otf_fonts_layout::{
     Align, Atom, BaselineShift, BoxFragment, BoxProblem, DecorationBreak, EdgeSide, Error,
-    InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight, OBJECT_REPLACEMENT, Span,
-    SpanProblem, Style, WordBreak, layout, layout_spans,
+    InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight, OBJECT_REPLACEMENT,
+    OverflowWrap, Span, SpanProblem, Style, WordBreak, layout, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -510,9 +510,12 @@ fn no_break_separates_an_edge_from_its_character() {
     assert!(close(line.boxes[0].x, 0.0));
     assert!(close(line.runs[0].glyphs[0].x, 10.0));
 
-    // Also when the box starts with the space the line breaks at.
+    // If the box starts with the space the line breaks at, it stays there.
+    let options = options.width(width_of("ab") + 11.0);
     let block = boxed(text, &[InlineBox::new(2..5).edges(wide, none)], &options);
-    assert_eq!(fragments(&block), [vec![], vec![(0, BOTH.to_vec())]]);
+    let [start, end] = BOTH.map(|side| vec![(0, vec![side])]);
+    assert_eq!(fragments(&block), [start, end]);
+    assert!(close(block.lines[0].width, width_of("ab") + 10.0));
 
     // The end edge of "ab" stays on its line and pushes "cd" down.
     let block = boxed(text, &[InlineBox::new(0..3).edges(none, wide)], &options);
@@ -650,7 +653,8 @@ fn bad_boxes_are_errors() {
     };
     #[allow(clippy::reversed_empty_ranges)]
     let ranges = [
-        (1..1, BoxProblem::Empty),
+        (2..2, BoxProblem::NotCharBoundary),
+        (5..5, BoxProblem::OutOfRange),
         (0..9, BoxProblem::OutOfRange),
         (2..1, BoxProblem::OutOfRange),
         (0..2, BoxProblem::NotCharBoundary),
@@ -675,7 +679,26 @@ fn bad_boxes_are_errors() {
             );
         }
     }
-    // Empty text has room for no box.
+    // An empty box that says it is in one that it is not in: too far away,
+    // itself, not there, later though empty, or around another box.
+    let at = |i: usize| InlineBox::new(i..i);
+    for (boxes, index, other) in [
+        (vec![InlineBox::new(0..1), at(2).inside(0)], 1, 0),
+        (vec![at(1).inside(0)], 0, 0),
+        (vec![at(1).inside(7)], 0, 7),
+        (vec![at(1).inside(1), at(1)], 0, 1),
+        (
+            vec![InlineBox::new(0..4), InlineBox::new(1..4), at(2).inside(0)],
+            2,
+            0,
+        ),
+    ] {
+        let problem = BoxProblem::NotInside { other };
+        let err = fail("abcd", &boxes);
+        assert_eq!(err, Error::InvalidBox { index, problem });
+        assert!(err.to_string().contains(&format!("inline box {other}")));
+    }
+    // Empty text has room only for an empty box.
     assert!(matches!(
         fail("", &[InlineBox::new(0..1)]),
         Error::InvalidBox {
@@ -745,7 +768,7 @@ fn bad_shifts_are_errors() {
 fn break_all_breaks_inside_words_and_keep_all_keeps_them() {
     let text = "abcdefgh ijkl";
     let mut options = LayoutOptions::new(16.0).width(width_of("abcde") + 0.5);
-    options.overflow_wrap = false;
+    options.overflow_wrap = OverflowWrap::Normal;
     // Normal: the long word overflows its line.
     let normal = layout(stack(), text, &options).unwrap();
     assert_eq!(normal.lines[0].content, 0..8);
@@ -767,7 +790,7 @@ fn break_all_breaks_inside_words_and_keep_all_keeps_them() {
     let stack = [Shaper::new(&font("NotoSansJP-Subset.otf"), &Variations::new()).unwrap()];
     let text = "日本語日本語 日本語";
     let mut options = LayoutOptions::new(16.0).width(40.0);
-    options.overflow_wrap = false;
+    options.overflow_wrap = OverflowWrap::Normal;
     let normal = layout(&stack, text, &options).unwrap();
     let keep = layout(
         &stack,
@@ -926,7 +949,7 @@ fn a_span_breaks_lines_by_its_own_language() {
     let contents = |paragraph: Option<&str>, a, b| {
         // Too narrow for two characters, so every opportunity is taken.
         let mut options = LayoutOptions::new(16.0).width(1.0);
-        options.overflow_wrap = false;
+        options.overflow_wrap = OverflowWrap::Normal;
         options.shape.language = paragraph.map(str::to_owned);
         let spans = [Span::text(0..6, style(a)), Span::text(6..12, style(b))];
         let block = layout_spans(text, &style(None), &spans, &[], &options).unwrap();
@@ -944,7 +967,7 @@ fn a_span_breaks_lines_by_its_own_language() {
 
     // `layout` takes the paragraph's language too.
     let mut options = LayoutOptions::new(16.0).width(1.0);
-    options.overflow_wrap = false;
+    options.overflow_wrap = OverflowWrap::Normal;
     assert_eq!(layout(&stack, text, &options).unwrap().lines.len(), 2);
     options.shape.language = Some("ja".to_owned());
     assert_eq!(layout(&stack, text, &options).unwrap().lines.len(), 4);
@@ -956,7 +979,7 @@ fn between_languages_the_paragraph_decides_the_break() {
     let text = "あっ";
     let lines = |paragraph, a, b| {
         let mut options = LayoutOptions::new(16.0).width(1.0);
-        options.overflow_wrap = false;
+        options.overflow_wrap = OverflowWrap::Normal;
         let style = Style::new(&stack, 16.0);
         let spans = [
             Span::text(0..3, style.language(a)),
@@ -1173,9 +1196,12 @@ fn only_lines_that_show_the_box_have_it() {
         [vec![], both.clone(), both.clone(), vec![]]
     );
 
-    // An empty line inside the box shows none of it.
+    // An empty line inside the box shows a piece of it.
     let block = boxed("a\n\nb", &[cloned(0..4)], &LayoutOptions::new(16.0));
-    assert_eq!(fragments(&block), [both.clone(), vec![], both.clone()]);
+    assert_eq!(
+        fragments(&block),
+        [both.clone(), both.clone(), both.clone()]
+    );
 
     // Spaces that start a line are shown, so they are in the box.
     let block = boxed("a\n  bb", &[cloned(0..4)], &LayoutOptions::new(16.0));
@@ -1289,5 +1315,7 @@ fn boxes_side_by_side_around_atoms_wrap_apart() {
         .iter()
         .map(|l| l.boxes.iter().map(|f| f.index).collect())
         .collect();
-    assert_eq!(order, [[3, 0], [3, 1], [3, 2]]);
+    // The last starts with the space after the object, and its edges have no
+    // room there.
+    assert_eq!(order, [vec![3, 0], vec![3, 1], vec![3, 2]]);
 }

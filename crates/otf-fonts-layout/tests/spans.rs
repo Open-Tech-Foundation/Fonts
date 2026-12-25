@@ -822,6 +822,10 @@ fn invalid_spans_are_errors() {
         problem("ab", &[Span::text(0..2, style.letter_spacing(f32::NAN))]).1,
         SpanProblem::InvalidLetterSpacing(_)
     ));
+    assert!(matches!(
+        problem("ab", &[Span::text(0..2, style.word_spacing(f32::INFINITY))]).1,
+        SpanProblem::InvalidWordSpacing(_)
+    ));
     // Negative spacing is fine (CSS allows it).
     assert!(
         layout_spans(
@@ -845,7 +849,7 @@ fn invalid_spans_are_errors() {
         (0, SpanProblem::NotObjectReplacement)
     );
     for bad in [
-        Atom::new(-1.0, 1.0, 1.0),
+        Atom::new(f32::NEG_INFINITY, 1.0, 1.0),
         Atom::new(f32::NAN, 1.0, 1.0),
         Atom::new(1.0, f32::INFINITY, 1.0),
         Atom::new(1.0, 1.0, f32::NEG_INFINITY),

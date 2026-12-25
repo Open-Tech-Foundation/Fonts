@@ -3,11 +3,14 @@
 //! glyphs (format, clip box and paint walk) at the default instance and at
 //! each axis's extremes. No input may panic, and every call must stay
 //! bounded in time and memory.
+//!
+//! An input reaches the target if a font loads and one of its instances is read.
 #![no_main]
 
 use std::sync::Arc;
 
 use libfuzzer_sys::fuzz_target;
+use otf_fonts_fuzz::record;
 use otf_fonts_core::{
     Brush, ColorPainter, CompositeMode, Font, GlyphId, Path, Rect, Transform, Variations,
 };
@@ -20,10 +23,15 @@ const MAX_FONTS: u32 = 16;
 const MAX_GLYPHS: u32 = 256;
 
 fuzz_target!(|data: &[u8]| {
+    record(run(data));
+});
+
+fn run(data: &[u8]) -> bool {
     let Ok(count) = Font::count(data) else {
-        return;
+        return false;
     };
     let data: Arc<[u8]> = Arc::from(data);
+    let mut reached = false;
     for index in 0..count.min(MAX_FONTS) {
         let Ok(font) = Font::from_bytes(data.clone(), index) else {
             continue;
@@ -68,6 +76,7 @@ fuzz_target!(|data: &[u8]| {
             let Ok(instance) = font.instance(size, variations) else {
                 continue;
             };
+            reached = true;
             let _ = instance.metrics();
             for glyph in 0..info.glyph_count.min(MAX_GLYPHS) {
                 let _ = instance.advance(GlyphId(glyph));
@@ -83,7 +92,8 @@ fuzz_target!(|data: &[u8]| {
             }
         }
     }
-});
+    reached
+}
 
 /// Checks that pushes and pops nest, and reads every brush.
 #[derive(Default)]

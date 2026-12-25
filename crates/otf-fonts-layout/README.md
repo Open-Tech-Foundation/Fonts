@@ -112,6 +112,50 @@ for line in &block.lines {
 
 The positions are horizontal; the height comes from the box's own font.
 
+A box may be empty, such as a padded `<span></span>`: `InlineBox::new(4..4)`
+takes the room of its edges there. At the edge of another box it is outside
+it, unless `.inside(index)` puts it in the box at that index of the list.
+
+### One line at a time
+
+`Paragraph` prepares a text once and lays out each line in a width of its
+own, such as beside a float. Trying a line changes nothing, so it can be
+tried again when its height turns out to reach where there is less room:
+
+```rust
+use otf_fonts_layout::{LineOptions, Paragraph};
+
+// The same arguments as layout_spans.
+let paragraph = Paragraph::new(text, &base, &spans, &boxes, &options)?;
+let (mut at, mut top) = (0, 0.0);
+let (mut x, mut width) = room_between(top, top); // yours: free of floats
+while let Some(laid) = paragraph.line(at, &LineOptions::new(width).at(x, top))? {
+    let bottom = top + laid.line.height;
+    let beside = room_between(top, bottom);
+    if beside.1 < width {
+        (x, width) = beside;
+        continue;
+    }
+    // Draw laid.line. For the last line there is room for, set
+    // LineOptions::last, and it ends with the ellipsis if text is left.
+    at = laid.next;
+    top = bottom;
+    (x, width) = room_between(top, top);
+}
+```
+
+A line costs the same in a paragraph of any length: its glyphs come from the
+paragraph's, and it is shaped again only if it starts or ends where a break
+changes the shaping.
+
+`Paragraph::min_content_width` and `Paragraph::max_content_width` give the
+widest piece that no line break divides, and the widest line without
+wrapping, for sizing a box to its text. As in CSS, the breaks inside words
+of `OverflowWrap::Anywhere`, the default here, make the first smaller, and
+those of `BreakWord` do not. The first is the furthest the text reaches at
+width 0, and the second is no less, also where a negative margin, object or
+indent takes a line back.
+
 ### Language
 
 A style's `language` picks the font's glyphs and the line breaking rules for
@@ -128,37 +172,63 @@ let spans = [
 ];
 ```
 
+### White space and breaking
+
+`white_space`, `word_break`, `overflow_wrap` and `word_spacing` are those of
+CSS, and can differ by span:
+
+```rust
+use otf_fonts_layout::{InlineBox, Span, Style, WhiteSpace};
+
+let text = "call +1 555 0100 today";
+let style = Style::new(&regular, 12.0);
+let spans = [
+    Span::text(0..5, style),
+    Span::text(5..16, style.white_space(WhiteSpace::NoWrap)), // stays on one line
+    Span::text(16..text.len(), style),
+];
+// For each element that sets its own: which text it holds.
+let boxes = [InlineBox::new(5..16).white_space(WhiteSpace::NoWrap)];
+```
+
+Collapsing spaces, and turning line feeds into spaces, stays with the caller.
+
 ## API
 
 | Item | Purpose |
 | --- | --- |
 | `layout` | Lay out text across a font stack, in one style |
 | `layout_spans`, `Span`, `Style`, `Atom` | Lay out a paragraph of mixed styles and inline objects; spans tile the text and carry a caller's tag |
-| `LayoutOptions` | Size and shaping, width, alignment, line height, line limit, ellipsis, wrapping, `word_break`, `overflow_wrap`, tab size |
+| `Paragraph`, `LineOptions`, `LineLayout` | Prepare a paragraph once, then lay out any line of it in any width; its smallest and largest widths |
+| `LayoutOptions` | Size and shaping, width, alignment, first line's indent, line height, line limit, ellipsis, `white_space`, `word_break`, `overflow_wrap`, tab size |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |
+| `WholePixelMetrics` | A font's ascent, descent, line gap and leading as `LayoutOptions::whole_pixels` rounds them |
 | `PositionedAtom` | An inline object's place on its line |
 | `BaselineShift` | A text span's or atom's `vertical-align`: sub, super, middle or a length |
 | `InlineBox`, `InlineEdge` | Margin, border and padding around a range of the text; boxes nest |
 | `BoxFragment`, `PositionedEdge`, `EdgeSide` | A box's piece on a line: its margin, border, padding and content extents, and the edges it draws |
 | `DecorationBreak` | CSS `box-decoration-break`: a wrapped box's edges once (`Slice`) or on every line (`Clone`) |
+| `WhiteSpace` | CSS `white-space`: whether lines wrap, and whether spaces at their end are removed, kept or hang |
 | `WordBreak` | CSS `word-break`: normal, break-all or keep-all |
-| `Error` | Shaping errors, invalid widths or spacing, invalid spans (`SpanProblem`) and invalid boxes (`BoxProblem`) |
+| `OverflowWrap` | CSS `overflow-wrap`: normal, anywhere or break-word |
+| `Error` | Shaping errors, invalid widths, spacing or line positions, invalid spans (`SpanProblem`) and invalid boxes (`BoxProblem`) |
 
 ## Behaviour
 
 | Topic | Rule |
 | --- | --- |
 | **Line breaks** | UAX #14 for Unicode 18 (ICU4X), matching every line of Unicode's `LineBreakTest.txt`; hard breaks at line feed, CR LF, U+2028, U+2029 |
-| **Wrapping** | Greedy fill; spaces at the end of a line hang outside the width; a word wider than the line breaks between grapheme clusters (`overflow_wrap`); `word_break` adds breaks between letters (`BreakAll`) or keeps CJK words whole (`KeepAll`) |
+| **Wrapping** | Greedy fill; spaces at the end of a line are removed, kept or hang, by `white_space`; a word wider than the line breaks between grapheme clusters, or overflows with `OverflowWrap::Normal`; `word_break` adds breaks between letters (`BreakAll`) or keeps CJK words whole (`KeepAll`) |
 | **Bidi** | Levels per paragraph, rules L1 and L2 per line, so trailing spaces and run order are right for each line |
 | **Alignment** | Start and end follow each paragraph's direction; justify widens word spaces on all but a paragraph's last line |
 | **Ellipsis** | With `max_lines`, or `no_wrap` and a width: text is cut at a grapheme boundary and the ellipsis placed at the line's end in its direction |
 | **Line height** | As CSS: the base style is a strut on every line; each style on the line brings its own line height, shared above and below its first font's ascent and descent (half-leading), so fallback fonts never make a fixed-height line taller; `Normal` also counts the fallback fonts in use; a baseline shift moves the box and the line grows to fit; atoms bring their ascent and descent; the line covers them all |
-| **Inline boxes** | A box's start edge stays with its first visible character and its end edge with its last, at every nesting level, so no break separates them; a box over several lines has its start on the first and its end on the last, or both on every line that shows some of it (`DecorationBreak::Clone`); edges sit on the paragraph's start and end sides; text does not shape across an edge |
+| **Inline boxes** | A box's start edge stays with its first character and its end edge with its last visible one, at every nesting level, so no break separates them; a box over several lines has its start on the first and its end on the last, or both on every line that shows some of it (`DecorationBreak::Clone`); edges sit on the paragraph's start and end sides; text does not shape across an edge |
 | **Spans** | Bidi and line breaking over the whole paragraph; spans whose styles shape alike shape together, so kerning and ligatures survive a colour change; the ellipsis is in the base style |
 | **Language** | Per span, else the paragraph's: language-specific glyphs, and for Chinese and Japanese the breaks of CSS `line-break: normal` (before small kana, `ー`, `〜`, `゠`); spans in different languages never shape together |
+| **Mixed settings** | After a space, the `white_space` of the space decides whether a line can wrap; between other characters, that of the innermost box around both that sets it, else the spans' if they agree, else the paragraph's (CSS Text 3 §5.1); for `word_break` and `overflow_wrap`, the text before decides |
 | **Tabs** | Stops every `tab_size` spaces of the first font of the tab's style |
 
 ## Features

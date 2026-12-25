@@ -411,6 +411,10 @@ bites. PDF creation itself is gated in the PDF repo.
   - **Licence:** its allocator dependency `alloc-no-stdlib` is BSD-3-Clause,
     allowed in `deny.toml` for that crate only. ES-Runtime allows
     BSD-3-Clause outright.
+  - **Since Fonts 0.10:** `otf-compress` 0.4, whose Brotli decoder is its own
+    code, written from RFC 7932. `brotli-decompressor` and `alloc-no-stdlib`
+    are gone, and with them that exception. The API is the same, and so is
+    every font `tsr woff` decodes.
 - **Target is fontTools' output:** `fonttools ttLib.woff2 decompress`, byte
   for byte, as F6's acceptance says. That fixes every choice a decoder
   otherwise makes freely:
@@ -966,8 +970,7 @@ follows CSS, that is why.
   `Error::InvalidSpan { index, problem }` (`index` is `spans.len()` when
   the spans stop before the text does). A style with no fonts, a size that
   is not finite and positive, a non-finite letter spacing, a negative or
-  non-finite line height, or an atom whose width is negative or whose
-  measures are not finite is also an `InvalidSpan`; the same faults in the
+  non-finite line height, or an atom whose measures are not finite is also an `InvalidSpan`; the same faults in the
   base style are `Error::InvalidBase(problem)`, checked even for empty
   text. Requiring a tiling, rather than filling gaps with a
   default style, keeps one rule for every byte; Typeset's spans tile
@@ -1151,13 +1154,26 @@ against Chrome.
     and of equal ranges the earlier is the outer, so document order always
     works. An empty box is an error, as an empty span is.
   - **Breaking.** At every level, the start edge counts with the box's
-    first visible character and the end edge with its last (trailing white
-    space hangs at a line end, and the edge stays with the text before
-    it), in measuring and placing alike. So no line break separates an
+    first character and the end edge with its last visible one (trailing
+    white space hangs at a line end, and the edge stays with the text
+    before it), in measuring and placing alike. So no line break separates an
     edge from its character: a start edge wraps with the first word, and
-    an end edge too wide for the line pushes its last word down. A box
-    that starts with the space a line breaks at starts on the next line;
-    before 0.9 its start edge was lost.
+    an end edge too wide for the line pushes its last word down.
+  - **A box that starts with the space a line breaks at** starts on the
+    line that holds the space, with its start edge there, as in Chrome:
+    `some words that are[ longerwords]`. The edge takes room on that line,
+    so if it does not fit, `are` wraps with it. CSS Text 3 suggests this
+    without saying it: the break is after the space (§5.1), so the box is
+    open before it, and the space is removed only once the line is broken
+    (§4.1.2). In 0.9 the box started on the next line, and before that its
+    start edge was lost. `tsr compare` starts such boxes after the space,
+    and counts them.
+    Where there is no earlier place to wrap, and the word has room but the
+    edge has not, the line ends before the box, and the box starts on the
+    next line without the space: `word[ word]`. Chrome has the same, and
+    before that the edge overflowed. §5.1 has a break at a box's start be
+    before its edge. It holds for whatever is in the box; Chrome leaves
+    the edge where it overflows if an image follows the space.
   - **Slicing.** A box over several lines gets its start edge only on its
     first line and its end edge only on its last (CSS's default
     `box-decoration-break: slice`); D39 adds `clone`.
@@ -1182,7 +1198,9 @@ against Chrome.
     box ends, since rounded corners go there. `margin_box()`,
     `border_box()`, `padding_box()` and `content_box()` give each extent.
     A box whose text bidi pulls apart has a fragment for each piece, with
-    the edges on the outermost, as browsers paint it. Runs are split where
+    the edges on the outermost, as browsers paint it. A hard break in it
+    is at the end of the line in the paragraph's direction (UAX #9 L1), so
+    text of the other direction before it is a piece of its own. Runs are split where
     boxes start and end. The vertical extent is Typeset's, as a box has no
     font: its element's first font's ascent and descent around the
     baseline, plus its own vertical padding and border.
@@ -1192,7 +1210,7 @@ against Chrome.
   tailoring of ours and ships now. `break_words` was CSS's
   `overflow-wrap`, not `word-break`, and is renamed `overflow_wrap`: it
   breaks only a word too wide for a line, while `word_break` changes the
-  break opportunities themselves.
+  break opportunities themselves. (Since D40 it is an enum.)
 - **Atoms shift too.** `Atom::baseline_shift` takes the same
   `BaselineShift`, by the same rules: `Sub` and `Super` from the base
   size, a length as given, and `Middle` centring the atom's box (its
@@ -1269,8 +1287,8 @@ on an inline element, and `box-decoration-break: clone`.
   - They take room: every place a line could end is measured with both
     edges of each cloned box on the line, so the end edge never overflows.
     Nested boxes add up, and a cloned box takes room only on its lines.
-  - "Shows" means visible text: a line where only the box's trailing
-    spaces hang, or an empty line inside it, has no fragment.
+  - "Shows" counts the space that the box starts with, also if the line
+    ends there (D38), and since D40 an empty line inside the box.
   - A line cut by the ellipsis closes its cloned boxes, inner first,
     before the ellipsis, which belongs to the block. A sliced box cut
     there is left open, as its end is not shown.
@@ -1295,3 +1313,247 @@ on an inline element, and `box-decoration-break: clone`.
   also gives invalid boxes, which must be errors. Every golden is
   unchanged;
   the `layout` target gives the paragraph a language.
+
+## D40: Paragraphs prepared once and laid out line by line (`Paragraph`)
+The OTF Web Browser sets text beside floats. There every line can have
+another width, and a line's height decides whether a float narrows it, so a
+line may have to be laid out twice. `layout_spans` has one width for all.
+- **`Paragraph::new`** takes what `layout_spans` takes and does, once, all
+  that does not depend on the width: validation, bidi levels, break
+  opportunities, shaping and measuring. It copies the spans, boxes and
+  options and borrows the text and what the styles refer to, so it has one
+  lifetime. It is immutable, `Send` and `Sync`; font metrics are read when a
+  line first needs them, behind a `OnceLock`.
+- **`Paragraph::line(at, options)`** gives the line that starts at byte `at`
+  and where the next one starts. There is no state to commit or roll back:
+  trying a line in another width is calling it again. The place is a plain
+  byte offset, as line breaking is greedy and needs nothing else of the
+  lines before; callers can keep it, and any character boundary will do.
+- **`LineOptions`** has the line's width, its left edge and top, and whether
+  it is the `last` there is room for. The paragraph's `width` and
+  `max_lines` are not used by `line`. The left edge is there since tab stops
+  are the block's, not the line's (CSS Text 3), and to spare callers moving
+  every glyph.
+- **The ellipsis** is only on a `last` line that text follows, so a caller
+  can pass `last` without knowing how much text is left.
+- **Indent.** `LayoutOptions::indent` is new, for both ways: the first line
+  of the text (byte 0), not of each paragraph after a hard break, as CSS
+  `text-indent` without `each-line`. The line has that much less room on its
+  paragraph's start side. `Layout::width` counts it.
+- **One implementation.** `layout` and `layout_spans` prepare a `Paragraph`
+  and loop over the same function; only alignment waits for the last line
+  when there is no width, as it needs the widest. Their output is that of
+  0.9.1 to the bit, but for the fixes below. No golden moved.
+- **`tsr compare`** (`compare/`) checks that: it lays out random texts,
+  styles, boxes and options with the published 0.9.1 and with this, and
+  compares everything. It accepts only the differences it lists by name, each
+  with what must hold for it, and prints how many of each it saw; any other
+  fails it, and its own tests check that. They are:
+  - a line that ends earlier where 0.9.1's overflowed, also before an
+    ellipsis, and a line with tabs that 0.9.1 cut though it fits;
+  - the boxes on a line of only spaces, which 0.9.1 left out, with all else
+    on that line the same;
+  - a box with a piece at the hard break in it, on a line with the same
+    glyphs, edges and width; the lines after it are compared as well;
+  - a no-break space at the end of a line, which 0.9.1 left out, so that the
+    line has more text up to the same end, or ends earlier;
+  - rounding: 0.9.1 gives the same line in a width 0.003 more or less. More
+    than one in a thousand texts fails.
+
+  Three more are made equal first, and counted: right-to-left lines that
+  overflow are moved to the right edge, no box is put over an empty line, and
+  one that starts with spaces starts after them (D38).
+  After a line that ends elsewhere, it goes on at the next place where both
+  have a line start. Heights are then compared from the top of each line, to
+  0.02, as there can be another number of lines above; all else still to the
+  bit. The lines before that place hold other text, and so does a last line
+  that only one of the two cuts. They are counted and not compared: about 1% of
+  all, and 16% when it stopped at the first such line.
+- **Reusing glyphs** (`ShapedParagraph` in `otf-fonts-shape`). Until now each
+  line was shaped whole after breaking. Now a line is still split into runs
+  anew, since where it ends decides its levels (rule L1) and the script of
+  punctuation at its start, but a run's glyphs are copied from the
+  paragraph's.
+  - Where the shaper says a break is safe at both of the run's ends
+    (`unsafe_to_break` not set), as at nearly every space, nothing is
+    shaped. Otherwise the line's whole run is, with the text around it as
+    context, just as when shaping the line alone.
+  - Shaping only from the end to the first safe place inside the line would
+    be less work, but is not exact. HarfBuzz says where a text can be cut,
+    not where parts of two texts can be joined. Its `UNSAFE_TO_CONCAT` flag,
+    meant for that, also counts rules that were tried and did not apply; in
+    Noto Sans, which kerns the space, it is on nearly every letter. A first
+    version checked instead that the 16 bytes past the join matched the
+    paragraph's glyphs. A rule that reaches further and applies only because
+    of where the line ends got past it: `corpus/fonts/LongContext-Test.ttf`
+    (`scripts/make-context-test-font.py`) has two, over 24 letters.
+  - A run the paragraph does not have, such as a line of only digits out of
+    Arabic text, is shaped whole. That is never more than the line.
+- **Cost.** A line costs by its own length and, for finding places, the
+  logarithm of the paragraph's. In `cargo bench -p otf-fonts-layout`, a line
+  takes 4 to 15 microseconds, and a paragraph a thousand times longer adds
+  up to a fifth, from caches. Shaping whole runs in place of the 16-byte check
+  changed nothing for lines broken between words. For lines broken inside
+  words (`break-all`) it costs up to 8% more in Latin and 30% in Arabic, and
+  for Arabic lines of some 200 letters 50%. `Boxes::on` finds the boxes of
+  any line by the box around each, where `layout_spans` used to sweep down
+  the lines.
+- **A line fits if it is drawn within its width.** The widths of the text in
+  the whole paragraph only pick where a line may end. Cut there, a letter
+  can lose its kerning or its joined shape and be wider, so the line is then
+  set, and if it is too wide a shorter one is tried: the place before, then
+  steps that double, so that even a line full of tabs, whose widths are only
+  known when set, takes few tries. The first try nearly always fits, and is
+  the line that is returned. CSS Text 3 §5: "the UA must minimize the amount
+  of content overflowing a line". 0.9.1 did not check.
+- **Text too wide for its line** is aligned to the start and overflows at the
+  end, whatever the alignment (CSS Text 3 §6.1), so right-to-left lines get a
+  negative `x`. 0.9.1 put them at 0.
+- **Line breaks in boxes.** Every box edge stays with one character, which
+  puts it on that character's line. That was a visible one, so a box
+  starting with a line break started a line late, and one holding nothing
+  else was lost. A break now counts if nothing else on its line is in the
+  box, since a preserved line feed is content (CSS Text 3 §4.1.3). A box
+  without text on a line is placed at the end of it as a run without glyphs,
+  at the paragraph's level. This gives the pieces of Chrome's
+  `getClientRects`, on empty lines too.
+- **Empty boxes** stay with the character before them, or, after a hard break
+  or at the start of the text or of the box around them, with what follows.
+  A box boundary is no place to break (CSS Text 3 §5.1), and this puts each on
+  the line where Chrome has it, at the bidi level of the text that follows. A
+  range does not say on which side of another box's edge an empty box is, so
+  `inside` does, and it is outside by default. One with edges makes a line
+  where there is no text for one, and one without does not (CSS 2.1 §9.4.2);
+  that line starts at the end of the text, and its `next` is one past it.
+- **Spaces at the end of a line** go by `WhiteSpace`, with the values of CSS
+  `white-space` (CSS Text 3 §3, §4.1.3). Collapsing stays with the caller, who
+  has the text of the neighbouring elements, so `PreLine` is as `Normal`.
+  Until now every line dropped its last spaces, which is right only for the
+  values that collapse, and for `pre-wrap` where a line wraps. Before a hard
+  break and at the end of the text, spaces under `pre-wrap` hang only if they
+  must: the line keeps them and is no wider than its width, with what is over
+  outside. They count in the largest width and not in the smallest (§8.2).
+  Padding or a border after them, on the same line, keeps them from hanging
+  (§8.2), so they are kept there. Spaces that hang are out of the line's width
+  and alignment, and justification does not widen them, but they are on the
+  line and in the boxes around them, whose backgrounds go on under them, also
+  where the line wraps. `break-spaces` breaks after each space, but
+  not before a hard break, as in Chrome. An ellipsis still comes right after
+  the text, whatever the spaces. A no-break space is not white space (§4) and
+  is kept at the end of any line; until now it was removed. Positions are Chrome's, but for spaces with
+  padding after them (see below).
+- **Settings by span.** `white_space`, `word_break`, `overflow_wrap` and
+  `word_spacing` are on `Style`, as they are inherited in CSS; the first three
+  default to the paragraph's. Where text with different ones meets:
+  - *White space* follows CSS Text 3 §5.1. A space disappears at a line's end,
+    so its own span decides after it. Between two other characters it is the
+    nearest element that holds both. Spans are flat and do not show that, so
+    `InlineBox::white_space` does: the innermost box around both sides that
+    sets it decides, and where such a box starts or ends without one around,
+    the paragraph. With no box, spans that agree decide, else the paragraph.
+  - *`word-break` and `overflow-wrap`* are undefined there in §5.1. The text
+    before decides, as in Chrome.
+  - Between Chinese or Japanese and other languages it is as in D39.
+
+  The breaks are found once for each combination in use, over the whole text,
+  and each place takes those of its rules, so a paragraph with one setting
+  costs and gives what it did. Word spacing follows shaping, on the glyphs of
+  each span's word separators, and the base style's counts in tab stops
+  (§4.2). An ellipsis on a line that is too wide goes by the paragraph's
+  `white_space`.
+- **The spec before Chrome.** Chrome 159 differs in four cases where CSS Text 3
+  leaves no choice: three in where lines break, and one in where text is. We
+  follow the spec, and `tests/css.rs` has each:
+  - *Padding that does not fit.* In `bb <b style="padding-right:5px">ab </b>bb`
+    with room for `ab` but not for the padding, Chrome keeps `ab` on the line
+    and the padding overflows. We move `ab` down. §5 has the line wrap at an
+    earlier soft wrap opportunity if there is one, to overflow the least, and
+    there is one after `bb`. §5.1 has a line that ends at a box's end break at
+    its margin edge, so the padding is on the line. §8.2 lets nothing hang that
+    has padding between it and the line's edge, so the space does not excuse it.
+    Chrome is not consistent here: with the space after the box, or the box at
+    the end of the paragraph, it moves `ab` down as well. The browser met
+    this as `<b style="padding-right:27px">I word </b>x` in 60 pixels: three
+    lines here, two in Chrome.
+  - *An empty box that does not fit.* In `bb ab<i></i>`, where only the padded
+    empty box does not fit, Chrome lets the line overflow. We wrap at the space
+    (§5).
+  - *A break between elements.* In `<b style="white-space:normal">ab-</b>ab`
+    in a `nowrap` paragraph, Chrome wraps after the hyphen. We do not: the
+    nearest element around both sides is the paragraph (§5.1).
+  - *Spaces with padding after them* under `pre-wrap`, as in `<b
+    style="padding-right:5px">ab </b>`. Chrome lets them hang where the line
+    wraps. We keep them on the line, with their width (§8.2).
+- **Negative widths.** An object's margins can make its width negative, so a
+  longer line can be less wide. If the first word of a line does not fit and
+  cannot break, layout looks on as long as each place to wrap makes the line
+  narrower, and takes the first that fits: the whole of that fits, so nothing
+  has to wrap (CSS Text 3 §5). Elsewhere the first place that does not fit ends
+  the line, as in Chrome, and so the cost per line stays bounded. One thing
+  differs from Chrome 159: it has `words<img>` wrap before an object of negative
+  width after text, though not after another object.
+- **Whole-pixel line metrics** (`LayoutOptions::whole_pixels`) are what Chrome
+  has, for the browser and Typeset, which compare with it. CSS 2.1 §10.8.1
+  leaves the ascent and descent of a font to the browser, so this is an
+  option, and off by default. Measured in Chrome 159:
+  - The ascent, the descent and the line gap are rounded, each on its own.
+    `line-height: normal` is their sum.
+  - Half of what a line height adds goes above the text, rounded down to a
+    whole pixel, so -2.5 is -3. The rest goes below. The height of the line is
+    not rounded.
+  - With `normal`, every font on the line has its own space above and below.
+    Without the option the largest ascent, descent and gap are added up.
+  - `vertical-align: middle` takes the middle of the box with that space.
+  - `WholePixelMetrics` has the rule, and layout uses it. It is public as
+    layout does not place everything: the browser needs the same numbers for
+    the backgrounds of inline boxes and for `vertical-align`.
+  - Chrome on Linux also moves a pixel from the ascent to the descent if
+    rounding made the descent smaller. We do not: it moves the text and not the
+    lines.
+- **Content widths.** `min_content_width` and `max_content_width` lay the text
+  out at width 0 and at no width, by the same function as `line`, so they
+  cannot differ from the layout. They count the indent and box edges as the
+  lines do, and are not kept.
+  Something of negative width, or a negative indent, can make a line narrower
+  than what comes first on it, so the rule is how far the text reaches:
+  - The smallest width is the furthest the text reaches at width 0. Objects of
+    50 and -60 fit on one line there, which reaches 50 before it goes back; in
+    less than 50 it overflows, and the smallest width is there to avoid that
+    (CSS Sizing 3 §5.1). Each object counts on a line of its own, so objects
+    of -20 and 10 have 10. Text goes on as at width 0, so with `text-indent:
+    -9999px`, which hides text behind an image, the width is 0.
+  - The largest is that of the widest line without wrapping, and no less than
+    the smallest: 50 for objects of 50 and -20, whose line is 30. It can be
+    more than the width of a block laid out without one. With `nowrap` both
+    are that of the line.
+  - Chrome 159 has the same in all we measured but one: in `words <b
+    style="margin-left:-90px">I</b> word` it has 38.4, though `words` reaches
+    46.1. We have 46.1, by the rule.
+- **`overflow_wrap` is an enum,** `OverflowWrap`, with the values of CSS Text
+  3: `Normal`, `Anywhere` and `BreakWord`. It was a `bool` (D38), which had
+  no way to say whether its breaks count in the smallest width. `Anywhere`
+  and `BreakWord` break lines the same way; only `Anywhere`'s breaks count,
+  so with `BreakWord` the smallest width is the one of `Normal`. The old
+  `true` is `Anywhere`, and `LayoutOptions::new` still sets that, so that
+  lines stay as they were, though CSS starts from `normal`. For that reason
+  the enum has no `Default`.
+- **Tests:** `tests/lines.rs` in `otf-fonts-layout`: widths that change by
+  line, and equal ones against `layout_spans`; trying again narrower;
+  right-to-left and mixed text; joined Arabic and a ligature at a break;
+  cloned and sliced boxes; an ellipsis on a chosen line; no width at all;
+  indents; threads; content widths, for each `OverflowWrap`. `tests/paragraph.rs` in `otf-fonts-shape` compares every
+  cut with shaping it whole, in the long-context font too, and a unit test counts the bytes shaped again.
+  The `lines` fuzz target gives each line a random width, tries it narrower,
+  and compares its glyphs with shaping it whole. It reports how many inputs
+  gave three lines in two widths; it is over 90%.
+- **Fuzz reach.** Every fuzz target counts the inputs that reach what it
+  tests, as its first lines define, and `scripts/fuzz.sh` fails one under 20%
+  or without a count. `layout` counts texts that wrap, at 61 to 80%;
+  `layout_spans` those that wrap in two valid spans or more with a box on a
+  line, at 51 to 61%. `load`, `probe`, `shape_font` and
+  `shape_text` were at 80% or more. `woff` was at 0% and `subset` at 14%, as nearly
+  every change to a compressed or a whole font file makes it unusable. `woff`
+  now also packs a changed font, or changed WOFF2 data, without compression
+  (`scripts/make-woff-seeds.py` makes the seeds), and `subset` also takes a
+  committed font with few or no changes and picks options and glyphs. They
+  reach 78% and 42%.

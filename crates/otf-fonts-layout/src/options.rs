@@ -38,6 +38,72 @@ pub enum WordBreak {
     KeepAll,
 }
 
+/// Whether a word that is wider than the line on its own may break inside
+/// (CSS `overflow-wrap`).
+///
+/// Separate from [`WordBreak`], which says where lines may break whether or
+/// not a word fits.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum OverflowWrap {
+    /// No: it overflows the line.
+    Normal,
+    /// Between any two grapheme clusters. These breaks count in
+    /// [`Paragraph::min_content_width`](crate::Paragraph::min_content_width),
+    /// so a box sized to its text can be as narrow as one cluster.
+    Anywhere,
+    /// Lines break as with [`Anywhere`](Self::Anywhere), but the breaks do
+    /// not count in
+    /// [`Paragraph::min_content_width`](crate::Paragraph::min_content_width),
+    /// which is as with [`Normal`](Self::Normal).
+    BreakWord,
+}
+
+/// Whether lines wrap, and what happens to the spaces at the end of a line
+/// (CSS `white-space`).
+///
+/// The text is laid out as it is given: the caller collapses spaces and turns
+/// line feeds into spaces for the values that do so in CSS. A hard break left
+/// in the text always ends the line. A no-break space is no space here: it is
+/// kept, with its width, whatever the value.
+///
+/// | Value | Wraps | Spaces at the end of a line |
+/// |---|---|---|
+/// | [`Normal`](Self::Normal), [`PreLine`](Self::PreLine) | yes | removed |
+/// | [`NoWrap`](Self::NoWrap) | no | removed |
+/// | [`Pre`](Self::Pre) | no | kept |
+/// | [`PreWrap`](Self::PreWrap) | yes | hang |
+/// | [`BreakSpaces`](Self::BreakSpaces) | yes | kept, and wrap |
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WhiteSpace {
+    /// Lines wrap, and spaces at their end are removed.
+    #[default]
+    Normal,
+    /// Lines end only at hard breaks. Spaces at their end are removed.
+    NoWrap,
+    /// Lines end only at hard breaks. Spaces at their end are kept, and take
+    /// up room.
+    Pre,
+    /// Lines wrap, and spaces at their end hang: they stick out of the line,
+    /// without counting in its width, but are still in the inline boxes they are
+    /// in. Before a hard break and at the end of the text, only those do that
+    /// there is no room for. Spaces with the padding or the border of an
+    /// inline box after them do not hang, and are kept.
+    PreWrap,
+    /// As [`PreWrap`](Self::PreWrap), but spaces never hang: they take up room
+    /// at the end of a line as well, and a line can break after each of them.
+    BreakSpaces,
+    /// The same here as [`Normal`](Self::Normal): in CSS, it differs in how the
+    /// text is collapsed.
+    PreLine,
+}
+
+impl WhiteSpace {
+    /// Lines break at more than hard breaks.
+    pub(crate) fn wraps(self) -> bool {
+        !matches!(self, Self::NoWrap | Self::Pre)
+    }
+}
+
 /// The height of each line.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum LineHeight {
@@ -71,21 +137,36 @@ pub struct LayoutOptions {
     pub max_lines: Option<usize>,
     /// Text that marks a cut: shown at the end of the last line kept when
     /// [`max_lines`](Self::max_lines) cuts text, or when a line is wider than
-    /// [`width`](Self::width) with [`wrap`](Self::wrap) off.
+    /// [`width`](Self::width) and [`white_space`](Self::white_space) does not
+    /// wrap.
     pub ellipsis: Option<String>,
-    /// Wrap lines at `width`. Off, each paragraph is one line, cut with the
-    /// ellipsis if it is too wide (CSS `white-space: nowrap` with
-    /// `text-overflow: ellipsis`).
-    pub wrap: bool,
+    /// Whether lines wrap at `width`, and what happens to the spaces at their
+    /// end (CSS `white-space`). Without wrapping, each paragraph is one line,
+    /// cut with the ellipsis if it is too wide (`text-overflow: ellipsis`).
+    /// This and the next two are for all of the text whose
+    /// [`Style`](crate::Style) does not set its own.
+    pub white_space: WhiteSpace,
     /// Where lines may break between letters (CSS `word-break`).
     pub word_break: WordBreak,
-    /// Break inside a word that is wider than the line on its own, between
-    /// grapheme clusters, rather than let it overflow (CSS `overflow-wrap:
-    /// break-word`). Separate from [`word_break`](Self::word_break), which
-    /// adds break opportunities whether or not a word fits.
-    pub overflow_wrap: bool,
+    /// Whether a word that is wider than the line on its own may break
+    /// inside (CSS `overflow-wrap`). [`new`](Self::new) sets
+    /// [`OverflowWrap::Anywhere`]; CSS starts from `normal`.
+    pub overflow_wrap: OverflowWrap,
     /// Distance between tab stops, in spaces of the first font.
     pub tab_size: f32,
+    /// Space before the first line of the text, on the side of its
+    /// paragraph's start (CSS `text-indent`). The line has that much less
+    /// room; negative lets it start outside. Lines after a hard break are
+    /// not indented.
+    pub indent: f32,
+    /// Whether the vertical metrics of the fonts are whole units of the size,
+    /// so whole pixels for a size in pixels, as in Chrome. CSS neither asks
+    /// for that nor forbids it. If so, each font's ascent, descent and line
+    /// gap is rounded on its own, and the space that the line height leaves
+    /// above the text is rounded down; the rest of it is below. The height of
+    /// a line is not rounded where [`line_height`](Self::line_height) sets it.
+    /// [`WholePixelMetrics`](crate::WholePixelMetrics) gives the same numbers.
+    pub whole_pixels: bool,
 }
 
 impl LayoutOptions {
@@ -99,10 +180,12 @@ impl LayoutOptions {
             line_height: LineHeight::Normal,
             max_lines: None,
             ellipsis: None,
-            wrap: true,
+            white_space: WhiteSpace::Normal,
             word_break: WordBreak::Normal,
-            overflow_wrap: true,
+            overflow_wrap: OverflowWrap::Anywhere,
             tab_size: 8.0,
+            indent: 0.0,
+            whole_pixels: false,
         }
     }
 
@@ -136,12 +219,33 @@ impl LayoutOptions {
         self
     }
 
-    /// Turns wrapping off: one line per paragraph, cut with `ellipsis` if
-    /// wider than the width.
+    /// Turns wrapping off ([`WhiteSpace::NoWrap`]): one line per paragraph,
+    /// cut with `ellipsis` if wider than the width.
     #[must_use]
     pub fn no_wrap(mut self, ellipsis: impl Into<String>) -> Self {
-        self.wrap = false;
+        self.white_space = WhiteSpace::NoWrap;
         self.ellipsis = Some(ellipsis.into());
+        self
+    }
+
+    /// Sets whether lines wrap and what happens to the spaces at their end.
+    #[must_use]
+    pub fn white_space(mut self, white_space: WhiteSpace) -> Self {
+        self.white_space = white_space;
+        self
+    }
+
+    /// Sets the first line's indent.
+    #[must_use]
+    pub fn indent(mut self, indent: f32) -> Self {
+        self.indent = indent;
+        self
+    }
+
+    /// Sets whether the fonts' vertical metrics are whole pixels.
+    #[must_use]
+    pub fn whole_pixels(mut self, whole_pixels: bool) -> Self {
+        self.whole_pixels = whole_pixels;
         self
     }
 
@@ -149,6 +253,13 @@ impl LayoutOptions {
     #[must_use]
     pub fn word_break(mut self, word_break: WordBreak) -> Self {
         self.word_break = word_break;
+        self
+    }
+
+    /// Sets whether a word wider than the line may break inside.
+    #[must_use]
+    pub fn overflow_wrap(mut self, overflow_wrap: OverflowWrap) -> Self {
+        self.overflow_wrap = overflow_wrap;
         self
     }
 

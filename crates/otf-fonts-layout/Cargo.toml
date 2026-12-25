@@ -10,8 +10,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-# Tests read the repository's corpus and fixtures, which are not packaged.
-exclude = ["/tests"]
+# Tests and benchmarks read the repository's corpus and fixtures, which are not packaged.
+exclude = ["/tests", "/benches"]
 
 [features]
 default = ["complex-scripts"]
@@ -28,6 +28,11 @@ icu_properties = { workspace = true, features = ["compiled_data"] }
 icu_segmenter = { workspace = true, features = ["compiled_data", "unstable"] }
 # ICU language identifiers, for line breaking by language (D39).
 icu_locale_core.workspace = true
+
+# What a line costs, by the length of its paragraph. Prints times itself.
+[[bench]]
+name = "lines"
+harness = false
 
 [lints]
 workspace = true

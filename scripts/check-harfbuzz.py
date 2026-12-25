@@ -40,6 +40,7 @@ DEVA = f"{NOTO}/NotoSansDevanagari/full/ttf/NotoSansDevanagari-Regular.ttf"
 THAI = f"{NOTO}/NotoSansThai/full/ttf/NotoSansThai-Regular.ttf"
 CJK = f"{EXT}/noto-cjk/Sans/SubsetOTF/JP/NotoSansJP-Regular.otf"
 CFF = f"{EXT}/source-sans/OTF/SourceSans3-Regular.otf"
+LONG_CONTEXT = "corpus/fonts/LongContext-Test.ttf"
 CANTARELL = "corpus/fonts/Cantarell-VF.otf"
 BUNDLED = "crates/otf-fonts-bundled/fonts"
 BUNDLED_SANS = f"{BUNDLED}/NotoSans-Regular.ttf"
@@ -60,6 +61,7 @@ CASES = [
     ("hebrew with points", "single", [HEBREW], "שָׁלוֹם עוֹלָם בְּרֵאשִׁית", {}),
     ("thai", "single", [THAI], "สวัสดีชาวโลก ที่นี่ น้ำ", {}),
     ("japanese", "single", [CJK], "日本語のテキスト、かな漢字。ｶﾀｶﾅ", {}),
+    ("a rule over 24 letters", "single", [LONG_CONTEXT], f"a{'b' * 24} {'b' * 24}a xa{'b' * 24} a{'b' * 23}", {}),
     ("serbian locl", "single", [LATIN], "бгдпт", {"lang": "sr"}),
     (
         "devanagari in the bundled Noto Sans",
