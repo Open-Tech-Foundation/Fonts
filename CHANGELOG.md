@@ -56,6 +56,10 @@ versioning: [SemVer](https://semver.org/).
   shaping is not safe to break (D40).
 - **otf-fonts:** re-exports `Paragraph`, `LineOptions`, `LineLayout`,
   `OverflowWrap`, `WhiteSpace` and `ShapedParagraph`.
+- **otf-fonts-layout:** `LayoutOptions::whole_pixels` rounds each font's
+  ascent, descent and line gap to whole pixels, and the space above the text
+  down to one, so that lines are as high as in Chrome and their baselines are
+  where Chrome has them (D40). It is off by default.
 - Every fuzz target reports how many inputs reach what it tests, and
   `scripts/fuzz.sh` fails one under 20% or without a report (D40).
 

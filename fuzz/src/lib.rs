@@ -89,6 +89,12 @@ pub fn language(b: u8) -> Option<&'static str> {
     }
 }
 
+/// Whether an input has [`whole_pixels`](otf_fonts_layout::LayoutOptions::whole_pixels),
+/// from a byte that also picks other things.
+pub fn whole_pixels(b: u8) -> bool {
+    b.count_ones() % 2 == 1
+}
+
 /// A `white-space` from a byte.
 pub fn white_space(b: u8) -> WhiteSpace {
     match b % 8 {

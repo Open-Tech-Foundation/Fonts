@@ -158,6 +158,13 @@ pub struct LayoutOptions {
     /// room; negative lets it start outside. Lines after a hard break are
     /// not indented.
     pub indent: f32,
+    /// Whether the vertical metrics of the fonts are whole units of the size,
+    /// so whole pixels for a size in pixels, as in Chrome. CSS neither asks
+    /// for that nor forbids it. If so, each font's ascent, descent and line
+    /// gap is rounded on its own, and the space that the line height leaves
+    /// above the text is rounded down; the rest of it is below. The height of
+    /// a line is not rounded where [`line_height`](Self::line_height) sets it.
+    pub whole_pixels: bool,
 }
 
 impl LayoutOptions {
@@ -176,6 +183,7 @@ impl LayoutOptions {
             overflow_wrap: OverflowWrap::Anywhere,
             tab_size: 8.0,
             indent: 0.0,
+            whole_pixels: false,
         }
     }
 
@@ -229,6 +237,13 @@ impl LayoutOptions {
     #[must_use]
     pub fn indent(mut self, indent: f32) -> Self {
         self.indent = indent;
+        self
+    }
+
+    /// Sets whether the fonts' vertical metrics are whole pixels.
+    #[must_use]
+    pub fn whole_pixels(mut self, whole_pixels: bool) -> Self {
+        self.whole_pixels = whole_pixels;
         self
     }
 

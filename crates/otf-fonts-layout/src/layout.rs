@@ -555,10 +555,35 @@ impl FontCache<'_, '_> {
     /// down.
     fn vertical(&self, group: usize, font: usize) -> (f32, f32, f32) {
         let size = self.prep.group(group).map_or(0.0, |g| g.style.size);
-        self.metrics(group, font)
+        let (up, down, gap) = self
+            .metrics(group, font)
             .map_or((0.8 * size, 0.2 * size, 0.0), |m| {
                 (m.ascent, -m.descent, m.line_gap)
-            })
+            });
+        match self.prep.whole_pixels {
+            true => (up.round(), down.round(), gap.round()),
+            false => (up, down, gap),
+        }
+    }
+
+    /// (above, below, gap) of the baseline for the box of a font's text. With
+    /// whole pixels that is with the space `line_height` adds, less than a
+    /// pixel more of it below, and for each font on its own, as in Chrome;
+    /// otherwise [`line_boxes`] adds it, to all fonts together.
+    fn extent(&self, group: usize, font: usize, line_height: LineHeight) -> (f32, f32, f32) {
+        let (up, down, gap) = self.vertical(group, font);
+        if !self.prep.whole_pixels {
+            return (up, down, gap);
+        }
+        let size = self.prep.group(group).map_or(0.0, |g| g.style.size);
+        let leading = match line_height {
+            LineHeight::Normal => gap,
+            LineHeight::Relative(f) => f * size - (up + down),
+            LineHeight::Fixed(h) => h - (up + down),
+        };
+        // Rounding of the size times a number is not a pixel less.
+        let above = (leading / 2.0 + EPSILON).floor();
+        (up + above, down + (leading - above), 0.0)
     }
 
     fn space_glyph(&self, group: usize, font: usize) -> Option<GlyphId> {
@@ -664,7 +689,7 @@ fn line_boxes(
             Some(i) => i,
             None => {
                 // The first available font sets the box.
-                let (a, d, gap) = fonts.vertical(group, 0);
+                let (a, d, gap) = fonts.extent(group, 0, line_height);
                 texts.push(TextBox {
                     group,
                     line_height,
@@ -683,7 +708,7 @@ fn line_boxes(
             if line_height == LineHeight::Normal
                 && let Some(t) = texts.get_mut(index)
             {
-                let (a, d, gap) = fonts.vertical(group, font);
+                let (a, d, gap) = fonts.extent(group, font, line_height);
                 t.ascent = t.ascent.max(a);
                 t.descent = t.descent.max(d);
                 t.gap = t.gap.max(gap);
@@ -772,6 +797,7 @@ fn line_boxes(
         let size = prep.group(t.group).map_or(0.0, |g| g.style.size);
         let (a, d) = (t.ascent, t.descent);
         let height = match t.line_height {
+            _ if prep.whole_pixels => a + d,
             LineHeight::Normal => a + d + t.gap,
             LineHeight::Relative(f) => f * size,
             LineHeight::Fixed(h) => h,

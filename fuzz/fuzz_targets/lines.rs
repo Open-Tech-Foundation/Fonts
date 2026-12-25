@@ -15,7 +15,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use otf_fonts_fuzz::{boxes, language, record, stacks, style, tiling, white_space};
+use otf_fonts_fuzz::{boxes, language, record, stacks, style, tiling, white_space, whole_pixels};
 use otf_fonts_layout::{
     Align, LayoutOptions, LineOptions, OverflowWrap, Paragraph, SpanKind, Style, WhiteSpace,
     WordBreak, layout_spans,
@@ -126,6 +126,7 @@ fn run(data: &[u8]) -> bool {
         1 => Some(Direction::RightToLeft),
         _ => None,
     };
+    options.whole_pixels = whole_pixels(flags);
     let spans = tiling(&text, params, more & 0x20 == 0);
     let boxes = boxes(&text, params, true);
     let base = style(head);

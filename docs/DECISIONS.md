@@ -1447,6 +1447,21 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   - *A break between elements.* In `<b style="white-space:normal">ab-</b>ab`
     in a `nowrap` paragraph, Chrome wraps after the hyphen. We do not: the
     nearest element around both sides is the paragraph (§5.1).
+- **Whole-pixel line metrics** (`LayoutOptions::whole_pixels`) are what Chrome
+  has, for the browser and Typeset, which compare with it. CSS 2.1 §10.8.1
+  leaves the ascent and descent of a font to the browser, so this is an
+  option, and off by default. Measured in Chrome 159:
+  - The ascent, the descent and the line gap are rounded, each on its own.
+    `line-height: normal` is their sum.
+  - Half of what a line height adds goes above the text, rounded down to a
+    whole pixel, so -2.5 is -3. The rest goes below. The height of the line is
+    not rounded.
+  - With `normal`, every font on the line has its own space above and below.
+    Without the option the largest ascent, descent and gap are added up.
+  - `vertical-align: middle` takes the middle of the box with that space.
+  - Chrome on Linux also moves a pixel from the ascent to the descent if
+    rounding made the descent smaller. We do not: it moves the text and not the
+    lines.
 - **Content widths.** `min_content_width` and `max_content_width` are the
   widest line at width 0 and at no width, by the same function as `line`, so
   they cannot differ from the layout. They count the indent and box edges as

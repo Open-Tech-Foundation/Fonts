@@ -84,6 +84,7 @@ fn run(data: &[u8]) -> bool {
         2 => Some("tr".to_owned()),
         _ => Some("not a language!".to_owned()),
     };
+    options.whole_pixels = otf_fonts_fuzz::whole_pixels(head[2]);
     let Ok(block) = layout(stack(), &text, &options) else {
         return false;
     };
@@ -92,6 +93,9 @@ fn run(data: &[u8]) -> bool {
         assert_eq!(line.range.start, at, "lines must tile the text");
         assert!(line.content.end <= line.range.end);
         at = line.range.end;
+        if options.whole_pixels {
+            assert!(line.ascent.fract() == 0.0 && line.descent.fract() == 0.0);
+        }
     }
     if !block.truncated {
         assert_eq!(at, text.len());

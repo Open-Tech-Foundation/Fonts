@@ -14,8 +14,8 @@ use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_layout::{
-    Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineOptions,
-    OverflowWrap, Paragraph, Span, Style, WhiteSpace, WordBreak, layout, layout_spans,
+    Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight,
+    LineOptions, OverflowWrap, Paragraph, Span, Style, WhiteSpace, WordBreak, layout, layout_spans,
 };
 use otf_fonts_shape::Shaper;
 
@@ -1003,4 +1003,122 @@ fn the_base_style_sets_the_paragraph() {
     };
     assert_eq!(of(plain), 1);
     assert_eq!(of(plain.white_space(WhiteSpace::Normal)), 2);
+}
+
+// ----- Whole-pixel line metrics, as in Chrome -----
+
+/// The font at `path` with other vertical metrics, in thousandths of an em.
+fn with_metrics(path: &str, ascent: i16, descent: i16, gap: i16) -> Shaper {
+    let path = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
+    let mut data = std::fs::read(path).unwrap();
+    // `hhea` and `OS/2` both have the three next to each other.
+    for (tag, at) in [(b"hhea", 4), (b"OS/2", 68)] {
+        let record = data[12..].chunks(16).find(|r| r.starts_with(tag)).unwrap();
+        let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+        let values = [ascent, -descent, gap].map(i16::to_be_bytes).concat();
+        data[offset + at..][..6].copy_from_slice(&values);
+    }
+    let font = Font::from_bytes(data.into(), 0).unwrap();
+    Shaper::new(&font, &Variations::new()).unwrap()
+}
+
+/// `<div style="font: 16px Noto Sans; line-height: …">a</div>`, by its height
+/// and its baseline in Chrome: ascent and descent are whole pixels, each
+/// rounded on its own, and so is the space above the text, rounded down. CSS
+/// 2.1 §10.8.1 leaves how to get them from the font to the browser.
+#[test]
+fn line_metrics_in_whole_pixels() {
+    use LineHeight::{Fixed, Normal, Relative};
+    for (size, line_height, height, baseline) in [
+        (16.0, Normal, 22.0, 17.0),
+        (15.0, Normal, 20.0, 16.0),
+        (17.0, Normal, 23.0, 18.0),
+        (13.3, Normal, 18.0, 14.0),
+        (16.0, Relative(1.0), 16.0, 14.0),
+        (16.0, Relative(1.2), 19.2, 15.0),
+        (16.0, Relative(1.5), 24.0, 18.0),
+        (15.0, Relative(1.1), 16.5, 14.0),
+        // 18 and 21 pixels, though not exactly in floating point.
+        (15.0, Relative(1.2), 18.0, 15.0),
+        (15.0, Relative(1.4), 21.0, 16.0),
+        (13.3, Relative(1.5), 19.95, 14.0),
+        // Half a pixel goes below, also where the text is taller.
+        (16.0, Fixed(17.0), 17.0, 14.0),
+        (16.0, Fixed(17.7), 17.7, 14.0),
+        (16.0, Fixed(20.0), 20.0, 16.0),
+        (16.0, Fixed(23.0), 23.0, 17.0),
+        (17.0, Fixed(20.0), 20.0, 16.0),
+        (16.0, Fixed(30.5), 30.5, 21.0),
+    ] {
+        let options = LayoutOptions::new(size).line_height(line_height);
+        let block = layout(noto(), "a\na", &options.clone().whole_pixels(true)).unwrap();
+        let line = &block.lines[0];
+        let got = (line.height, line.baseline);
+        let ok = close(got.0, height) && close(got.1, baseline);
+        assert!(ok, "{size} {line_height:?}: {got:?}");
+        assert!(close(block.lines[1].baseline, height + baseline));
+        assert!(line.ascent.fract() == 0.0 && line.descent.fract() == 0.0);
+        // It is an option: without it, nothing is rounded.
+        let exact = &layout(noto(), "a", &options).unwrap().lines[0];
+        assert!(close(exact.ascent, 1.069 * size), "{}", exact.ascent);
+    }
+}
+
+/// The line gap is rounded too, and with `line-height: normal` every font on
+/// the line has its own space above and below. Fonts with ascent, descent and
+/// gap 0.9, 0.2, 0.33 and 0.83, 0.31, 0.12; heights and baselines as in Chrome.
+#[test]
+fn whole_pixels_with_line_gaps_and_fallback() {
+    let fonts = [
+        with_metrics("corpus/fonts/LongContext-Test.ttf", 900, 200, 330),
+        with_metrics(
+            "crates/otf-fonts-bundled/fonts/NotoSans-Regular.ttf",
+            830,
+            310,
+            120,
+        ),
+    ];
+    for (size, line_height, height, baseline) in [
+        (16.0, LineHeight::Normal, 22.0, 16.0),
+        (17.0, LineHeight::Normal, 24.0, 18.0),
+        (13.3, LineHeight::Normal, 19.0, 14.0),
+        (16.0, LineHeight::Fixed(23.0), 23.0, 17.0),
+        (17.0, LineHeight::Fixed(23.0), 23.0, 17.0),
+        (13.3, LineHeight::Fixed(23.0), 23.0, 16.0),
+    ] {
+        let options = LayoutOptions::new(size).line_height(line_height);
+        // `z` is in the second font only.
+        for text in ["a", "az"] {
+            let block = layout(&fonts, text, &options.clone().whole_pixels(true)).unwrap();
+            let fonts: Vec<usize> = block.lines[0].runs.iter().map(|r| r.font).collect();
+            assert_eq!(fonts, (0..text.len()).collect::<Vec<_>>());
+            let got = (block.height, block.lines[0].baseline);
+            assert!(got == (height, baseline), "{size} {text}: {got:?}");
+        }
+    }
+}
+
+/// `a<span style="font-size: 11px; vertical-align: middle; line-height: …">b`:
+/// the middle is that of the box with its space, which is not even above and
+/// below. The span's baseline and the line's height as in Chrome.
+#[test]
+fn whole_pixels_in_the_middle() {
+    let base = Style::new(noto(), 16.0);
+    let small = Style::new(noto(), 11.0).baseline_shift(otf_fonts_layout::BaselineShift::Middle);
+    for (line_height, height, baseline) in [
+        (LineHeight::Normal, 22.0, 17.219),
+        (LineHeight::Fixed(20.0), 22.719, 16.719),
+        (LineHeight::Fixed(23.0), 24.219, 17.219),
+        (LineHeight::Fixed(24.5), 24.969, 16.469),
+    ] {
+        let spans = [
+            Span::text(0..1, base),
+            Span::text(1..2, small.line_height(line_height)),
+        ];
+        let options = LayoutOptions::new(16.0).whole_pixels(true);
+        let block = layout_spans("ab", &base, &spans, &[], &options).unwrap();
+        let got = (block.height, block.lines[0].runs[1].baseline);
+        let ok = close(got.0, height) && close(got.1, baseline);
+        assert!(ok, "{line_height:?}: {got:?}");
+    }
 }

@@ -17,7 +17,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use otf_fonts_fuzz::{boxes, is_inside, language, record, style, tiling, white_space, wraps};
+use otf_fonts_fuzz::{
+    boxes, is_inside, language, record, style, tiling, white_space, whole_pixels, wraps,
+};
 use otf_fonts_layout::{
     Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, OverflowWrap,
     Span, Style, WhiteSpace, WordBreak, layout_spans,
@@ -86,6 +88,7 @@ fn run(data: &[u8]) -> bool {
         (true, false) => OverflowWrap::BreakWord,
     };
     options.shape.language = language(head[1] ^ head[2]).map(str::to_owned);
+    options.whole_pixels = whole_pixels(head[2]);
     let valid = flags & 0x80 == 0;
     let spans = if valid {
         tiling(&text, params, flags & 0x40 != 0)

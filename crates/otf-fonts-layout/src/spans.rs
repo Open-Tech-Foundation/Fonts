@@ -400,6 +400,8 @@ pub(crate) struct Prepared<'a> {
     pub base: Group<'a>,
     /// The base style's line height, which spans without one take.
     pub line_height: LineHeight,
+    /// As [`LayoutOptions::whole_pixels`].
+    pub whole_pixels: bool,
 }
 
 /// The ligatures CSS turns off when letter spacing is not zero.
@@ -468,6 +470,7 @@ impl<'a> Prepared<'a> {
                 cj_breaks: is_chinese_or_japanese(paragraph),
             },
             line_height: base.line_height.unwrap_or(options.line_height),
+            whole_pixels: options.whole_pixels,
         }
     }
 
