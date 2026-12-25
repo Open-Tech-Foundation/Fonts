@@ -1359,8 +1359,12 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   Three more are made equal first, and counted: right-to-left lines that
   overflow are moved to the right edge, no box is put over an empty line, and
   one that starts with spaces starts after them (D38).
-  Lines after one that ends elsewhere hold other text, so they are counted and
-  not compared.
+  After a line that ends elsewhere, it goes on at the next place where both
+  have a line start. Heights are then compared from the top of each line, to
+  0.02, as there can be another number of lines above; all else still to the
+  bit. The lines before that place hold other text, and so does a last line
+  that only one of the two cuts. They are counted and not compared: about 1% of
+  all, and 16% when it stopped at the first such line.
 - **Reusing glyphs** (`ShapedParagraph` in `otf-fonts-shape`). Until now each
   line was shaped whole after breaking. Now a line is still split into runs
   anew, since where it ends decides its levels (rule L1) and the script of

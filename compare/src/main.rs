@@ -3,8 +3,9 @@
 //!
 //! The release had bugs that are fixed here, so some differences are meant.
 //! [`Accepted`] lists every one, each with what must hold for it; anything
-//! else is an error. All are counted and printed. The lines after one that
-//! ends elsewhere cannot be compared; they are counted too.
+//! else is an error. All are counted and printed. After a line that ends
+//! elsewhere, the lines up to the next place where both have a line start
+//! cannot be compared; they are counted too.
 //!
 //! `cargo run --release [seconds] [seed]` in this directory (`tsr compare`),
 //! on every core. Fonts come from `corpus/fonts`, and `corpus/external` if it
@@ -146,9 +147,12 @@ pub struct Seen {
     shortened: u64,
     /// It was given no width.
     natural: bool,
+    /// It has a limit on lines and more text than that.
+    truncated: bool,
 }
 
 pub struct SeenLine {
+    start: usize,
     end: usize,
     content_end: usize,
     /// It is wider than the width it was given.
@@ -168,9 +172,29 @@ pub struct SeenLine {
     width: f32,
     /// Its glyphs, atoms and height, but not where they are.
     glyphs: String,
-    /// Everything but the boxes, where it starts and its width.
+    /// Everything but the boxes, where it starts, its width and `heights`.
     bare: String,
+    /// Everything but `heights`.
+    placed: String,
+    /// Where the line and all on it are below its top. Lines above decide the
+    /// rounding of these.
+    heights: Vec<f32>,
     all: String,
+}
+
+impl SeenLine {
+    /// All on it is as far below its top as in the other.
+    fn level_with(&self, other: &Self) -> bool {
+        let pairs = self.heights.iter().zip(&other.heights);
+        self.heights.len() == other.heights.len()
+            && pairs.into_iter().all(|(a, b)| (a - b).abs() < 0.02)
+    }
+}
+
+impl Seen {
+    fn line_at(&self, start: usize) -> Option<&SeenLine> {
+        self.lines.iter().find(|l| l.start == start)
+    }
 }
 
 /// A change to the options, to see why the release gave what it did.
@@ -252,7 +276,8 @@ const ACCEPTED: [(Accepted, &str); 7] = [
 #[derive(Debug, Default, PartialEq)]
 struct Outcome {
     accepted: Vec<Accepted>,
-    /// Lines after one that ends elsewhere.
+    /// Lines after one that ends elsewhere, until both start one at the same
+    /// place, and those by a limit that only one of the two has reached.
     not_compared: usize,
 }
 
@@ -260,36 +285,56 @@ struct Outcome {
 /// list. `probe` gives the old block with other options.
 fn compare(new: &Seen, old: &Seen, probe: impl Fn(Probe) -> Seen) -> Result<Outcome, String> {
     let mut out = Outcome::default();
-    for (i, a) in new.lines.iter().enumerate() {
-        let Some(b) = old.lines.get(i) else {
-            return Err(format!("line {i} is new: {}", a.all));
-        };
-        if a.all == b.all {
+    let (mut i, mut j) = (0, 0);
+    // A line ended elsewhere, or was set in another way.
+    let mut drifted = false;
+    let cut = new.truncated || old.truncated;
+    while let (Some(a), Some(b)) = (new.lines.get(i), old.lines.get(j)) {
+        // On to the next place where both have a line start.
+        if a.start < b.start {
+            (i, out.not_compared) = (i + 1, out.not_compared + 1);
             continue;
         }
-        let blank = a.blank && b.blank && a.end == b.end;
+        if b.start < a.start {
+            j += 1;
+            continue;
+        }
+        // The last line there is room for is cut, and only in one of them.
+        let last = i + 1 == new.lines.len() || j + 1 == old.lines.len();
+        if i != j && cut && last {
+            break;
+        }
+        (i, j) = (i + 1, j + 1);
+        if a.all == b.all || (drifted && a.placed == b.placed && a.level_with(b)) {
+            continue;
+        }
+        let blank = a.blank && b.blank && a.end == b.end && a.level_with(b);
         if blank && b.boxes == 0 && a.boxes > 0 && a.bare == b.bare {
             out.accepted.push(Accepted::BlankLineBoxes);
             continue;
         }
         let as_wide = b.tabs || (a.width - b.width).abs() < 0.01;
-        let same = a.glyphs == b.glyphs && a.edges == b.edges && as_wide;
+        let same = a.glyphs == b.glyphs && a.edges == b.edges && as_wide && a.level_with(b);
         if b.boxed_break && same && a.boxes > b.boxes {
             out.accepted.push(Accepted::BreakPiece);
             continue;
         }
-        let Some(why) = accept(i, a, b, probe) else {
+        let Some(why) = accept(a, b, &probe) else {
             return Err(different(&a.all, &b.all));
         };
         out.accepted.push(why);
-        out.not_compared = new.lines.len() - i - 1;
-        return Ok(out);
+        drifted = true;
     }
-    if new.lines.len() != old.lines.len() {
+    out.not_compared += new.lines.len() - i;
+    let end = |seen: &Seen| seen.lines.last().map(|l| l.end);
+    let same_count = new.lines.len() == old.lines.len();
+    if (!drifted && !same_count) || (!cut && end(new) != end(old)) {
         return Err(format!(
-            "{} lines, not {}",
+            "{} lines up to {:?}, not {} up to {:?}",
             new.lines.len(),
-            old.lines.len()
+            end(new),
+            old.lines.len(),
+            end(old)
         ));
     }
     // Boxes can make the block wider.
@@ -299,8 +344,8 @@ fn compare(new: &Seen, old: &Seen, probe: impl Fn(Probe) -> Seen) -> Result<Outc
     Ok(out)
 }
 
-/// Why line `i` may differ, if it may.
-fn accept(i: usize, a: &SeenLine, b: &SeenLine, probe: impl Fn(Probe) -> Seen) -> Option<Accepted> {
+/// Why a line may differ, if it may.
+fn accept(a: &SeenLine, b: &SeenLine, probe: impl Fn(Probe) -> Seen) -> Option<Accepted> {
     let same_end = a.end == b.end;
     if b.overflows && !b.ellipsis && a.end < b.end {
         return Some(Accepted::Shorter);
@@ -322,7 +367,7 @@ fn accept(i: usize, a: &SeenLine, b: &SeenLine, probe: impl Fn(Probe) -> Seen) -
             uncut: true,
             ..Probe::default()
         });
-        if uncut.lines.get(i).is_some_and(|l| l.overflows) {
+        if uncut.line_at(b.start).is_some_and(|l| l.overflows) {
             return Some(Accepted::CutShorter);
         }
     }
@@ -331,7 +376,7 @@ fn accept(i: usize, a: &SeenLine, b: &SeenLine, probe: impl Fn(Probe) -> Seen) -
             nudge,
             ..Probe::default()
         });
-        near.lines.get(i).is_some_and(|l| {
+        near.line_at(a.start).is_some_and(|l| {
             (l.end, l.content_end, l.ellipsis) == (a.end, a.content_end, a.ellipsis)
         })
     });
@@ -559,7 +604,22 @@ macro_rules! version {
                     }
                 }
                 let natural = options.width.is_none();
+                // The line with its top at 0, and all that is below that.
+                let split = |line: &Line| {
+                    let (mut line, top) = (line.clone(), line.top);
+                    let mut heights = Vec::new();
+                    let mut take = |y: &mut f32| heights.push(std::mem::take(y) - top);
+                    take(&mut line.top);
+                    take(&mut line.baseline);
+                    for run in &mut line.runs {
+                        take(&mut run.baseline);
+                        run.glyphs.iter_mut().for_each(|g| take(&mut g.y));
+                    }
+                    line.atoms.iter_mut().for_each(|a| take(&mut a.baseline));
+                    (line, heights)
+                };
                 let line = |line: &Line| SeenLine {
+                    start: line.range.start,
                     end: line.range.end,
                     content_end: line.content.end,
                     overflows: options.width.is_some_and(|w| line.width > w + 0.001),
@@ -592,14 +652,17 @@ macro_rules! version {
                         out + &format!(" {} atoms", line.atoms.len())
                     },
                     bare: {
-                        let mut bare = line.clone();
+                        let (mut bare, _) = split(line);
                         (bare.x, bare.width) = (0.0, 0.0);
                         bare.boxes.clear();
                         format!("{bare:?}")
                     },
+                    placed: format!("{:?}", split(line).0),
+                    heights: split(line).1,
                     all: format!("{line:?}"),
                 };
                 let lines = block.lines.iter().map(line).collect();
+                let truncated = block.truncated;
                 let rest = Layout {
                     lines: Vec::new(),
                     ..block
@@ -607,6 +670,7 @@ macro_rules! version {
                 Seen {
                     lines,
                     natural,
+                    truncated,
                     rest: format!("{rest:?}"),
                     moved,
                     left_out: 0,
@@ -795,8 +859,9 @@ fn main() {
         count(&widened)
     );
     println!(
-        "not compared: {} lines, after one that ends elsewhere",
-        count(&not_compared)
+        "not compared: {} lines ({:.2}%), from one that ends elsewhere to the next start in both",
+        count(&not_compared),
+        100.0 * count(&not_compared) as f64 / count(&lines).max(1) as f64
     );
     let rounding = count(&accepted[ACCEPTED.len() - 1]);
     if rounding * 1000 > count(&texts) {
@@ -812,6 +877,7 @@ mod tests {
     /// A line that ends at `end` and is what its fields say.
     fn line(end: usize) -> SeenLine {
         SeenLine {
+            start: 0,
             end,
             content_end: end,
             overflows: false,
@@ -825,14 +891,20 @@ mod tests {
             width: 0.0,
             glyphs: String::new(),
             bare: format!("bare {end}"),
+            placed: format!("line {end}"),
+            heights: vec![0.0, 1.0],
             all: format!("line {end}"),
         }
     }
 
-    fn block(lines: Vec<SeenLine>) -> Seen {
+    fn block(mut lines: Vec<SeenLine>) -> Seen {
+        for i in 1..lines.len() {
+            lines[i].start = lines[i - 1].end;
+        }
         Seen {
             lines,
             natural: false,
+            truncated: false,
             rest: String::new(),
             moved: 0,
             left_out: 0,
@@ -842,9 +914,9 @@ mod tests {
 
     /// Compares two lines; `near` is what 0.9.1 gives for any probe.
     fn one(new: SeenLine, old: SeenLine, near: fn() -> SeenLine) -> Option<Accepted> {
-        let outcome = compare(&block(vec![new]), &block(vec![old]), |_| {
-            block(vec![near()])
-        });
+        // Both go on to the end of the text.
+        let whole = |first| block(vec![first, line(99)]);
+        let outcome = compare(&whole(new), &whole(old), |_| block(vec![near()]));
         outcome.ok().map(|o| o.accepted[0])
     }
 
@@ -918,6 +990,52 @@ mod tests {
         let new = block(vec![blank(2, "x"), after("a")]);
         let old = block(vec![blank(0, "x"), after("b")]);
         assert!(compare(&new, &old, |_| block(vec![])).is_err());
+    }
+
+    #[test]
+    fn after_a_difference_it_goes_on_where_both_have_a_line() {
+        let wide = || SeenLine {
+            overflows: true,
+            ..line(7)
+        };
+        let none = |_| block(vec![line(99)]);
+        let old = || block(vec![wide(), line(12), line(20), line(30)]);
+        let new = || block(vec![line(5), line(9), line(12), line(20), line(30)]);
+        let got = compare(&new(), &old(), none).unwrap();
+        // 5..9 and 9..12.
+        assert_eq!(
+            (got.accepted, got.not_compared),
+            (vec![Accepted::Shorter], 2)
+        );
+
+        // Lower down by the line more, and by the rounding of that.
+        let mut lower = new();
+        lower.lines[3].all = "lower".to_owned();
+        lower.lines[3].heights[1] += 0.001;
+        assert!(compare(&lower, &old(), none).is_ok());
+        lower.lines[3].heights[1] += 0.1;
+        assert!(compare(&lower, &old(), none).is_err());
+        // Another line after it is an error, and so is another end.
+        let mut other = new();
+        other.lines[3].all = "other".to_owned();
+        other.lines[3].placed = "other".to_owned();
+        assert!(compare(&other, &old(), none).is_err());
+        let mut short = new();
+        short.lines.pop();
+        assert!(compare(&short, &old(), none).is_err());
+        // Without a difference before it, heights are compared to the bit.
+        let mut lower = old();
+        lower.lines[1].all = "lower".to_owned();
+        assert!(compare(&lower, &old(), none).is_err());
+
+        // With a limit, the last line of one is cut.
+        let mut limited = new();
+        limited.lines.truncate(4);
+        limited.lines[3].placed = "cut".to_owned();
+        limited.lines[3].all = "cut".to_owned();
+        limited.truncated = true;
+        let got = compare(&limited, &old(), none).unwrap();
+        assert_eq!(got.not_compared, 3);
     }
 
     #[test]
