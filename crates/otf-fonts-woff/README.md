@@ -55,8 +55,8 @@ let font = otf_fonts_core::Font::from_bytes(sfnt.into(), 0)?;
 ## Dependencies
 
 [`otf-compress`](https://crates.io/crates/otf-compress) for zlib and Brotli.
-Its Brotli decoder is Dropbox's pure-Rust port of Google's, with `unsafe`
-off and an output limit.
+Its decoders are its own code, with an output limit, and it has no
+dependencies.
 
 ## Part of Fonts
 

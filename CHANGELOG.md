@@ -127,6 +127,10 @@ The same input can give other lines than in 0.9.1 (see Fixed for why):
 `layout` and `layout_spans` are now loops over `Paragraph::line`, and give what
 they did but for these.
 
+**otf-fonts-woff** uses `otf-compress` 0.4, whose Brotli decoder is its own
+code. `brotli-decompressor` and `alloc-no-stdlib` are no longer dependencies.
+WOFF and WOFF2 files decode to the same bytes (D24).
+
 ### Fixed
 - **otf-fonts-layout:** a line whose first word is too wide goes on where a
   negative margin after the word, or an object of negative width, brings it

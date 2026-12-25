@@ -411,6 +411,10 @@ bites. PDF creation itself is gated in the PDF repo.
   - **Licence:** its allocator dependency `alloc-no-stdlib` is BSD-3-Clause,
     allowed in `deny.toml` for that crate only. ES-Runtime allows
     BSD-3-Clause outright.
+  - **Since Fonts 0.10:** `otf-compress` 0.4, whose Brotli decoder is its own
+    code, written from RFC 7932. `brotli-decompressor` and `alloc-no-stdlib`
+    are gone, and with them that exception. The API is the same, and so is
+    every font `tsr woff` decodes.
 - **Target is fontTools' output:** `fonttools ttLib.woff2 decompress`, byte
   for byte, as F6's acceptance says. That fixes every choice a decoder
   otherwise makes freely:
