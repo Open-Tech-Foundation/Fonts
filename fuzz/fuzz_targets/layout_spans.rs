@@ -117,6 +117,7 @@ fn run(data: &[u8]) -> bool {
         && spans.iter().all(|s| {
             s.style()
                 .is_none_or(|s| s.letter_spacing >= 0.0 && s.word_spacing >= 0.0)
+                && s.as_atom().is_none_or(|a| a.width >= 0.0)
         });
     for line in &block.lines {
         assert_eq!(line.range.start, at, "lines must tile the text");
@@ -142,13 +143,14 @@ fn run(data: &[u8]) -> bool {
             .map(|g| g.advance)
             .sum();
         let atoms: f32 = line.atoms.iter().map(|a| a.width).sum();
+        let sizes: f32 = line.atoms.iter().map(|a| a.width.abs()).sum();
         let edges: f32 = line
             .boxes
             .iter()
             .flat_map(BoxFragment::edges)
             .map(|e| e.edge.width())
             .sum();
-        let slack = 0.01 + 1e-4 * (glyphs.abs() + atoms + edges.abs());
+        let slack = 0.01 + 1e-4 * (glyphs.abs() + sizes + edges.abs());
         // Without what hangs: spaces where it wraps, and those with no room
         // before a hard break.
         let hung = glyphs + atoms + edges - line.width;

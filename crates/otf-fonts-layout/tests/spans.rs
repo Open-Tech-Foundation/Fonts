@@ -849,7 +849,7 @@ fn invalid_spans_are_errors() {
         (0, SpanProblem::NotObjectReplacement)
     );
     for bad in [
-        Atom::new(-1.0, 1.0, 1.0),
+        Atom::new(f32::NEG_INFINITY, 1.0, 1.0),
         Atom::new(f32::NAN, 1.0, 1.0),
         Atom::new(1.0, f32::INFINITY, 1.0),
         Atom::new(1.0, 1.0, f32::NEG_INFINITY),

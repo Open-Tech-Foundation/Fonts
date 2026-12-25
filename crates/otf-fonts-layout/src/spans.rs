@@ -224,7 +224,8 @@ impl<'a> Style<'a> {
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Atom {
-    /// Its width.
+    /// Its width with its margins, which can make it negative: what follows
+    /// is then over what comes before.
     pub width: f32,
     /// Its height above the baseline.
     pub ascent: f32,
@@ -348,7 +349,7 @@ pub enum SpanProblem {
     InvalidLetterSpacing(f32),
     /// The word spacing is not finite.
     InvalidWordSpacing(f32),
-    /// An atom's width is negative, or a measure is not finite.
+    /// An atom's width, ascent or descent is not finite.
     InvalidAtom,
     /// The line height is negative, NaN or infinite.
     InvalidLineHeight(f32),
@@ -369,7 +370,7 @@ impl fmt::Display for SpanProblem {
             Self::InvalidSize(v) => write!(f, "invalid size {v}"),
             Self::InvalidLetterSpacing(v) => write!(f, "invalid letter spacing {v}"),
             Self::InvalidWordSpacing(v) => write!(f, "invalid word spacing {v}"),
-            Self::InvalidAtom => f.write_str("atom width negative or a measure not finite"),
+            Self::InvalidAtom => f.write_str("atom measure not finite"),
             Self::InvalidLineHeight(v) => write!(f, "invalid line height {v}"),
             Self::InvalidBaselineShift(v) => write!(f, "invalid baseline shift {v}"),
         }
@@ -602,7 +603,7 @@ fn validate_spans(text: &str, spans: &[Span<'_>]) -> Result<(), Error> {
                 let finite = [atom.width, atom.ascent, atom.descent]
                     .iter()
                     .all(|v| v.is_finite());
-                if !finite || atom.width < 0.0 {
+                if !finite {
                     return fail(index, SpanProblem::InvalidAtom);
                 }
                 if let BaselineShift::Length(v) = atom.baseline_shift

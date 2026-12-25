@@ -120,6 +120,9 @@ The same input can give other lines than in 0.9.1 (see Fixed for why):
 they did but for these.
 
 ### Fixed
+- **otf-fonts-layout:** an `Atom` with a negative width, as an object with
+  negative margins has, is laid out. It was `SpanProblem::InvalidAtom`, which
+  is now only for measures that are not finite.
 - **otf-fonts-layout:** the start edge of a box that starts with a space no
   longer overflows the line before if the word there fits without it. The box
   starts on the next line (D38).

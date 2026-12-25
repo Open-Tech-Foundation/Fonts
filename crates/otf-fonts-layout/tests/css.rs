@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_layout::{
-    Align, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight,
+    Align, Atom, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight,
     LineOptions, OverflowWrap, Paragraph, Span, Style, WhiteSpace, WholePixelMetrics, WordBreak,
     layout, layout_spans,
 };
@@ -1401,6 +1401,75 @@ fn the_line_of_a_moved_box_starts_after_its_space() {
     let cut = paragraph.line(4, &options).unwrap().unwrap().line;
     assert!(cut.ellipsis && cut.width <= 50.0, "{}", cut.width);
     assert!(cut.content.start == 5 && cut.content.end > 5);
+}
+
+/// Where the glyphs of `text` are, in text order, with objects as wide as
+/// `atoms`, and where the objects are.
+fn with_objects(text: &str, atoms: &[f32], options: &LayoutOptions) -> Vec<(Vec<f32>, Vec<f32>)> {
+    let base = Style::new(noto(), 16.0);
+    let (mut spans, mut at) = (Vec::new(), 0);
+    for (part, i) in text.split_inclusive('\u{fffc}').zip(0..) {
+        let end = at + part.len();
+        let letters = part.trim_end_matches('\u{fffc}').len();
+        if letters > 0 {
+            spans.push(Span::text(at..at + letters, base));
+        }
+        if letters < part.len() {
+            spans.push(Span::atom(at + letters..end, Atom::new(atoms[i], 5.0, 0.0)));
+        }
+        at = end;
+    }
+    let block = layout_spans(text, &base, &spans, &[], options).unwrap();
+    let on = |l: &Line| {
+        let mut glyphs: Vec<(u32, f32)> = (l.runs.iter().flat_map(|r| &r.glyphs))
+            .map(|g| (g.cluster, g.x))
+            .collect();
+        glyphs.sort_by_key(|g| g.0);
+        let glyphs = glyphs.into_iter().map(|g| g.1).collect();
+        (glyphs, l.atoms.iter().map(|a| a.x).collect())
+    };
+    block.lines.iter().map(on).collect()
+}
+
+fn assert_objects(got: &[(Vec<f32>, Vec<f32>)], want: &[(&[f32], &[f32])], what: &str) {
+    let near =
+        |a: &[f32], b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| close(*a, *b));
+    let same = got.len() == want.len()
+        && (got.iter().zip(want)).all(|(a, b)| near(&a.0, b.0) && near(&a.1, b.1));
+    assert!(same, "{what}: {got:?}, not {want:?}");
+}
+
+/// `ab<img style="width: 10px; margin-left: -30px">cd`: margins can make an
+/// object less wide than nothing (CSS 2.1 §8.3), and what follows goes over
+/// what comes before. An object's `x` is that of its margin box.
+#[test]
+fn an_object_of_negative_width_pulls_what_follows_back() {
+    let options = LayoutOptions::new(16.0);
+    let text = "ab\u{fffc}cd";
+    let line: (&[f32], &[f32]) = (&[0.0, 8.97, -1.17, 6.5], &[18.83]);
+    for width in [50.0, 200.0] {
+        let got = with_objects(text, &[-20.0], &options.clone().width(width));
+        assert_objects(&got, &[line], "in text");
+    }
+    // As wide as the text less the object.
+    let right = options.clone().width(200.0).align(Align::Right);
+    let got = with_objects(text, &[-20.0], &right);
+    let line: (&[f32], &[f32]) = (&[183.64, 192.61, 182.47, 190.14], &[202.47]);
+    assert_objects(&got, &[line], "right");
+    // First on the line, whose width is less than nothing.
+    let got = with_objects("\u{fffc}cd", &[-20.0], &right);
+    assert_objects(&got, &[(&[182.47, 190.14], &[202.47])], "first");
+    // Justified, only the space grows.
+    let justify = options.clone().width(80.0).align(Align::Justify);
+    let justify = justify.overflow_wrap(OverflowWrap::Normal);
+    let got = with_objects("word \u{fffc}word word word", &[-20.0], &justify);
+    assert_eq!(got.len(), 3);
+    assert!(close(got[0].1[0], 61.61), "{:?}", got[0]);
+    // A block of only that is as wide as nothing.
+    let base = Style::new(noto(), 16.0);
+    let spans = [Span::atom(0..3, Atom::new(-20.0, 5.0, 0.0))];
+    let block = layout_spans("\u{fffc}", &base, &spans, &[], &options).unwrap();
+    assert_eq!((block.lines[0].width, block.width), (-20.0, 0.0));
 }
 
 // ----- Whole-pixel line metrics, as in Chrome -----

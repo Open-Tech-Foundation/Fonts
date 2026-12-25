@@ -966,8 +966,7 @@ follows CSS, that is why.
   `Error::InvalidSpan { index, problem }` (`index` is `spans.len()` when
   the spans stop before the text does). A style with no fonts, a size that
   is not finite and positive, a non-finite letter spacing, a negative or
-  non-finite line height, or an atom whose width is negative or whose
-  measures are not finite is also an `InvalidSpan`; the same faults in the
+  non-finite line height, or an atom whose measures are not finite is also an `InvalidSpan`; the same faults in the
   base style are `Error::InvalidBase(problem)`, checked even for empty
   text. Requiring a tiling, rather than filling gaps with a
   default style, keeps one rule for every byte; Typeset's spans tile

@@ -258,7 +258,10 @@ pub fn tiling(text: &str, params: &[u8], atoms: bool) -> Vec<Span<'static>> {
                     spans.push(decorate(span, style_byte));
                 }
                 let size = f32::from(style_byte % 64);
-                let atom = Span::atom(i..i + 3, Atom::new(size, size / 2.0, size / 4.0)).tag(tag);
+                // Some are narrower than nothing, by their margins.
+                let width = if style_byte >= 192 { -size } else { size };
+                let atom = Atom::new(width, size / 2.0, size / 4.0);
+                let atom = Span::atom(i..i + 3, atom).tag(tag);
                 spans.push(decorate(atom, style_byte.rotate_left(3)));
                 start = i + 3;
             }
