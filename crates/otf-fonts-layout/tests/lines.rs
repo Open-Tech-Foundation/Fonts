@@ -503,12 +503,14 @@ fn content_widths(
     }
     assert_eq!(min, block(&counted).width, "{text:?}");
     let widest = block(options);
-    assert_eq!(max, widest.width, "{text:?}");
+    // A negative indent can take the whole line back further than that.
+    assert_eq!(max, widest.width.max(min), "{text:?}");
     // In them nothing overflows, and nothing wraps.
     let narrow = block(&options.clone().width(min));
     assert!(narrow.width <= min + 0.01, "{text:?}");
     let wide = block(&options.clone().width(max));
     assert_eq!(wide.lines.len(), widest.lines.len(), "{text:?}");
+    assert!(min <= max, "{text:?}");
     (min, max)
 }
 
@@ -631,7 +633,10 @@ fn content_widths_count_the_indent_on_the_first_line() {
     // Room for the first word before the edge.
     let (hanging, hanging_max) = widths(-40.0);
     assert_eq!(hanging, min);
-    assert!(close(hanging_max, max - 40.0));
+    // The whole line is less wide than its second word then, as in Chrome.
+    assert!(max - 40.0 < min);
+    assert_eq!(hanging_max, min);
+    assert!(close(widths(-10.0).1, max - 10.0));
     // Right to left the same.
     let hebrew = "של עולמות";
     let (min, max) = plain_widths(hebrew, &[], &whole_words().indent(100.0));

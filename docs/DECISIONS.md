@@ -1506,17 +1506,25 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   - Chrome on Linux also moves a pixel from the ascent to the descent if
     rounding made the descent smaller. We do not: it moves the text and not the
     lines.
-- **Content widths.** `min_content_width` and `max_content_width` are the
-  widest line at width 0 and at no width, by the same function as `line`, so
-  they cannot differ from the layout. They count the indent and box edges as
-  the lines do, and are not kept.
-  With something of negative width a line can be narrower than a piece of it:
-  objects of 50 and -20 make a line of 30. CSS Sizing 3 does not settle what the
-  max-content width is then. Chrome 159 always has the larger of the line
-  without wrapping and its widest piece between places to wrap, 50 here, so
-  `max_content_width` is that too, and can be more than the width of a block
-  laid out without one. With `nowrap` there is only the line. The smallest
-  width is still that of the block at width 0.
+- **Content widths.** `min_content_width` and `max_content_width` lay the text
+  out at width 0 and at no width, by the same function as `line`, so they
+  cannot differ from the layout. They count the indent and box edges as the
+  lines do, and are not kept.
+  Something of negative width, or a negative indent, can make a line narrower
+  than what comes first on it, so the rule is how far the text reaches:
+  - The smallest width is the furthest the text reaches at width 0. Objects of
+    50 and -60 fit on one line there, which reaches 50 before it goes back; in
+    less than 50 it overflows, and the smallest width is there to avoid that
+    (CSS Sizing 3 §5.1). Each object counts on a line of its own, so objects
+    of -20 and 10 have 10. Text goes on as at width 0, so with `text-indent:
+    -9999px`, which hides text behind an image, the width is 0.
+  - The largest is that of the widest line without wrapping, and no less than
+    the smallest: 50 for objects of 50 and -20, whose line is 30. It can be
+    more than the width of a block laid out without one. With `nowrap` both
+    are that of the line.
+  - Chrome 159 has the same in all we measured but one: in `words <b
+    style="margin-left:-90px">I</b> word` it has 38.4, though `words` reaches
+    46.1. We have 46.1, by the rule.
 - **`overflow_wrap` is an enum,** `OverflowWrap`, with the values of CSS Text
   3: `Normal`, `Anywhere` and `BreakWord`. It was a `bool` (D38), which had
   no way to say whether its breaks count in the smallest width. `Anywhere`

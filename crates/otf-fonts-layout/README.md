@@ -152,7 +152,9 @@ changes the shaping.
 widest piece that no line break divides, and the widest line without
 wrapping, for sizing a box to its text. As in CSS, the breaks inside words
 of `OverflowWrap::Anywhere`, the default here, make the first smaller, and
-those of `BreakWord` do not.
+those of `BreakWord` do not. The first is the furthest the text reaches at
+width 0, and the second is no less, also where a negative margin, object or
+indent takes a line back.
 
 ### Language
 

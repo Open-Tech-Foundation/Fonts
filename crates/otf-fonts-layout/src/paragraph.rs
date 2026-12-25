@@ -16,7 +16,7 @@ use crate::breaks::{
 use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line, word_space,
 };
-use crate::spans::{self, Prepared, Span, Style};
+use crate::spans::{self, OBJECT_REPLACEMENT, Prepared, Span, Style};
 use crate::wrapping::{Wrapping, Wrappings};
 use crate::{Align, Error, LayoutOptions, LineHeight, OverflowWrap, WhiteSpace};
 
@@ -293,9 +293,11 @@ impl<'a> Paragraph<'a> {
     /// Where lines may break is as [`LayoutOptions`] says: by `word_break`,
     /// and with [`OverflowWrap::Anywhere`] between any two grapheme clusters,
     /// so that the widest cluster decides. [`OverflowWrap::BreakWord`] does
-    /// not count here, as in CSS. This is the width of the block laid out at
-    /// width 0 with no limit on lines, for `BreakWord` with
-    /// [`OverflowWrap::Normal`] in its place. Where
+    /// not count here, as in CSS. This is the furthest the text reaches when
+    /// it is laid out at width 0 with no limit on lines, for `BreakWord` with
+    /// [`OverflowWrap::Normal`] in its place. That is the width of that block,
+    /// but where something of negative width takes a line back: objects of 50
+    /// and -60 reach 50. Each object counts on a line of its own. Where
     /// [`white_space`](LayoutOptions::white_space) does not wrap there are
     /// only hard breaks, and it is
     /// [`max_content_width`](Self::max_content_width). Spaces that hang do not
@@ -312,28 +314,31 @@ impl<'a> Paragraph<'a> {
     /// without a width, with no limit on lines. Spaces at the end of a line
     /// count unless [`white_space`](LayoutOptions::white_space) removes them.
     ///
-    /// Where something of negative width makes a line less wide than a piece
-    /// of it that no line break divides, it is the width of that piece, as in
-    /// Chrome: 50 for an object of 50 and one of -20, though their line is 30.
+    /// It is no less than [`min_content_width`](Self::min_content_width), which
+    /// is more than the line where something of negative width, or a negative
+    /// indent, takes the line back: 50 for an object of 50 and one of -20, as
+    /// in Chrome, though their line is 30.
     ///
     /// This lays out every line, so keep the result.
     pub fn max_content_width(&self) -> Result<f32, Error> {
         let line = self.widest_line(None, Purpose::MaxContent)?;
-        if !self.has_negative_width() {
+        if !self.goes_back() {
             return Ok(line);
         }
-        Ok(line.max(self.widest_line(Some(0.0), Purpose::Pieces)?))
+        Ok(line.max(self.min_content_width()?))
     }
 
-    /// Whether anything can make a longer piece of a line less wide.
-    fn has_negative_width(&self) -> bool {
+    /// Whether anything can make a line less wide than a piece of it.
+    fn goes_back(&self) -> bool {
         let spaced = |s: &Style<'_>| s.letter_spacing < 0.0 || s.word_spacing < 0.0;
         let of_span = |s: &Span<'_>| match &s.kind {
             crate::SpanKind::Text(style) => spaced(style),
             crate::SpanKind::Atom(atom) => atom.width < 0.0,
         };
         let of_box = |b: &Ordered| b.inline.start.width() < 0.0 || b.inline.end.width() < 0.0;
-        self.prep.spans.iter().any(of_span) || self.boxes.order.iter().any(of_box)
+        self.options.indent < 0.0
+            || self.prep.spans.iter().any(of_span)
+            || self.boxes.order.iter().any(of_box)
     }
 
     /// Whether a word too wide for its line can break before the character at
@@ -343,7 +348,7 @@ impl<'a> Paragraph<'a> {
             OverflowWrap::Normal => false,
             OverflowWrap::Anywhere => true,
             // Its breaks do not count in the smallest width (CSS Text 3 §5.5).
-            OverflowWrap::BreakWord => matches!(purpose, Purpose::Line | Purpose::MaxContent),
+            OverflowWrap::BreakWord => purpose != Purpose::MinContent,
         };
         // Clusters have no break inside, so any byte before is in the text
         // before.
@@ -352,7 +357,7 @@ impl<'a> Paragraph<'a> {
     }
 
     /// The width of the block with every line in `width`, as
-    /// [`Layout::width`].
+    /// [`Layout::width`], or how far it reaches for the smallest width.
     fn widest_line(&self, width: Option<f32>, purpose: Purpose) -> Result<f32, Error> {
         let options = LineOptions {
             width,
@@ -361,9 +366,41 @@ impl<'a> Paragraph<'a> {
         let (mut at, mut widest) = (0, 0.0f32);
         while let Some(laid) = self.compose(at, &options, purpose)? {
             widest = widest.max(laid.line.width + self.indent(at));
+            if purpose == Purpose::MinContent
+                && let Some(first) = self.first_piece(at, laid.next, &options)?
+            {
+                widest = widest.max(first + self.indent(at));
+            }
             at = laid.next;
         }
         Ok(widest)
+    }
+
+    /// The width of the line `at..end` up to its first place to break, if it
+    /// goes on after that. At width 0 it does so only where it gets no wider, so
+    /// this is as far as it reaches.
+    fn first_piece(
+        &self,
+        at: usize,
+        end: usize,
+        options: &LineOptions,
+    ) -> Result<Option<f32>, Error> {
+        let start = self.content_start(at);
+        let first = self.breaks.partition_point(|b| b.pos <= start);
+        let first = self.breaks.get(first).map(|b| b.pos).filter(|&p| p < end);
+        let part = self.parts.partition_point(|p| p.range.end <= at);
+        let (Some(first), Some(part)) = (first, self.parts.get(part)) else {
+            return Ok(None);
+        };
+        let shown = self.shown(at, first);
+        let set = self.set(part, at..first, shown, Vec::new(), false, options)?;
+        Ok(Some(set.laid.line.width))
+    }
+
+    /// Whether an object is right before or after `pos`, but for spaces.
+    fn by_object(&self, pos: usize) -> bool {
+        let (before, after) = self.text.split_at_checked(pos).unwrap_or_default();
+        after.starts_with(OBJECT_REPLACEMENT) || before.trim_end().ends_with(OBJECT_REPLACEMENT)
     }
 
     /// Every line, in the width and the most lines of the options.
@@ -501,7 +538,7 @@ impl<'a> Paragraph<'a> {
                 break;
             }
             count += 1;
-            if b.mandatory || purpose == Purpose::Pieces {
+            if b.mandatory || (purpose == Purpose::MinContent && self.by_object(b.pos)) {
                 break;
             }
         }
@@ -519,14 +556,11 @@ impl<'a> Paragraph<'a> {
                 .take_while(|&g| g < word)
                 .filter(|&g| self.breaks_word_at(g, purpose))
         };
-        let before_box = match purpose {
-            Purpose::Pieces => None,
-            _ => self.before_box(at, word),
-        };
+        let before_box = self.before_box(at, word);
         // What makes the line narrower after a word that is too wide, as
         // negative margins do, can bring it back.
         let brought_back = || -> Result<Option<Set>, Error> {
-            if purpose == Purpose::Pieces {
+            if purpose == Purpose::MinContent && self.by_object(word) {
                 return Ok(None);
             }
             let places = self.breaks.get(first_place..).unwrap_or_default();
@@ -943,9 +977,6 @@ enum Purpose {
     MinContent,
     /// Only for its width, in [`Paragraph::max_content_width`].
     MaxContent,
-    /// The same, and it ends at the first place to break, also where more would
-    /// fit by a negative width.
-    Pieces,
 }
 
 /// A line that is set, and may turn out too wide.

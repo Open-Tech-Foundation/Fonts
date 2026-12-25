@@ -223,11 +223,12 @@ fn run(data: &[u8]) -> bool {
         block.unwrap().width
     };
     let max = paragraph.max_content_width().unwrap();
-    // Unless something has a negative width: then a piece can be wider.
+    // Unless something takes lines back: then a piece can be wider.
     let whole = block_width(options.clone());
-    let positive = boxes
-        .iter()
-        .all(|b| b.start.width() >= 0.0 && b.end.width() >= 0.0)
+    let positive = options.indent >= 0.0
+        && boxes
+            .iter()
+            .all(|b| b.start.width() >= 0.0 && b.end.width() >= 0.0)
         && spans.iter().all(|s| match &s.kind {
             SpanKind::Text(s) => s.letter_spacing >= 0.0 && s.word_spacing >= 0.0,
             SpanKind::Atom(a) => a.width >= 0.0,
@@ -255,7 +256,9 @@ fn run(data: &[u8]) -> bool {
             }
         }
         let block = layout_spans(&text, &count(base), &counted, &boxes, &narrowest);
-        assert_eq!(min, block.unwrap().width);
+        let block = block.unwrap().width;
+        assert!(min == block || (!positive && min > block - 0.002));
+        assert!(min <= max || positive);
     }
 
     // In one width, from any thread or order, the lines of the whole block.

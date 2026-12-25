@@ -1533,16 +1533,16 @@ fn an_object_of_negative_width_brings_the_line_back() {
     assert_eq!((got.len(), got[0].1.len()), (1, 1));
 }
 
-/// The max-content width of objects of 50 and -20 is 50, as in Chrome, though
-/// their line is 30 wide: the larger of the line without wrapping and its widest
-/// piece between places to wrap. CSS Sizing 3 §5.1 does not say what a negative
-/// width does there. All of these are Chrome's.
+/// The content widths of objects of 50 and -60 are 50: laid out at width 0 they
+/// reach that far, so in less they overflow (CSS Sizing 3 §5.1). The max-content
+/// width is no less, also where the line without wrapping is. All of these are
+/// Chrome's, except the last.
 #[test]
-fn the_max_content_width_is_no_less_than_a_piece() {
+fn the_content_widths_are_as_far_as_the_text_reaches() {
     use OverflowWrap::{Anywhere, BreakWord, Normal};
     let object = "\u{fffc}";
-    let max = |parts: &[(&str, f32)], boxes: &[InlineBox], options: &LayoutOptions| {
-        let base = Style::new(noto(), 16.0);
+    let base = Style::new(noto(), 16.0);
+    let widths = |parts: &[(&str, f32)], boxes: &[InlineBox], options: &LayoutOptions| {
         let (mut text, mut spans) = (String::new(), Vec::new());
         for (part, width) in parts {
             let range = text.len()..text.len() + part.len();
@@ -1553,56 +1553,112 @@ fn the_max_content_width_is_no_less_than_a_piece() {
             });
         }
         let paragraph = Paragraph::new(&text, &base, &spans, boxes, options).unwrap();
-        paragraph.max_content_width().unwrap()
+        let min = paragraph.min_content_width().unwrap();
+        (min, paragraph.max_content_width().unwrap())
+    };
+    let assert_widths = |got: (f32, f32), want: (f32, f32), what: &str| {
+        let same = close(got.0, want.0) && close(got.1, want.1);
+        assert!(same, "{what}: {got:?}, not {want:?}");
     };
     let normal = LayoutOptions::new(16.0).overflow_wrap(Normal);
-    let objects = |widths: &[f32], options: &LayoutOptions| {
-        let parts: Vec<(&str, f32)> = widths.iter().map(|w| (object, *w)).collect();
-        max(&parts, &[], options)
+    let objects = |widths_of: &[f32], options: &LayoutOptions| {
+        let parts: Vec<(&str, f32)> = widths_of.iter().map(|w| (object, *w)).collect();
+        widths(&parts, &[], options)
     };
-    for (widths, want) in [
-        (&[50.0, -20.0][..], 50.0),
-        (&[50.0, -20.0, 10.0], 50.0),
-        (&[50.0, -20.0, 30.0], 60.0),
-        (&[50.0, -20.0, -20.0, 60.0], 70.0),
-        (&[50.0, -60.0], 50.0),
-        (&[50.0, -60.0, 60.0], 60.0),
-        (&[-20.0], 0.0),
-        (&[-20.0, 10.0], 10.0),
-        (&[-20.0, 10.0, 50.0], 50.0),
-        (&[10.0, -30.0, 10.0, 50.0], 50.0),
+    for (sizes, want) in [
+        (&[50.0, -20.0][..], (50.0, 50.0)),
+        (&[50.0, -20.0, 10.0], (50.0, 50.0)),
+        (&[50.0, -20.0, 30.0], (50.0, 60.0)),
+        (&[50.0, -20.0, -20.0, 60.0], (60.0, 70.0)),
+        (&[50.0, -60.0], (50.0, 50.0)),
+        (&[50.0, -60.0, 10.0], (50.0, 50.0)),
+        (&[50.0, -60.0, 60.0], (60.0, 60.0)),
+        (&[-20.0], (0.0, 0.0)),
+        (&[-20.0, 10.0], (10.0, 10.0)),
+        (&[-20.0, 10.0, 50.0], (50.0, 50.0)),
+        (&[10.0, -30.0, 10.0, 50.0], (50.0, 50.0)),
     ] {
         for wrap in [Normal, Anywhere, BreakWord] {
-            let got = objects(widths, &normal.clone().overflow_wrap(wrap));
-            assert_eq!(got, want, "{widths:?} {wrap:?}");
+            let got = objects(sizes, &normal.clone().overflow_wrap(wrap));
+            assert_widths(got, want, &format!("{sizes:?} {wrap:?}"));
         }
     }
     // Without wrapping there is only the line.
     let no_wrap = normal.clone().white_space(WhiteSpace::NoWrap);
-    assert_eq!(objects(&[50.0, -20.0], &no_wrap), 30.0);
-    // The indent is before the first piece.
-    let mut indented = normal.clone();
-    indented.indent = -15.0;
-    assert_eq!(objects(&[50.0, -20.0], &indented), 35.0);
-    assert_eq!(objects(&[-20.0, 50.0], &indented), 50.0);
+    assert_widths(objects(&[50.0, -20.0], &no_wrap), (30.0, 30.0), "nowrap");
 
-    // Between text, and with a margin.
+    // Between text, and with margins.
     let parts = [("ab", 0.0), (object, -20.0), ("cd", 0.0)];
-    assert!(close(max(&parts, &[], &normal), 18.83));
-    let start = InlineEdge::new(-30.0, 0.0, 0.0);
-    let pulled = [InlineBox::new(6..7).edges(start, InlineEdge::default())];
-    for (wrap, want) in [(Normal, 46.06), (BreakWord, 46.06), (Anywhere, 25.66)] {
+    assert_widths(widths(&parts, &[], &normal), (18.83, 18.83), "in text");
+    let pulled = |margin| {
+        let start = InlineEdge::new(margin, 0.0, 0.0);
+        [InlineBox::new(6..7).edges(start, InlineEdge::default())]
+    };
+    for wrap in [Normal, BreakWord] {
         let options = normal.clone().overflow_wrap(wrap);
-        let got = max(&[("words I", 0.0)], &pulled, &options);
-        assert!(close(got, want), "{wrap:?}: {got}");
+        let got = widths(&[("words I", 0.0)], &pulled(-30.0), &options);
+        assert_widths(got, (46.06, 46.06), "margin");
     }
-    let got = max(&[("words I word", 0.0)], &pulled, &normal);
-    assert!(close(got, 68.2), "{got}");
-    let base = Style::new(noto(), 16.0).word_spacing(-30.0);
-    let spans = [Span::text(0..7, base)];
-    let paragraph = Paragraph::new("words I", &base, &spans, &[], &normal).unwrap();
-    let got = paragraph.max_content_width().unwrap();
-    assert!(close(got, 46.06), "{got}");
+    let anywhere = normal.clone().overflow_wrap(Anywhere);
+    let got = widths(&[("words I", 0.0)], &pulled(-30.0), &anywhere);
+    assert!(close(got.1, 25.66), "{got:?}");
+    let long = [("words I word", 0.0)];
+    let got = widths(&long, &pulled(-30.0), &normal);
+    assert_widths(got, (46.06, 68.2), "more text");
+    let spaced = Style::new(noto(), 16.0).word_spacing(-30.0);
+    let spans = [Span::text(0..7, spaced)];
+    let paragraph = Paragraph::new("words I", &spaced, &spans, &[], &normal).unwrap();
+    let max = paragraph.max_content_width().unwrap();
+    assert_widths(
+        (paragraph.min_content_width().unwrap(), max),
+        (46.06, 46.06),
+        "spaced",
+    );
+
+    // At width 0 `words I` is one line of less than nothing, but `words` reaches
+    // over it. Chrome has 38.38, the width of `word`.
+    let got = widths(&long, &pulled(-90.0), &normal);
+    assert_widths(got, (46.06, 46.06), "a margin wider than the word");
+}
+
+/// A negative `text-indent` takes the first line back in the same way. One that
+/// moves all text out leaves no width, as sites do to show an image instead.
+#[test]
+fn the_content_widths_with_a_negative_indent() {
+    let base = Style::new(noto(), 16.0);
+    let widths = |text: &str, sizes: &[f32], indent| {
+        let mut options = LayoutOptions::new(16.0).overflow_wrap(OverflowWrap::Normal);
+        options.indent = indent;
+        let object = |(i, w): (usize, &f32)| Span::atom(3 * i..3 * i + 3, Atom::new(*w, 5.0, 0.0));
+        let spans = match sizes.is_empty() {
+            true => vec![Span::text(0..text.len(), base)],
+            false => sizes.iter().enumerate().map(object).collect(),
+        };
+        let paragraph = Paragraph::new(text, &base, &spans, &[], &options).unwrap();
+        let min = paragraph.min_content_width().unwrap();
+        (min, paragraph.max_content_width().unwrap())
+    };
+    for (sizes, indent, want) in [
+        (&[10.0, 10.0][..], -15.0, (10.0, 10.0)),
+        (&[10.0, 10.0, 10.0], -15.0, (10.0, 15.0)),
+        (&[50.0, -20.0], -15.0, (35.0, 35.0)),
+        (&[50.0, -60.0], -15.0, (35.0, 35.0)),
+        (&[50.0, -60.0, 60.0], -60.0, (60.0, 60.0)),
+        (&[10.0, 10.0], -60.0, (10.0, 10.0)),
+    ] {
+        let got = widths(&"\u{fffc}".repeat(sizes.len()), sizes, indent);
+        assert_eq!(got, want, "{sizes:?} {indent}");
+    }
+    for (text, indent, want) in [
+        ("words I", -15.0, (31.06, 40.64)),
+        ("I I", -16.0, (0.0, 0.0)),
+        ("words I", -60.0, (0.0, 0.0)),
+        ("The name of a site", -9999.0, (0.0, 0.0)),
+    ] {
+        let got = widths(text, &[], indent);
+        let same = close(got.0, want.0) && close(got.1, want.1);
+        assert!(same, "{text} {indent}: {got:?}, not {want:?}");
+    }
 }
 
 // ----- Whole-pixel line metrics, as in Chrome -----
