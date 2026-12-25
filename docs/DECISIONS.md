@@ -1455,7 +1455,9 @@ line may have to be laid out twice. `layout_spans` has one width for all.
     its margin edge, so the padding is on the line. §8.2 lets nothing hang that
     has padding between it and the line's edge, so the space does not excuse it.
     Chrome is not consistent here: with the space after the box, or the box at
-    the end of the paragraph, it moves `ab` down as well.
+    the end of the paragraph, it moves `ab` down as well. The browser met
+    this as `<b style="padding-right:27px">I word </b>x` in 60 pixels: three
+    lines here, two in Chrome.
   - *An empty box that does not fit.* In `bb ab<i></i>`, where only the padded
     empty box does not fit, Chrome lets the line overflow. We wrap at the space
     (§5).

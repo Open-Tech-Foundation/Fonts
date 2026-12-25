@@ -1218,6 +1218,25 @@ fn a_no_break_space_at_the_end_keeps_its_width() {
     assert_boxes(&got, &[&[(7.453, 54.172)], &[(11.609, 50.0)]], "hangs");
 }
 
+/// `<span style="padding-right: 27px">I word </span>x` in 60 pixels: the case
+/// of `padding_that_does_not_fit_takes_its_word_along`, as browsers meet it.
+/// `I word` is 48 pixels wide and does not fit with the padding after its
+/// space, so `word` goes down (§5, §8.2): three lines, and two in Chrome. With
+/// the space after the box Chrome has these three as well.
+#[test]
+fn padding_after_a_space_takes_the_word_along() {
+    let text = "I word x";
+    let end = InlineEdge::new(0.0, 0.0, 27.0);
+    let options = LayoutOptions::new(16.0).overflow_wrap(OverflowWrap::Normal);
+    for range in [0..7, 0..6] {
+        let of_box = [InlineBox::new(range).edges(InlineEdge::default(), end)];
+        let got = border_boxes(text, &of_box, &options.clone().width(60.0));
+        assert_boxes(&got, &[&[(0.0, 5.438)], &[(0.0, 65.391)], &[]], "60");
+        let got = border_boxes(text, &of_box, &options.clone().width(75.0));
+        assert_boxes(&got, &[&[(0.0, 74.969)], &[]], "75");
+    }
+}
+
 // ----- Whole-pixel line metrics, as in Chrome -----
 
 /// The font at `path` with other vertical metrics, in thousandths of an em.
