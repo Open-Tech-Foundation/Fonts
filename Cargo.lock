@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "alloc-check"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "otf-fonts-core",
 ]
@@ -216,7 +216,7 @@ checksum = "b30e24eadf8e9f33c6dfcb34ae77ea1e7581cf4926b737c26c7c1c9c9bcd8baf"
 
 [[package]]
 name = "otf-fonts"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "otf-fonts-bundled",
  "otf-fonts-core",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-bundled"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "otf-fonts-core",
  "otf-fonts-shape",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-core"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "read-fonts",
  "skrifa",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-layout"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "icu_locale_core",
  "icu_properties",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-shape"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "harfrust",
  "icu_properties",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-subset"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "otf-fonts-core",
  "read-fonts",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-system"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "otf-fonts-bundled",
  "otf-fonts-core",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-woff"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "otf-compress",
  "otf-fonts-core",

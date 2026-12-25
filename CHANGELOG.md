@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
 ### Added
 - **otf-fonts-layout:** `Style::white_space`, `word_break`, `overflow_wrap`
   and `word_spacing` differ by span, as these CSS properties do inside a
