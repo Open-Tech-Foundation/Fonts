@@ -159,8 +159,15 @@ pub struct SeenLine {
     tabs: bool,
     /// It leaves out a no-break space at its end.
     no_break_space: bool,
+    /// It has text of a box that goes on over the hard break at its end.
+    boxed_break: bool,
     /// How many pieces of boxes it has.
     boxes: usize,
+    /// How many edges of boxes it has.
+    edges: usize,
+    width: f32,
+    /// Its glyphs, atoms and height, but not where they are.
+    glyphs: String,
     /// Everything but the boxes, where it starts and its width.
     bare: String,
     all: String,
@@ -198,6 +205,9 @@ enum Accepted {
     /// Item 3: a line of only spaces has boxes that 0.9.1 left out. Nothing
     /// else on it differs.
     BlankLineBoxes,
+    /// A box has one more piece, for the hard break it holds, and maybe its
+    /// edge there. The line is otherwise the same.
+    BreakPiece,
     /// The line ends with a no-break space, which 0.9.1 left out: it shows
     /// more text and ends at the same place, or it ends earlier, or it is cut.
     NoBreakSpace,
@@ -207,7 +217,7 @@ enum Accepted {
 }
 
 /// Each with what is printed for it.
-const ACCEPTED: [(Accepted, &str); 6] = [
+const ACCEPTED: [(Accepted, &str); 7] = [
     (
         Accepted::Shorter,
         "item 1: a line that overflowed is shorter",
@@ -223,6 +233,10 @@ const ACCEPTED: [(Accepted, &str); 6] = [
     (
         Accepted::BlankLineBoxes,
         "item 3: a line of spaces has its boxes",
+    ),
+    (
+        Accepted::BreakPiece,
+        "a box has a piece at the line break in it",
     ),
     (
         Accepted::NoBreakSpace,
@@ -256,6 +270,12 @@ fn compare(new: &Seen, old: &Seen, probe: impl Fn(Probe) -> Seen) -> Result<Outc
         let blank = a.blank && b.blank && a.end == b.end;
         if blank && b.boxes == 0 && a.boxes > 0 && a.bare == b.bare {
             out.accepted.push(Accepted::BlankLineBoxes);
+            continue;
+        }
+        let as_wide = b.tabs || (a.width - b.width).abs() < 0.01;
+        let same = a.glyphs == b.glyphs && a.edges == b.edges && as_wide;
+        if b.boxed_break && same && a.boxes > b.boxes {
+            out.accepted.push(Accepted::BreakPiece);
             continue;
         }
         let Some(why) = accept(i, a, b, probe) else {
@@ -520,7 +540,12 @@ macro_rules! version {
 
             /// A block line by line, each written with `{:?}`, which gives a
             /// number so that it reads back to the same bits.
-            fn seen(text: &str, mut block: Layout, options: &LayoutOptions) -> Seen {
+            fn seen(
+                text: &str,
+                boxes: &[InlineBox],
+                mut block: Layout,
+                options: &LayoutOptions,
+            ) -> Seen {
                 // 0.9.1 put text too wide at the left edge whatever its
                 // direction: move it as it is moved now, by the same sums.
                 let mut moved = 0;
@@ -543,7 +568,29 @@ macro_rules! version {
                         && !text[line.range.clone()].starts_with(['\n', '\u{2029}']),
                     tabs: text[line.range.clone()].contains('\t'),
                     no_break_space: text[line.content.end..line.range.end].contains('\u{a0}'),
+                    boxed_break: text[line.range.clone()].ends_with(['\n', '\u{2029}'])
+                        && boxes.iter().any(|b| {
+                            b.range.start < line.content.end && line.range.end <= b.range.end
+                        }),
                     boxes: line.boxes.len(),
+                    edges: (line.boxes.iter())
+                        .map(|b| usize::from(b.left.is_some()) + usize::from(b.right.is_some()))
+                        .sum(),
+                    width: line.width,
+                    glyphs: {
+                        let mut out =
+                            format!("{:?} {:?} {}", line.range, line.content, line.height);
+                        for run in &line.runs {
+                            out += &format!(" {} {}:", run.font, run.level);
+                            for g in &run.glyphs {
+                                // A tab is as wide as where it is makes it.
+                                let tab = text[g.cluster as usize..].starts_with('\t');
+                                let advance = if tab { 0.0 } else { g.advance };
+                                out += &format!(" {:?} {} {advance}", g.id, g.cluster);
+                            }
+                        }
+                        out + &format!(" {} atoms", line.atoms.len())
+                    },
                     bare: {
                         let mut bare = line.clone();
                         (bare.x, bare.width) = (0.0, 0.0);
@@ -615,7 +662,8 @@ macro_rules! version {
                 }
                 let styled = layout_spans(text, &base, &spans, &boxes, &options);
                 let plain = layout(&stacks[r.below(stacks.len())], text, &options);
-                let mut seen = [styled, plain].map(|block| seen(text, block.unwrap(), &options));
+                let mut seen = [(styled, &boxes[..]), (plain, &[])]
+                    .map(|(block, boxes)| seen(text, boxes, block.unwrap(), &options));
                 seen[0].left_out = left_out;
                 seen[0].shortened = shortened;
                 seen
@@ -667,8 +715,10 @@ fn main() {
         let want = old_block(Probe::default());
         for (k, (got, want)) in got.iter().zip(&want).enumerate() {
             // Without a width the block is as wide as its widest line, which
-            // a no-break space makes wider, and lines are aligned in that.
-            let wide = want.natural && want.lines.iter().any(|l| l.no_break_space);
+            // a no-break space makes wider, and a piece at a break sums in
+            // another order. Lines are aligned in that width.
+            let widens = |l: &SeenLine| l.no_break_space || l.boxed_break;
+            let wide = want.natural && want.lines.iter().any(widens);
             let probe = |probe| {
                 let [styled, plain] = old_block(Probe { wide, ..probe });
                 if k == 0 { styled } else { plain }
@@ -741,7 +791,7 @@ fn main() {
         count(&shortened)
     );
     println!(
-        "{:>9}  blocks without a width laid out in a wide one, for a no-break space",
+        "{:>9}  blocks without a width laid out in a wide one, for no-break spaces and breaks in boxes",
         count(&widened)
     );
     println!(
@@ -769,7 +819,11 @@ mod tests {
             blank: false,
             tabs: false,
             no_break_space: false,
+            boxed_break: false,
             boxes: 0,
+            edges: 0,
+            width: 0.0,
+            glyphs: String::new(),
             bare: format!("bare {end}"),
             all: format!("line {end}"),
         }
@@ -864,6 +918,38 @@ mod tests {
         let new = block(vec![blank(2, "x"), after("a")]);
         let old = block(vec![blank(0, "x"), after("b")]);
         assert!(compare(&new, &old, |_| block(vec![])).is_err());
+    }
+
+    #[test]
+    fn a_break_only_adds_a_piece() {
+        let of = |all: &str, boxed_break, boxes, edges| SeenLine {
+            all: all.to_owned(),
+            boxed_break,
+            boxes,
+            edges,
+            ..line(5)
+        };
+        let check = |new, old| {
+            let none = |_| block(vec![line(9)]);
+            compare(&block(vec![new, line(8)]), &block(vec![old, line(8)]), none)
+        };
+        let got = check(of("new", true, 2, 1), of("old", true, 1, 1)).unwrap();
+        // The lines after it are compared too.
+        let want = (vec![Accepted::BreakPiece], 0);
+        assert_eq!((got.accepted, got.not_compared), want);
+        assert!(check(of("new", false, 2, 1), of("old", false, 1, 1)).is_err());
+        assert!(check(of("new", true, 1, 1), of("old", true, 1, 1)).is_err());
+        assert!(check(of("new", true, 2, 0), of("old", true, 1, 1)).is_err());
+        let wider = SeenLine {
+            width: 1.0,
+            ..of("new", true, 2, 1)
+        };
+        assert!(check(wider, of("old", true, 1, 1)).is_err());
+        let other = SeenLine {
+            glyphs: "other".to_owned(),
+            ..of("new", true, 2, 1)
+        };
+        assert!(check(other, of("old", true, 1, 1)).is_err());
     }
 
     #[test]

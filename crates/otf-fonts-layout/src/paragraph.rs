@@ -650,7 +650,7 @@ impl<'a> Paragraph<'a> {
         let has_ellipsis = !ellipsis.is_empty();
         let shown = at..if has_ellipsis { content_end } else { end };
         let on_line = self.boxes.on(&shown);
-        let mut runs = self.with_boxes(runs, &on_line, &content, part.direction);
+        let mut runs = self.with_boxes(runs, &on_line, &content, &shown, part.direction);
         runs.extend(ellipsis);
         let (mut line, natural) = self.place(&plan, content, &shown, runs, &on_line);
         line.ellipsis = has_ellipsis;
@@ -683,7 +683,7 @@ impl<'a> Paragraph<'a> {
         };
         let shown = end..end + 1;
         let on_line = self.boxes.on(&shown);
-        let runs = self.with_boxes(Vec::new(), &on_line, &(end..end), direction);
+        let runs = self.with_boxes(Vec::new(), &on_line, &(end..end), &shown, direction);
         let (line, _) = self.place(&plan, end..end, &shown, runs, &on_line);
         LineLayout {
             line,
@@ -693,22 +693,32 @@ impl<'a> Paragraph<'a> {
         }
     }
 
-    /// `runs`, the text of a line that shows `content`, with a place among
-    /// them for each box on the line that has no text there.
+    /// `runs`, the text of a line over `shown` that shows `content`, with a
+    /// place among them for each box on the line that has no text there, and
+    /// for the hard break at its end if a box holds that.
     fn with_boxes(
         &self,
         runs: Vec<LineRun>,
         on_line: &[&Ordered],
         content: &Range<usize>,
+        shown: &Range<usize>,
         direction: Direction,
     ) -> Vec<LineRun> {
         let base = u8::from(direction == Direction::RightToLeft);
         let mut levels = None;
         let mut places = Vec::new();
+        // A hard break is at the paragraph's level (UAX #9, L1): after the
+        // text in the paragraph's direction, which may be apart from the text
+        // before it. The boxes around the innermost that holds it have the
+        // place of that.
+        let broken = runs.last().is_some_and(|r| r.level != base)
+            && (self.text.get(content.end..shown.end)).is_some_and(|t| t.ends_with(is_hard_break));
+        let holds_break = |b: &&Ordered| b.inline.range.end >= shown.end;
+        let with_break = (on_line.iter()).rposition(holds_break).filter(|_| broken);
         for (i, b) in on_line.iter().enumerate() {
             let range = &b.inline.range;
             let at = range.start.max(content.start);
-            if at >= content.end {
+            if at >= content.end || with_break == Some(i) {
                 // After the text, in the paragraph's direction.
                 places.push(LineRun::of_box(i, content.end, base));
             } else if range.is_empty() {
@@ -722,6 +732,7 @@ impl<'a> Paragraph<'a> {
         if places.is_empty() {
             return runs;
         }
+        places.sort_by_key(|p| p.range.start);
         // Both are in text order. A box comes before the text it is at.
         let mut out = Vec::with_capacity(runs.len() + places.len());
         let mut places = places.into_iter().peekable();

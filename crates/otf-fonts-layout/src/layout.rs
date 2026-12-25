@@ -933,12 +933,13 @@ fn visual_items(
 fn runs_in(runs: &[LineRun], line: &Range<usize>, boxes: &[&Ordered]) -> Vec<Range<usize>> {
     let mut held: Vec<Range<usize>> = vec![0..0; boxes.len()];
     let mut texts = Vec::with_capacity(runs.len());
+    let mut placed = vec![None; boxes.len()];
     for (i, run) in runs.iter().enumerate() {
         match run.kind {
             RunKind::Text | RunKind::Atom => texts.push(i),
             RunKind::Box(b) => {
-                if let Some(slot) = held.get_mut(b) {
-                    *slot = i..i + 1;
+                if let Some(slot) = placed.get_mut(b) {
+                    *slot = Some(i);
                 }
             }
             RunKind::Ellipsis => {}
@@ -946,11 +947,16 @@ fn runs_in(runs: &[LineRun], line: &Range<usize>, boxes: &[&Ordered]) -> Vec<Ran
     }
     let starts_by =
         |at: usize| texts.partition_point(|&i| runs.get(i).is_some_and(|r| r.range.start < at));
-    for (b, held) in boxes.iter().zip(&mut held) {
-        if held.start < held.end {
+    for ((b, held), place) in boxes.iter().zip(&mut held).zip(placed) {
+        let range = &b.inline.range;
+        if let Some(place) = place {
+            // At a hard break, that is after the text it has on the line.
+            let at = runs.get(place).map_or(0, |r| r.range.start);
+            let first = texts.get(starts_by(range.start.max(line.start)));
+            let first = first.filter(|&&i| i < place && range.start < at);
+            *held = first.copied().unwrap_or(place)..place + 1;
             continue;
         }
-        let range = &b.inline.range;
         let first = starts_by(range.start.max(line.start));
         // Should its text have joined a cluster that starts before it, the
         // run holding that stands for the box.

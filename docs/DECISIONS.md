@@ -1189,7 +1189,9 @@ against Chrome.
     box ends, since rounded corners go there. `margin_box()`,
     `border_box()`, `padding_box()` and `content_box()` give each extent.
     A box whose text bidi pulls apart has a fragment for each piece, with
-    the edges on the outermost, as browsers paint it. Runs are split where
+    the edges on the outermost, as browsers paint it. A hard break in it
+    is at the end of the line in the paragraph's direction (UAX #9 L1), so
+    text of the other direction before it is a piece of its own. Runs are split where
     boxes start and end. The vertical extent is Typeset's, as a box has no
     font: its element's first font's ascent and descent around the
     baseline, plus its own vertical padding and border.
@@ -1342,6 +1344,8 @@ line may have to be laid out twice. `layout_spans` has one width for all.
     ellipsis, and a line with tabs that 0.9.1 cut though it fits;
   - the boxes on a line of only spaces, which 0.9.1 left out, with all else
     on that line the same;
+  - a box with a piece at the hard break in it, on a line with the same
+    glyphs, edges and width; the lines after it are compared as well;
   - a no-break space at the end of a line, which 0.9.1 left out, so that the
     line has more text up to the same end, or ends earlier;
   - rounding: 0.9.1 gives the same line in a width 0.003 more or less. More

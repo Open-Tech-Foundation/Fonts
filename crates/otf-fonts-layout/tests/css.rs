@@ -18,7 +18,7 @@ use otf_fonts_layout::{
     LineOptions, OverflowWrap, Paragraph, Span, Style, WhiteSpace, WholePixelMetrics, WordBreak,
     layout, layout_spans,
 };
-use otf_fonts_shape::Shaper;
+use otf_fonts_shape::{Direction, Shaper};
 
 fn shaper(path: &str) -> Shaper {
     let path = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
@@ -1234,6 +1234,78 @@ fn padding_after_a_space_takes_the_word_along() {
         assert_boxes(&got, &[&[(0.0, 5.438)], &[(0.0, 65.391)], &[]], "60");
         let got = border_boxes(text, &of_box, &options.clone().width(75.0));
         assert_boxes(&got, &[&[(0.0, 74.969)], &[]], "75");
+    }
+}
+
+/// `AV. a<span> word I<br></span>` with `direction: rtl`: the break is at the
+/// paragraph's level (UAX #9, L1; CSS Writing Modes §2.4), so it is at the left
+/// end of the line, and the box has a piece there, with its end edge.
+#[test]
+fn a_break_in_a_box_is_at_the_end_of_a_right_to_left_line() {
+    let rtl = |text: &str, boxes: &[InlineBox]| {
+        let mut options = LayoutOptions::new(16.0).width(200.0);
+        options.shape.direction = Some(Direction::RightToLeft);
+        border_boxes(text, boxes, &options)
+    };
+    let edge = |padding| InlineEdge::new(0.0, 0.0, padding);
+    let padded = |range, by| InlineBox::new(range).edges(edge(by), edge(by));
+
+    let text = "AV. a word I\nx";
+    let got = rtl(text, &[padded(5..13, 0.0)]);
+    assert_boxes(&got, &[&[(112.05, 112.05), (147.86, 200.0)], &[]], "bare");
+    let got = rtl(text, &[padded(5..13, 5.0)]);
+    assert_boxes(&got, &[&[(102.05, 107.05), (142.86, 200.0)], &[]], "padded");
+    // It goes on after the break.
+    let got = rtl(text, &[padded(5..14, 0.0)]);
+    let second = (191.53, 200.0);
+    assert_boxes(
+        &got,
+        &[&[(112.05, 112.05), (147.86, 200.0)], &[second]],
+        "on",
+    );
+    let clone = padded(5..14, 5.0).decoration_break(DecorationBreak::Clone);
+    let got = rtl(text, &[clone]);
+    let first = [(102.05, 107.05), (142.86, 200.0)];
+    assert_boxes(&got, &[&first, &[(181.53, 200.0)]], "clone");
+    // The break is not in the box.
+    let got = rtl(text, &[padded(5..12, 0.0)]);
+    assert_boxes(&got, &[&[(147.86, 200.0)], &[]], "before the break");
+    // Text in the paragraph's direction ends where the break is.
+    let hebrew = "\u{5d0}\u{5d1}\nx";
+    let with = rtl(hebrew, &[padded(0..5, 5.0)]);
+    assert_eq!(with, rtl(hebrew, &[padded(0..4, 5.0)]));
+    assert_eq!(with[0].len(), 1);
+    // And in a left-to-right paragraph it is at the right, by the padding.
+    let mut options = LayoutOptions::new(16.0).width(200.0);
+    options.shape.direction = Some(Direction::LeftToRight);
+    let with = border_boxes(hebrew, &[padded(0..5, 5.0)], &options);
+    let without = border_boxes(hebrew, &[padded(0..4, 5.0)], &options);
+    assert_eq!((&with, with[0].len()), (&without, 1));
+}
+
+/// Of boxes in each other, all that hold the break are at the end of the line,
+/// the inner one in the outer one.
+#[test]
+fn a_break_in_nested_boxes_of_a_right_to_left_line() {
+    let edge = |padding| InlineEdge::new(0.0, 0.0, padding);
+    let outer = InlineBox::new(0..6).edges(edge(5.0), edge(5.0));
+    let inner = InlineBox::new(3..6).edges(edge(3.0), edge(3.0));
+    let mut options = LayoutOptions::new(16.0).width(200.0);
+    options.shape.direction = Some(Direction::RightToLeft);
+    let boxes = [outer, inner];
+    let base = Style::new(noto(), 16.0);
+    let spans = [Span::text(0..7, base)];
+    let block = layout_spans("ab cd\nx", &base, &spans, &boxes, &options).unwrap();
+    let got: Vec<(usize, f32, f32)> = (block.lines[0].boxes.iter())
+        .map(|b| (b.index, b.x, b.x + b.width))
+        .collect();
+    let want = [(0, 143.48, 200.0), (1, 148.48, 151.48), (1, 174.47, 195.0)];
+    assert_eq!(got.len(), want.len(), "{got:?}");
+    for (got, want) in got.iter().zip(want) {
+        assert!(
+            got.0 == want.0 && close(got.1, want.1) && close(got.2, want.2),
+            "{got:?}"
+        );
     }
 }
 
