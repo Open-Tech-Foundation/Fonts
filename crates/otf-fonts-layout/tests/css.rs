@@ -538,7 +538,12 @@ fn kept_spaces_take_room_when_aligned() {
     let block = spaced(text, PreWrap, Some(50.0));
     assert_eq!(
         glyphs(&block),
-        [vec![32, 42], vec![18, 26, 34, 42], vec![20, 30, 38, 44]]
+        // There they start at the edge, and stick out.
+        [
+            vec![32, 42, 50, 56],
+            vec![18, 26, 34, 42, 50],
+            vec![20, 30, 38, 44]
+        ]
     );
     let block = spaced(text, BreakSpaces, Some(50.0));
     assert_eq!(
@@ -1003,6 +1008,82 @@ fn the_base_style_sets_the_paragraph() {
     };
     assert_eq!(of(plain), 1);
     assert_eq!(of(plain.white_space(WhiteSpace::Normal)), 2);
+}
+
+// ----- Boxes at the spaces that end a line -----
+
+/// The pieces of the boxes on each line, by the ends of their border boxes,
+/// for `<div style="font: 16px Noto Sans; width: 200px">`.
+fn border_boxes(text: &str, boxes: &[InlineBox], options: &LayoutOptions) -> Vec<Vec<(f32, f32)>> {
+    let base = Style::new(noto(), 16.0);
+    let spans = [Span::text(0..text.len(), base)];
+    let block = layout_spans(text, &base, &spans, boxes, options).unwrap();
+    let ends = |b: &otf_fonts_layout::BoxFragment| (b.border_box().start, b.border_box().end);
+    let lines = block.lines.iter();
+    lines.map(|l| l.boxes.iter().map(ends).collect()).collect()
+}
+
+fn assert_boxes(got: &[Vec<(f32, f32)>], want: &[&[(f32, f32)]], what: &str) {
+    let same = |g: &Vec<(f32, f32)>, w: &&[(f32, f32)]| {
+        let mut ends = g.iter().zip(*w);
+        g.len() == w.len() && ends.all(|(g, w)| close(g.0, w.0) && close(g.1, w.1))
+    };
+    let ok = got.len() == want.len() && got.iter().zip(want).all(|(g, w)| same(g, w));
+    assert!(ok, "{what}: {got:?}, not {want:?}");
+}
+
+/// `<b>some words that are </b>longer words` under `pre-wrap`, 200 pixels
+/// wide: the space the line wraps at hangs, which means that it does not count
+/// when the line is fitted and aligned (CSS Text 3 §8.2). It is still in its
+/// box, which is 158.7 pixels wide with it. Positions as in Chrome.
+#[test]
+fn hanging_spaces_are_in_their_box() {
+    let text = "some words that are longer words";
+    let options = LayoutOptions::new(16.0).width(200.0);
+    let hang = options.clone().white_space(WhiteSpace::PreWrap);
+    let bold = InlineBox::new(0..20);
+    for (align, ends) in [
+        (Align::Left, (0.0, 158.734)),
+        (Align::Right, (45.422, 204.156)),
+        (Align::Center, (22.703, 181.438)),
+        // The space is not widened, and the others fill the line without it.
+        (Align::Justify, (0.0, 204.156)),
+    ] {
+        let got = border_boxes(
+            text,
+            std::slice::from_ref(&bold),
+            &hang.clone().align(align),
+        );
+        assert_boxes(&got, &[&[ends], &[]], &format!("{align:?}"));
+    }
+    // Spaces that are removed are in no box.
+    let right = |o: &LayoutOptions| o.clone().align(Align::Right);
+    let got = border_boxes(text, std::slice::from_ref(&bold), &right(&options));
+    assert_boxes(&got, &[&[(45.438, 200.0)], &[]], "normal");
+
+    // `<b>some <i>that are </i></b>`: in both boxes.
+    let nested = [bold.clone(), InlineBox::new(11..20)];
+    let got = border_boxes(text, &nested, &right(&hang));
+    let (outer, inner) = ((45.422, 204.156), (90.906 + 50.219, 204.156));
+    assert!(close(got[0][0].0, outer.0) && close(got[0][0].1, outer.1));
+    assert!(close(got[0][1].1, inner.1), "{got:?}");
+
+    // A margin after the space is on the line, and the space still hangs.
+    let margin = InlineEdge::new(5.0, 0.0, 0.0);
+    let spaced = bold.clone().edges(InlineEdge::default(), margin);
+    let got = border_boxes(text, &[spaced], &right(&hang));
+    assert_boxes(&got, &[&[(40.422, 199.156)], &[]], "margin");
+
+    // Three spaces.
+    let more = "some words that are   longer words";
+    let got = border_boxes(more, &[InlineBox::new(0..22)], &right(&hang));
+    assert_boxes(&got, &[&[(45.422, 212.469)], &[]], "three");
+
+    // `direction: rtl`: they hang on the left.
+    let mut rtl = hang.clone();
+    rtl.shape.direction = Some(otf_fonts_shape::Direction::RightToLeft);
+    let got = border_boxes(text, &[bold], &rtl);
+    assert_boxes(&got, &[&[(41.266, 200.0)], &[]], "right to left");
 }
 
 // ----- Whole-pixel line metrics, as in Chrome -----

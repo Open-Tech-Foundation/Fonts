@@ -18,7 +18,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_fuzz::{
-    boxes, is_inside, language, record, style, tiling, white_space, whole_pixels, wraps,
+    HARD_BREAKS, boxes, is_inside, language, record, style, tiling, white_space, whole_pixels,
+    wraps,
 };
 use otf_fonts_layout::{
     Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, OverflowWrap,
@@ -148,14 +149,38 @@ fn run(data: &[u8]) -> bool {
             .map(|e| e.edge.width())
             .sum();
         let slack = 0.01 + 1e-4 * (glyphs.abs() + atoms + edges.abs());
-        // Without what hangs, which is spaces with no room, before a break.
+        // Without what hangs: spaces where it wraps, and those with no room
+        // before a hard break.
         let hung = glyphs + atoms + edges - line.width;
         if hung.abs() > slack {
             let hangs = |s: &Style<'_>| s.white_space == Some(WhiteSpace::PreWrap);
             let all = spans.iter().filter_map(|s| s.style()).chain([&base]);
             assert!(options.white_space == WhiteSpace::PreWrap || all.into_iter().any(hangs));
-            assert!(hung > 0.0 && text[line.content.clone()].ends_with(char::is_whitespace));
-            assert!(!line.ellipsis && line.width >= options.width.unwrap() - slack);
+            let wraps = at < text.len() && !text[line.range.clone()].ends_with(HARD_BREAKS);
+            assert!(!line.ellipsis);
+            if wraps {
+                // It is some of the last spaces, which can be of less than no
+                // width with negative spacing.
+                let shown = &text[line.content.clone()];
+                let from = line.content.start + shown.trim_end().len();
+                let mut spaces: Vec<_> = line
+                    .runs
+                    .iter()
+                    .flat_map(|r| &r.glyphs)
+                    .filter(|g| g.cluster as usize >= from)
+                    .map(|g| (g.cluster, g.advance))
+                    .collect();
+                spaces.sort_by_key(|s| std::cmp::Reverse(s.0));
+                let mut sum = 0.0;
+                let mut sums = spaces.iter().map(|s| {
+                    sum += s.1;
+                    sum
+                });
+                assert!(sums.any(|sum| (sum - hung).abs() <= slack), "hangs {hung}");
+            } else {
+                assert!(hung > 0.0 && text[line.content.clone()].ends_with(char::is_whitespace));
+                assert!(line.width >= options.width.unwrap() - slack);
+            }
         }
         for (i, b) in boxes.iter().enumerate() {
             let on: Vec<(usize, &BoxFragment)> = line

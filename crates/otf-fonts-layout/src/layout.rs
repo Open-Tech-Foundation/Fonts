@@ -56,7 +56,7 @@ pub struct Line {
     /// alignment: in right-to-left text, to the left.
     pub x: f32,
     /// Width of the content (and ellipsis), without the part of its spaces that
-    /// hangs. Those glyphs are outside of it, after its end.
+    /// hangs: all of them where the line wraps. Those glyphs are outside of it, after its end.
     pub width: f32,
     /// Top of the line box.
     pub top: f32,
@@ -986,8 +986,10 @@ pub(crate) struct Plan {
     pub last_in_paragraph: bool,
     /// Text is cut here, so the line is not justified.
     pub cut: bool,
-    /// Spaces from this byte on hang where there is no room for them.
+    /// Spaces from this byte on hang.
     pub hang_from: Option<usize>,
+    /// They hang whether or not there is room for them.
+    pub hang_all: bool,
     /// The width there is for its content.
     pub room: Option<f32>,
     /// How far its left edge is from where tab stops are counted.
@@ -1062,7 +1064,7 @@ pub(crate) fn place_line(
     }
     // Spaces that hang are out of the line, on the side of its end.
     let hung = match (plan.hang_from, plan.room) {
-        (Some(from), Some(room)) if pen > room => {
+        (Some(from), Some(room)) if plan.hang_all || pen > room => {
             let widths = runs.iter().zip(&advances);
             let spaces: f32 = widths
                 .filter(|(r, _)| r.kind == RunKind::Text)
@@ -1070,14 +1072,23 @@ pub(crate) fn place_line(
                 .filter(|(g, _)| g.cluster as usize >= from)
                 .map(|(_, a)| a)
                 .sum();
-            spaces.min(pen - room).max(0.0)
+            match plan.hang_all {
+                true => spaces,
+                false => spaces.min(pen - room).max(0.0),
+            }
         }
         _ => 0.0,
     };
     let natural = pen - hung;
 
     // Justification: widen word separators on all but a paragraph's last
-    // line, never on a line with an ellipsis.
+    // line, never on a line with an ellipsis, nor those that hang.
+    let widens = |g: &Glyph| {
+        is_word_separator(char_at(g.cluster))
+            && plan
+                .hang_from
+                .is_none_or(|from| (g.cluster as usize) < from)
+    };
     let mut extra = 0.0;
     if justify
         && let Some(width) = plan.room
@@ -1089,7 +1100,7 @@ pub(crate) fn place_line(
             .iter()
             .filter(|r| r.kind == RunKind::Text)
             .flat_map(|r| &r.glyphs)
-            .filter(|g| is_word_separator(char_at(g.cluster)))
+            .filter(|g| widens(g))
             .count();
         if spaces > 0 {
             extra = (width - natural) / spaces as f32;
@@ -1155,7 +1166,7 @@ pub(crate) fn place_line(
         let font_metrics = fonts.metrics(run.group, run.font);
         let mut glyphs = Vec::with_capacity(run.glyphs.len());
         for (g, &a) in run.glyphs.iter().zip(adv) {
-            let a = if !is_ellipsis && extra > 0.0 && is_word_separator(char_at(g.cluster)) {
+            let a = if !is_ellipsis && extra > 0.0 && widens(g) {
                 a + extra
             } else {
                 a

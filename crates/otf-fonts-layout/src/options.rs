@@ -82,10 +82,10 @@ pub enum WhiteSpace {
     /// Lines end only at hard breaks. Spaces at their end are kept, and take
     /// up room.
     Pre,
-    /// Lines wrap, and spaces at their end hang: where a line wraps, they are
-    /// not on it. Before a hard break and at the end of the text they are, and
-    /// take up the room there is; the rest sticks out of the line without
-    /// counting in its width. Spaces with the padding or the border of an
+    /// Lines wrap, and spaces at their end hang: they stick out of the line,
+    /// without counting in its width, but are still in the inline boxes they are
+    /// in. Before a hard break and at the end of the text, only those do that
+    /// there is no room for. Spaces with the padding or the border of an
     /// inline box after them do not hang, and are kept.
     PreWrap,
     /// As [`PreWrap`](Self::PreWrap), but spaces never hang: they take up room

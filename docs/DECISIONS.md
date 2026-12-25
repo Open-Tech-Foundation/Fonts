@@ -1407,9 +1407,13 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   must: the line keeps them and is no wider than its width, with what is over
   outside. They count in the largest width and not in the smallest (§8.2).
   Padding or a border after them, on the same line, keeps them from hanging
-  (§8.2), so they are kept there. `break-spaces` breaks after each space, but
+  (§8.2), so they are kept there. Spaces that hang are out of the line's width
+  and alignment, and justification does not widen them, but they are on the
+  line and in the boxes around them, whose backgrounds go on under them, also
+  where the line wraps. `break-spaces` breaks after each space, but
   not before a hard break, as in Chrome. An ellipsis still comes right after
-  the text, whatever the spaces. All positions are Chrome's.
+  the text, whatever the spaces. Positions are Chrome's, but for spaces with
+  padding after them (see below).
 - **Settings by span.** `white_space`, `word_break`, `overflow_wrap` and
   `word_spacing` are on `Style`, as they are inherited in CSS; the first three
   default to the paragraph's. Where text with different ones meets:
@@ -1429,9 +1433,9 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   each span's word separators, and the base style's counts in tab stops
   (§4.2). An ellipsis on a line that is too wide goes by the paragraph's
   `white_space`.
-- **The spec before Chrome.** Chrome 159 breaks lines elsewhere in three cases
-  where CSS Text 3 leaves no choice. We follow the spec, and
-  `tests/css.rs` has each:
+- **The spec before Chrome.** Chrome 159 differs in four cases where CSS Text 3
+  leaves no choice: three in where lines break, and one in where text is. We
+  follow the spec, and `tests/css.rs` has each:
   - *Padding that does not fit.* In `bb <b style="padding-right:5px">ab </b>bb`
     with room for `ab` but not for the padding, Chrome keeps `ab` on the line
     and the padding overflows. We move `ab` down. §5 has the line wrap at an
@@ -1447,6 +1451,9 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   - *A break between elements.* In `<b style="white-space:normal">ab-</b>ab`
     in a `nowrap` paragraph, Chrome wraps after the hyphen. We do not: the
     nearest element around both sides is the paragraph (§5.1).
+  - *Spaces with padding after them* under `pre-wrap`, as in `<b
+    style="padding-right:5px">ab </b>`. Chrome lets them hang where the line
+    wraps. We keep them on the line, with their width (§8.2).
 - **Whole-pixel line metrics** (`LayoutOptions::whole_pixels`) are what Chrome
   has, for the browser and Typeset, which compare with it. CSS 2.1 §10.8.1
   leaves the ascent and descent of a font to the browser, so this is an

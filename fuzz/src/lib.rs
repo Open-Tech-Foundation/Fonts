@@ -44,13 +44,15 @@ pub fn record(reached: bool) {
     }
 }
 
+/// The characters that end a line.
+pub const HARD_BREAKS: [char; 7] = [
+    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
 /// Whether a line of `text` wraps: another follows it without a hard break.
 pub fn wraps(text: &str, block: &Layout) -> bool {
-    let hard = [
-        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-    ];
     let mut lines = block.lines.windows(2);
-    lines.any(|pair| !text[pair[0].range.clone()].ends_with(hard))
+    lines.any(|pair| !text[pair[0].range.clone()].ends_with(HARD_BREAKS))
 }
 
 /// The committed fonts at a weight (Cantarell is variable).

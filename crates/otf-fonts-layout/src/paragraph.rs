@@ -551,11 +551,13 @@ impl<'a> Paragraph<'a> {
             }
             fixed = at + i;
         }
-        // Where the line wraps, spaces hang whether or not there is room, so
-        // they are not on it. The end of the text is a forced break.
+        // The end of the text is a forced break.
         let forced = end == self.text.len() || text.ends_with(is_hard_break);
-        let end = hangs_to.filter(|_| forced).unwrap_or(fixed);
-        Shown { fixed, end }
+        Shown {
+            fixed,
+            end: hangs_to.unwrap_or(fixed),
+            wraps: !forced,
+        }
     }
 
     /// The width of a line that shows `content` and ends at `end`, by the
@@ -615,6 +617,7 @@ impl<'a> Paragraph<'a> {
             last_in_paragraph: end >= part.range.end,
             cut: truncated,
             hang_from: (shown.fixed < shown.end && ellipsis.is_empty()).then_some(shown.fixed),
+            hang_all: shown.wraps,
             room: self.room(at, options),
             tab_origin: match part.direction {
                 Direction::LeftToRight => options.x + self.indent(at),
@@ -672,6 +675,7 @@ impl<'a> Paragraph<'a> {
             last_in_paragraph: true,
             cut: false,
             hang_from: None,
+            hang_all: false,
             room: self.room(end, options),
             tab_origin: 0.0,
             top: options.top,
@@ -783,16 +787,22 @@ impl<'a> Paragraph<'a> {
 }
 
 /// What a line shows of its text: up to byte `end`, of which the spaces from
-/// `fixed` on hang where there is no room for them.
+/// `fixed` on hang: all of them where the line `wraps`, and those there is no
+/// room for before a forced break.
 #[derive(Copy, Clone, Debug)]
 struct Shown {
     fixed: usize,
     end: usize,
+    wraps: bool,
 }
 
 impl Shown {
     fn to(end: usize) -> Self {
-        Self { fixed: end, end }
+        Self {
+            fixed: end,
+            end,
+            wraps: false,
+        }
     }
 }
 

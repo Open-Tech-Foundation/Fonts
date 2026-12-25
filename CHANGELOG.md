@@ -40,8 +40,10 @@ versioning: [SemVer](https://semver.org/).
   of a line, as CSS `white-space` does (CSS Text 3 §3 and §4.1.3, D40).
   Under `Pre` and `BreakSpaces` they are kept and take up room, in the line
   and in the content widths, and under `BreakSpaces` a line can break after
-  each. Under `PreWrap` they hang: where a line wraps they are not on it, and
-  before a hard break or the end of the text they take the room there is.
+  each. Under `PreWrap` they hang: where a line wraps they stick out of it,
+  without counting in its width, but are in `Line::content` and in the inline
+  boxes around them. Before a hard break or the end of the text they take the
+  room there is.
   `Normal`, the default, lays out as before.
 - **otf-fonts-layout:** an `InlineBox` may have an empty range, for a padded
   `<span></span>`: it takes the room of its edges, and no line breaks between
