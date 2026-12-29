@@ -279,6 +279,15 @@ pub struct Span<'a> {
     pub tag: u32,
     /// The style, or the object.
     pub kind: SpanKind<'a>,
+    /// The bidi control characters in this span are not in the document: the
+    /// caller put them there for CSS `unicode-bidi` or `dir`. They are U+061C,
+    /// U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069.
+    ///
+    /// Such a control does not keep the spaces before it from the end of a line:
+    /// those are removed or hang as if it were not there (CSS Text 4 §4.3.1).
+    /// After one that is in the document the spaces stay, as in Chrome. It says
+    /// nothing about other characters in the span.
+    pub inserted_controls: bool,
 }
 
 impl<'a> Span<'a> {
@@ -288,6 +297,7 @@ impl<'a> Span<'a> {
             range,
             tag: 0,
             kind: SpanKind::Text(style),
+            inserted_controls: false,
         }
     }
 
@@ -297,6 +307,7 @@ impl<'a> Span<'a> {
             range,
             tag: 0,
             kind: SpanKind::Atom(atom),
+            inserted_controls: false,
         }
     }
 
@@ -304,6 +315,14 @@ impl<'a> Span<'a> {
     #[must_use]
     pub fn tag(mut self, tag: u32) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// Sets whether the bidi controls in the span are the caller's own
+    /// ([`inserted_controls`](Self::inserted_controls)).
+    #[must_use]
+    pub fn inserted_controls(mut self, inserted: bool) -> Self {
+        self.inserted_controls = inserted;
         self
     }
 

@@ -116,6 +116,13 @@ A box may be empty, such as a padded `<span></span>`: `InlineBox::new(4..4)`
 takes the room of its edges there. At the edge of another box it is outside
 it, unless `.inside(index)` puts it in the box at that index of the list.
 
+A box is in the paragraph's direction, with its start edge on the left in
+left-to-right text. For an element with its own `dir`, set `.direction(…)`: the
+start edge of a right-to-left box is on its right. The order of the text comes
+from bidi control characters: put U+2067 before its text and U+2069 after it, as
+spans with `.inserted_controls(true)`, so that spaces before them can still
+disappear at the end of a line.
+
 ### One line at a time
 
 `Paragraph` prepares a text once and lays out each line in a width of its
@@ -200,7 +207,7 @@ Collapsing spaces, and turning line feeds into spaces, stays with the caller.
 | `layout` | Lay out text across a font stack, in one style |
 | `layout_spans`, `Span`, `Style`, `Atom` | Lay out a paragraph of mixed styles and inline objects; spans tile the text and carry a caller's tag |
 | `Paragraph`, `LineOptions`, `LineLayout` | Prepare a paragraph once, then lay out any line of it in any width; its smallest and largest widths |
-| `LayoutOptions` | Size and shaping, width, alignment, first line's indent, line height, line limit, ellipsis, `white_space`, `word_break`, `overflow_wrap`, tab size |
+| `LayoutOptions` | Size and shaping, width, alignment (of the last line too), first line's indent, line height, line limit, ellipsis, `white_space`, `word_break`, `overflow_wrap`, tab size, a limit on the work |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |

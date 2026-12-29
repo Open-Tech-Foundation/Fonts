@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
-    Atom, BaselineShift, DecorationBreak, InlineBox, InlineEdge, Layout, LineHeight,
+    Align, Atom, BaselineShift, DecorationBreak, InlineBox, InlineEdge, Layout, LineHeight,
     OBJECT_REPLACEMENT, OverflowWrap, Span, Style, WhiteSpace, WordBreak,
 };
-use otf_fonts_shape::Shaper;
+use otf_fonts_shape::{Direction, Shaper};
 
 struct Tally {
     inputs: u64,
@@ -95,6 +95,25 @@ pub fn language(b: u8) -> Option<&'static str> {
 /// from a byte that also picks other things.
 pub fn whole_pixels(b: u8) -> bool {
     b.count_ones() % 2 == 1
+}
+
+/// A `text-align-last` from a byte.
+pub fn align(b: u8) -> Option<Align> {
+    Some(match b % 7 {
+        0 => return None,
+        1 => Align::Start,
+        2 => Align::End,
+        3 => Align::Left,
+        4 => Align::Right,
+        5 => Align::Center,
+        _ => Align::Justify,
+    })
+}
+
+/// A line that ends at `end` is a last line, with its own alignment.
+pub fn ends_lines(text: &str, end: usize) -> bool {
+    let breaks = |c| HARD_BREAKS.contains(&c) || matches!(c, '\u{1c}'..='\u{1e}');
+    end == text.len() || text[..end].ends_with(breaks)
 }
 
 /// A `white-space` from a byte.
@@ -217,6 +236,11 @@ pub fn boxes(text: &str, params: &[u8], valid: bool) -> Vec<InlineBox> {
             .edges(edge(p >> 1), edge(q >> 1))
             .decoration_break(mode);
         inline.inside = inside;
+        inline.direction = match (p ^ q.rotate_left(3)) & 7 {
+            0 | 1 => Some(Direction::LeftToRight),
+            2 | 3 => Some(Direction::RightToLeft),
+            _ => None,
+        };
         inline.white_space = ((p ^ q) & 0x60 == 0).then(|| white_space(p >> 2));
         out.push(inline);
     }
@@ -268,6 +292,7 @@ pub fn tiling(text: &str, params: &[u8], atoms: bool) -> Vec<Span<'static>> {
         }
         if cut > start {
             let span = Span::text(start..cut, style(style_byte)).tag(tag);
+            let span = span.inserted_controls(p.count_ones() % 2 == 0);
             spans.push(decorate(span, style_byte));
         }
         at = cut;

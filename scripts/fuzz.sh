@@ -6,7 +6,9 @@
 # corpus/fonts seed every target, with fuzz/seeds/<target> (the WOFF and
 # WOFF2 fixtures for `woff`). Needs cargo-fuzz and a nightly toolchain.
 #
-#   scripts/fuzz.sh [seconds-per-target]   (default 30)
+#   scripts/fuzz.sh [seconds-per-target [target...]]   (default 30, all)
+#
+# With targets named, several of these can run side by side.
 #
 # `--target` is the nightly toolchain's host, passed explicitly: cargo-fuzz
 # otherwise defaults to the triple it was itself built for, and a prebuilt
@@ -14,13 +16,18 @@
 set -euo pipefail
 
 seconds="${1:-30}"
+shift || true
+targets=("$@")
+if [ ${#targets[@]} -eq 0 ]; then
+    targets=(load shape_font shape_text layout layout_spans lines subset probe woff)
+fi
 target="$(rustc +nightly -vV | sed -n 's/^host: //p')"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/fuzz"
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
-for fuzz_target in load shape_font shape_text layout layout_spans lines subset probe woff; do
+for fuzz_target in "${targets[@]}"; do
     mkdir -p "corpus/$fuzz_target" "seeds/$fuzz_target"
     cargo +nightly fuzz run --target "$target" "$fuzz_target" \
         "corpus/$fuzz_target" "$root/corpus/fonts" "seeds/$fuzz_target" \

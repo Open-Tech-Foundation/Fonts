@@ -6,6 +6,7 @@ use icu_segmenter::LineSegmenter;
 use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
 
 use crate::WordBreak;
+use crate::trailing::Inserted;
 
 /// The locale for ICU's Chinese and Japanese rules, which are the same.
 static JAPANESE: LanguageIdentifier = langid!("ja");
@@ -68,10 +69,11 @@ pub(crate) fn break_opportunities(
 pub(crate) fn breaks_after_spaces(
     text: &str,
     applies: impl Fn(usize) -> bool,
+    inserted: &Inserted,
 ) -> impl Iterator<Item = Break> {
     text.char_indices().filter_map(move |(i, c)| {
         let pos = i + c.len_utf8();
-        let next = text.get(pos..)?.chars().next()?;
+        let next = text.get(inserted.past(pos)..)?.chars().next()?;
         (is_space(c) && !is_hard_break(next) && applies(i)).then_some(Break {
             pos,
             mandatory: false,
@@ -312,8 +314,9 @@ mod tests {
 
     #[test]
     fn every_space_ends_a_line_with_break_spaces() {
+        let none = Inserted::default();
         let after = |text: &str| -> Vec<usize> {
-            let breaks = breaks_after_spaces(text, |pos| pos < 6);
+            let breaks = breaks_after_spaces(text, |pos| pos < 6, &none);
             breaks.map(|b| b.pos).collect()
         };
         assert_eq!(after("a  b\tc  d"), [2, 3, 5]);

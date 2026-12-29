@@ -15,9 +15,11 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use otf_fonts_fuzz::{boxes, language, record, stacks, style, tiling, white_space, whole_pixels};
+use otf_fonts_fuzz::{
+    align, boxes, language, record, stacks, style, tiling, white_space, whole_pixels,
+};
 use otf_fonts_layout::{
-    Align, LayoutOptions, LineOptions, OverflowWrap, Paragraph, SpanKind, Style, WhiteSpace,
+    Align, Error, LayoutOptions, LineOptions, OverflowWrap, Paragraph, SpanKind, Style, WhiteSpace,
     WordBreak, layout_spans,
 };
 use otf_fonts_shape::{
@@ -107,6 +109,7 @@ fn run(data: &[u8]) -> bool {
         2 => Align::End,
         _ => Align::Justify,
     };
+    options.align_last = align(widths[5] ^ more);
     options.word_break = match flags >> 3 & 3 {
         0 | 1 => WordBreak::Normal,
         2 => WordBreak::BreakAll,
@@ -156,6 +159,15 @@ fn run(data: &[u8]) -> bool {
                 .is_none_or(|s| s.letter_spacing >= 0.0 && s.word_spacing >= 0.0)
         });
 
+    // With less work allowed, a line is the same or stops with the error.
+    let max = u64::from(more ^ widths[6]) * 4;
+    let limited = options.clone().max_work(max);
+    let limited = Paragraph::new(&text, &base, &spans, &boxes, &limited);
+    let stopped = Error::TooMuchWork { max };
+    if let Err(e) = &limited {
+        assert_eq!(*e, stopped);
+    }
+
     let (mut at, mut top) = (0, 0.0);
     let (mut lines, mut used) = (0, Vec::new());
     for &w in widths.iter().cycle() {
@@ -164,6 +176,12 @@ fn run(data: &[u8]) -> bool {
         let Some(laid) = paragraph.line(at, &place).unwrap() else {
             break;
         };
+        if let Ok(limited) = &limited {
+            match limited.line(at, &place) {
+                Ok(same) => assert_eq!(same.as_ref(), Some(&laid)),
+                Err(e) => assert_eq!(e, stopped),
+            }
+        }
         let line = &laid.line;
         // The next of a line with only empty boxes, after the text, is past it.
         let end = laid.next.min(text.len());

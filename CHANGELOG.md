@@ -8,6 +8,63 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
+### Added
+- **otf-fonts-layout:** `LayoutOptions::max_work` limits the steps that one
+  call of `layout`, `layout_spans`, `Paragraph::new`, `Paragraph::line` or a
+  content width may take, so that no input keeps a caller waiting (D41). A call
+  that needs more is `Error::TooMuchWork`. The default,
+  `LayoutOptions::DEFAULT_MAX_WORK`, is a few seconds of work at most, and
+  over three times what the longest text allowed by default needs.
+- **otf-fonts-layout:** `LayoutOptions::align_last` is CSS `text-align-last`:
+  the alignment of the last line and of each line before a hard break. `None`,
+  the default, is `auto`. A justified line without spaces is at the start
+  whatever it says, as in Chrome and Firefox, and not as in CSS Text 3 §6.4.3
+  (D42).
+- **otf-fonts-layout:** `InlineBox::direction` gives a box its own direction, for
+  an element with `dir` or `unicode-bidi`: the start edge of a right-to-left box
+  is on its right, on its first line (D43).
+- **otf-fonts-layout:** `Span::inserted_controls` says that the bidi control
+  characters in a span were put there for CSS `unicode-bidi` or `dir`, and are not
+  in the document. Spaces before them at the end of a line are then removed or
+  hang (D40).
+
+### Changed
+All of these are in **otf-fonts-layout**, and in **otf-fonts**, which
+re-exports it. The release that has them must be 0.11.0.
+
+Code still compiles, but may need a change to lay out right:
+- **(breaking)** A call can now fail with `Error::TooMuchWork`. If you raise
+  `ShapeOptions::max_len` above its default, raise `LayoutOptions::max_work` as
+  well. If you must answer sooner than in a few seconds, lower it.
+- `InlineBox::start` and `end` are the start and end of the box, in its
+  `direction`. Without one they are on the paragraph's sides, as before. If you
+  swapped the edges of a box in the other direction yourself, set `direction`
+  and stop swapping them.
+- `Span::inserted_controls` is new. Set it on the spans of the bidi controls that
+  you insert for `unicode-bidi` and `dir`. Without it they keep the spaces before
+  them, as before.
+
+The same input can give other lines than in 0.10.0:
+- With `Align::Justify`, a line before U+2028, a line tabulation or a form feed
+  is aligned to the start. It was justified, though it is a last line (D42).
+
+### Fixed
+- **otf-fonts-layout:** the time for a line grew with the square of its inline
+  boxes, its spans of different line height or baseline shift, or its boxes over
+  spaces, so a page could stop a browser. It now grows with their number. A
+  line of 80,000 boxes side by side took over 2 s and takes 0.1 s. Lines are the
+  same (D41).
+- **otf-fonts-layout:** spaces at the end of a line stayed on it if a bidi
+  control came after them, as at the end of `<span dir="ltr">I </span>`, which was
+  9.59 wide and not 5.44. They go now if the control is one that the caller
+  inserted. After one in the document they stay, as in Chrome (D40).
+
+### Internal
+- The lockfiles of `compare/` and `fuzz/` have the current crates. They still
+  named 0.9.1.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added

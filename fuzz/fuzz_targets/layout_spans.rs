@@ -18,13 +18,14 @@
 
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_fuzz::{
-    HARD_BREAKS, boxes, is_inside, language, record, style, tiling, white_space, whole_pixels,
-    wraps,
+    HARD_BREAKS, align, boxes, is_inside, language, record, style, tiling, white_space,
+    whole_pixels, wraps,
 };
 use otf_fonts_layout::{
-    Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, OverflowWrap,
-    Span, Style, WhiteSpace, WordBreak, layout_spans,
+    Align, Atom, BoxFragment, DecorationBreak, EdgeSide, Error, LayoutOptions, LineHeight,
+    OverflowWrap, Span, Style, WhiteSpace, WordBreak, layout_spans,
 };
+use otf_fonts_shape::Direction;
 
 /// Spans straight from the bytes, valid or not.
 fn raw(text: &str, params: &[u8]) -> Vec<Span<'static>> {
@@ -42,6 +43,10 @@ fn raw(text: &str, params: &[u8]) -> Vec<Span<'static>> {
         .collect()
 }
 
+fn is_control(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 fuzz_target!(|data: &[u8]| {
     record(run(data));
 });
@@ -54,6 +59,10 @@ fn run(data: &[u8]) -> bool {
     let (params, rest) = rest.split_at(n);
     // Bound the work: layout is linear, but a fuzzer run should stay short.
     let text = String::from_utf8_lossy(&rest[..rest.len().min(2048)]);
+    // Bidi controls are rare in the bytes.
+    let text = text
+        .replace('\u{1}', "\u{2067}")
+        .replace('\u{2}', "\u{2069}");
     let flags = head[1];
     let mut options = LayoutOptions::new(12.0);
     options.width = match head[0] {
@@ -65,6 +74,7 @@ fn run(data: &[u8]) -> bool {
         1 => Align::Center,
         _ => Align::Justify,
     };
+    options.align_last = align(head[0].rotate_left(5) ^ head[2]);
     options.line_height = match (flags >> 2) % 3 {
         0 => LineHeight::Normal,
         1 => LineHeight::Relative(1.5),
@@ -106,6 +116,12 @@ fn run(data: &[u8]) -> bool {
             return false;
         }
     };
+    // Under a limit it is the same, or the typed error.
+    let max = u64::from(head[1] ^ head[2]) * 8;
+    match layout_spans(&text, &base, &spans, &boxes, &options.clone().max_work(max)) {
+        Ok(limited) => assert_eq!(limited, block),
+        Err(e) => assert_eq!(e, Error::TooMuchWork { max }),
+    }
     let mut at = 0;
     let mut placed = 0;
     // How often each sliced box's start and end edge is placed.
@@ -164,7 +180,10 @@ fn run(data: &[u8]) -> bool {
                 // It is some of the last spaces, which can be of less than no
                 // width with negative spacing.
                 let shown = &text[line.content.clone()];
-                let from = line.content.start + shown.trim_end().len();
+                let from = line.content.start
+                    + shown
+                        .trim_end_matches(|c: char| c.is_whitespace() || is_control(c))
+                        .len();
                 let mut spaces: Vec<_> = line
                     .runs
                     .iter()
@@ -209,6 +228,9 @@ fn run(data: &[u8]) -> bool {
                     EdgeSide::End => (1, b.end),
                 };
                 assert_eq!(edge.edge, want);
+                // Its start is on the left if it is left to right.
+                let ltr = b.direction.unwrap_or(line.direction) == Direction::LeftToRight;
+                assert_eq!(edge.left, (edge.side == EdgeSide::Start) == ltr);
                 assert!(edge.x.is_finite());
                 count[n] += 1;
             }

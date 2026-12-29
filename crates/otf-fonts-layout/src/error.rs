@@ -37,6 +37,12 @@ pub enum Error {
     /// A line was asked for at a byte that is past the end of the text or
     /// inside a character.
     InvalidPosition(usize),
+    /// The call would take more steps than
+    /// [`LayoutOptions::max_work`](crate::LayoutOptions::max_work) allows.
+    TooMuchWork {
+        /// The limit.
+        max: u64,
+    },
 }
 
 impl fmt::Display for Error {
@@ -51,6 +57,9 @@ impl fmt::Display for Error {
             Self::InvalidSpan { index, problem } => write!(f, "span {index}: {problem}"),
             Self::InvalidBox { index, problem } => write!(f, "inline box {index}: {problem}"),
             Self::InvalidPosition(at) => write!(f, "no line can start at byte {at}"),
+            Self::TooMuchWork { max } => {
+                write!(f, "layout needs more than the {max} steps allowed")
+            }
             Self::InvalidBase(problem) => write!(f, "base style: {problem}"),
         }
     }

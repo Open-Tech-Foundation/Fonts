@@ -1350,11 +1350,14 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   with what must hold for it, and prints how many of each it saw; any other
   fails it, and its own tests check that. They are:
   - a line that ends earlier where 0.9.1's overflowed, also before an
-    ellipsis, and a line with tabs that 0.9.1 cut though it fits;
+    ellipsis, and a line that 0.9.1 cut though it fits: one with tabs, or with
+    letters that no font has, which it measured with another font than it drew;
   - the boxes on a line of only spaces, which 0.9.1 left out, with all else
     on that line the same;
   - a box with a piece at the hard break in it, on a line with the same
     glyphs, edges and width; the lines after it are compared as well;
+  - a line before U+2028 that 0.9.1 justified, and that is now as 0.9.1 gives
+    it when aligned to the start (D42);
   - a no-break space at the end of a line, which 0.9.1 left out, so that the
     line has more text up to the same end, or ends earlier;
   - rounding: 0.9.1 gives the same line in a width 0.003 more or less. More
@@ -1440,8 +1443,24 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   where the line wraps. `break-spaces` breaks after each space, but
   not before a hard break, as in Chrome. An ellipsis still comes right after
   the text, whatever the spaces. A no-break space is not white space (§4) and
-  is kept at the end of any line; until now it was removed. Positions are Chrome's, but for spaces with
-  padding after them (see below).
+  is kept at the end of any line; until now it was removed. Positions are
+  Chrome's, but for spaces with padding after them (see below).
+- **Spaces before a bidi control** at the end of a line. White space is
+  processed "ignoring bidi formatting characters […] as if they were not there"
+  (CSS Text 4 §4.3.1). There are two cases, and in Noto Sans at 16 pixels:
+  - *Controls that CSS inserts,* for `unicode-bidi` and `dir`: the spaces before
+    them go as others do. `<span dir="ltr">I </span>` is `I ` in U+2066 and
+    U+2069, and 5.44 wide. Only the caller knows that it put them there, so it
+    says so with `Span::inserted_controls`. The space and the control after it
+    are also no place to break, unless text follows: else a word too wide for
+    its line would leave the control on an empty one. The ellipsis, justification
+    and the end edge of a box go by the text before the spaces.
+  - *Controls typed in the text* keep the spaces before them: `I ` and U+2069 is
+    9.59 wide. The spec makes no such difference, but Chrome 159 does, and we
+    follow it here. This is the default, and what 0.10.0 did for all.
+
+  Under `pre-wrap` the spaces before an inserted control hang, and the kept
+  spaces of `pre` and `break-spaces` stay, as without the control.
 - **Settings by span.** `white_space`, `word_break`, `overflow_wrap` and
   `word_spacing` are on `Style`, as they are inherited in CSS; the first three
   default to the paragraph's. Where text with different ones meets:
@@ -1557,3 +1576,112 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   (`scripts/make-woff-seeds.py` makes the seeds), and `subset` also takes a
   committed font with few or no changes and picks options and glyphs. They
   reach 78% and 42%.
+
+## D41: Layout in linear time, and a limit on its work
+A page with 80,000 `<span style="padding:1px">` on one line kept the browser in
+one call for 2.8 s, as the time grew with the square of the boxes. A call cannot
+be interrupted from outside, so both the growth and the lack of a limit are
+faults.
+- **What was quadratic,** all found by timing inputs of growing size:
+  - `line_boxes` looked for a text box like the new one among all the line's.
+    Everything it does with them is a maximum, so equal ones may be listed twice.
+    Only the fonts of one group with `line-height: normal` add up, and groups
+    are in text order, so it is enough to look at the last.
+  - The visual pieces of a box were made from all the runs in it, so boxes in
+    each other went over the same runs again. They are now joined from the
+    pieces of the boxes right inside. There are at most about two for each bidi
+    level.
+  - The spaces at the end of a line were scanned for every place it could end.
+    `Trailing` finds them by a search, and boxes that start over spaces are
+    looked at once for each place.
+  - Every line went through all the boxes around the last one that started
+    before it, also those that had ended. Each box has a second link further out,
+    as in a skip list, to pass these in a logarithm of the steps.
+- **A limit on work, not a cancel check.** `LayoutOptions::max_work` counts
+  steps, and a call that needs more is `Error::TooMuchWork`. A callback or a flag
+  would let a caller stop at a time of its choice, but:
+  - it only helps callers that remember to pass one, and a limit has a default;
+  - where it stops depends on the machine and its load, so a page could lay out
+    on one and not on another, and no test could pin it;
+  - options are plain data (`Clone`, `PartialEq`, `Debug`), and a closure in
+    them is not.
+- **Why a limit is still needed.** Some output is the square of the input: with
+  `n` boxes around `m` lines there are `n * m` pieces to give. No code makes that
+  linear.
+- **What is counted:** a step for each byte of text prepared or set on a line
+  (again for each try), each span and box, each place to break looked at, and
+  each piece of a box, before the work is done. Between two counts there is
+  never more than a pass over the paragraph. The count does not depend on the
+  machine.
+- **Each call has its own budget:** `layout` and `layout_spans` for all of their
+  lines, and `Paragraph::line` for one, as its caller can stop between lines.
+  `Paragraph::new` and the content widths have the same, as they do as much.
+- **The default,** 2^24, is over three times what the longest text allowed by
+  default (1 MiB) takes at any width. A step is 0.1 to 0.25 microseconds.
+- **Tests:** `tests/work.rs` in `otf-fonts-layout` times five kinds of line at
+  10,000 to 80,000 pieces: eight times the size may take at most twenty times as
+  long, where a square takes 64. It also counts the steps, which is exact, and
+  checks that the limit stops hostile input in each of the calls. The three
+  layout fuzz targets lay out again under a small limit, which must give the
+  same or the error.
+
+## D42: The alignment of the last line (`text-align-last`)
+`LayoutOptions::align_last` aligns the last line of the text and each line
+before a hard break apart from the others (CSS Text 3 §6.3).
+- **`None` is `auto`:** such a line is aligned as `align` says, but to the start
+  for `Justify`. It is an `Option` and not a value of `Align`, as `auto` means
+  nothing for the other lines.
+- **Every hard break makes a last line.** §6.3 has "a line right before a forced
+  line break". Until now only those that end a bidi paragraph did, so a line
+  before U+2028, a line tabulation or a form feed was justified. It is now at the
+  start.
+- **A line that `max_lines` or an ellipsis cuts** is one of them only if the text
+  or a hard break ends there. It is never justified, so `Justify` puts it at
+  the start.
+- **A line that cannot be justified,** as it has no spaces, is at the start,
+  whatever `align_last` says. This contradicts CSS Text 3 §6.4.3, "Unexpandable
+  Text":
+
+  > If the inline contents of a line cannot be stretched to the full width of the
+  > line box, then they must be aligned as specified by the `text-align-last`
+  > property. (If `text-align-last` is `justify`, then they must be aligned as for
+  > `center`.)
+
+  We follow the browsers here, as pages are made for what they do:
+  - *Chrome 159 and Firefox 162* put it at the start. They agree in all 90 cases
+    measured, in both directions, for text, images and empty elements.
+  - *The web platform tests* (at 107d1ff) are not of one mind.
+    `text-align/text-align-last-empty-inline.html` is about this rule and wants
+    the centre; it was changed to match the spec in 2019 (wpt#17599), and Chrome,
+    Edge, Firefox and Safari all fail it. `text-justify/text-justify-none-001.html`
+    has lines that cannot stretch under `text-align-last: justify` and wants them
+    at the start; all but Safari pass it.
+
+  If browsers change to what the spec says, so should we.
+- **Tests:** `tests/css.rs` has Chrome 159's positions for each value of
+  `text-align-last` with each of `text-align`, in both directions, and with an
+  indent, text that is too wide and spaces that are kept. The `layout` fuzz
+  target checks that a last line is as in a block that is all aligned like it.
+
+## D43: Boxes with a direction of their own
+`InlineBox::direction` is the CSS `direction` of an element. Until now a box was
+always in the paragraph's (D38), so `<span dir="rtl">` had its edges swapped in a
+left-to-right paragraph.
+- **It decides the sides of the edges, and only that.** `start` and `end` are the
+  box's own: the start edge of a right-to-left box is right of its rightmost
+  piece on its first line, and its end edge left of the leftmost on its last (CSS
+  2.1 §8.6). With `Clone` each line has both. Boxes inside it have their own,
+  or the paragraph's, as a flat list does not inherit.
+- **It does not reorder text.** `direction` without `unicode-bidi` does not in CSS
+  either. For `dir`, or `unicode-bidi`, the caller puts the control characters of
+  Writing Modes §2.4.2 in the text, and outside the box's range.
+- **`None` is the paragraph's direction,** as before, so nothing changes for
+  callers that do not set it.
+- **Spaces at the end of a line** are at the paragraph's level (UAX #9, L1), so
+  under `pre-wrap` they are not between the text and the end edge of a box in the
+  other direction. Such a box does not keep them from hanging (D40), as in
+  Chrome.
+- **Tests:** `tests/css.rs` has Chrome 159's positions in both directions, for
+  boxes on one line, that wrap, with cloned edges, in each other, empty, and with
+  kept spaces and hard breaks. The box fuzz targets give boxes directions and
+  check the side of every edge.

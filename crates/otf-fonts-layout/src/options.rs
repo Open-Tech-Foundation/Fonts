@@ -2,6 +2,8 @@
 
 use otf_fonts_shape::ShapeOptions;
 
+use crate::work::Work;
+
 /// Horizontal alignment of each line within the layout width.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Align {
@@ -17,8 +19,10 @@ pub enum Align {
     Right,
     /// Centred.
     Center,
-    /// Both edges, by widening the spaces between words; the last line of a
-    /// paragraph, and lines without spaces, are aligned to the start.
+    /// Both edges, by widening the spaces between words. The last line of a
+    /// paragraph, and one before a hard break, is aligned to the start unless
+    /// [`LayoutOptions::align_last`] says otherwise. So is any line without
+    /// spaces.
     Justify,
 }
 
@@ -129,6 +133,12 @@ pub struct LayoutOptions {
     pub width: Option<f32>,
     /// Horizontal alignment.
     pub align: Align,
+    /// Alignment of the last line and of each line before a hard break (CSS
+    /// `text-align-last`). `None` is CSS's `auto`: as [`align`](Self::align),
+    /// but [`Align::Start`] for [`Align::Justify`]. The line
+    /// that [`max_lines`](Self::max_lines) keeps last is one of them only if the
+    /// text or a hard break ends there.
+    pub align_last: Option<Align>,
     /// Line height; for [`layout_spans`](crate::layout_spans), the base
     /// style's when it sets none.
     pub line_height: LineHeight,
@@ -167,9 +177,36 @@ pub struct LayoutOptions {
     /// a line is not rounded where [`line_height`](Self::line_height) sets it.
     /// [`WholePixelMetrics`](crate::WholePixelMetrics) gives the same numbers.
     pub whole_pixels: bool,
+    /// The most steps one call may take, so that no input can keep a caller
+    /// waiting: a call that needs more is
+    /// [`Error::TooMuchWork`](crate::Error::TooMuchWork). It is for each call of
+    /// [`layout`](crate::layout), [`layout_spans`](crate::layout_spans),
+    /// [`Paragraph::new`](crate::Paragraph::new),
+    /// [`Paragraph::line`](crate::Paragraph::line) and the content widths, on
+    /// its own.
+    ///
+    /// A step is about one byte of text, or one piece of an inline box on a
+    /// line, each time it is looked at. Ordinary text takes two to four steps a
+    /// byte. The same input always takes the same steps, on any machine, but
+    /// another version may count them differently. What can need far more is
+    /// many boxes inside each other around many lines, as each line has a
+    /// piece of every box.
+    ///
+    /// The default, [`DEFAULT_MAX_WORK`](Self::DEFAULT_MAX_WORK), is at most a
+    /// few seconds of work, and over three times what the longest text that
+    /// [`ShapeOptions::max_len`] allows by default needs. Raise it together
+    /// with that. A caller that must answer sooner sets it lower.
+    pub max_work: u64,
 }
 
 impl LayoutOptions {
+    /// The default of [`max_work`](Self::max_work).
+    pub const DEFAULT_MAX_WORK: u64 = 1 << 24;
+
+    pub(crate) fn work(&self) -> Work {
+        Work::new(self.max_work)
+    }
+
     /// Layout at `size` with no width limit, start alignment and normal line
     /// height.
     pub fn new(size: f32) -> Self {
@@ -177,6 +214,7 @@ impl LayoutOptions {
             shape: ShapeOptions::new(size),
             width: None,
             align: Align::Start,
+            align_last: None,
             line_height: LineHeight::Normal,
             max_lines: None,
             ellipsis: None,
@@ -186,6 +224,7 @@ impl LayoutOptions {
             tab_size: 8.0,
             indent: 0.0,
             whole_pixels: false,
+            max_work: Self::DEFAULT_MAX_WORK,
         }
     }
 
@@ -200,6 +239,13 @@ impl LayoutOptions {
     #[must_use]
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
+        self
+    }
+
+    /// Sets the alignment of the last line and of lines before a hard break.
+    #[must_use]
+    pub fn align_last(mut self, align: Align) -> Self {
+        self.align_last = Some(align);
         self
     }
 
@@ -246,6 +292,13 @@ impl LayoutOptions {
     #[must_use]
     pub fn whole_pixels(mut self, whole_pixels: bool) -> Self {
         self.whole_pixels = whole_pixels;
+        self
+    }
+
+    /// Sets the most steps one call may take.
+    #[must_use]
+    pub fn max_work(mut self, steps: u64) -> Self {
+        self.max_work = steps;
         self
     }
 
