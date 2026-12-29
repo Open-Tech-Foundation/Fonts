@@ -9,7 +9,7 @@ use otf_fonts_layout::{
     Align, Atom, BaselineShift, DecorationBreak, InlineBox, InlineEdge, Layout, LineHeight,
     OBJECT_REPLACEMENT, OverflowWrap, Span, Style, WhiteSpace, WordBreak,
 };
-use otf_fonts_shape::Shaper;
+use otf_fonts_shape::{Direction, Shaper};
 
 struct Tally {
     inputs: u64,
@@ -236,6 +236,11 @@ pub fn boxes(text: &str, params: &[u8], valid: bool) -> Vec<InlineBox> {
             .edges(edge(p >> 1), edge(q >> 1))
             .decoration_break(mode);
         inline.inside = inside;
+        inline.direction = match (p ^ q.rotate_left(3)) & 7 {
+            0 | 1 => Some(Direction::LeftToRight),
+            2 | 3 => Some(Direction::RightToLeft),
+            _ => None,
+        };
         inline.white_space = ((p ^ q) & 0x60 == 0).then(|| white_space(p >> 2));
         out.push(inline);
     }

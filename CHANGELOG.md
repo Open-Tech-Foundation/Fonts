@@ -18,6 +18,9 @@ versioning: [SemVer](https://semver.org/).
 - **otf-fonts-layout:** `LayoutOptions::align_last` is CSS `text-align-last`:
   the alignment of the last line and of each line before a hard break. `None`,
   the default, is `auto` (D42).
+- **otf-fonts-layout:** `InlineBox::direction` gives a box its own direction, for
+  an element with `dir` or `unicode-bidi`: the start edge of a right-to-left box
+  is on its right, on its first line (D43).
 
 ### Changed
 All of these are in **otf-fonts-layout**, and in **otf-fonts**, which
@@ -27,6 +30,10 @@ Code still compiles, but may need a change to lay out right:
 - **(breaking)** A call can now fail with `Error::TooMuchWork`. If you raise
   `ShapeOptions::max_len` above its default, raise `LayoutOptions::max_work` as
   well. If you must answer sooner than in a few seconds, lower it.
+- `InlineBox::start` and `end` are the start and end of the box, in its
+  `direction`. Without one they are on the paragraph's sides, as before. If you
+  swapped the edges of a box in the other direction yourself, set `direction`
+  and stop swapping them.
 
 The same input can give other lines than in 0.10.0:
 - With `Align::Justify`, a line before U+2028, a line tabulation or a form feed

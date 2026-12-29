@@ -183,11 +183,11 @@ pub struct PositionedEdge {
 /// A piece of an [`InlineBox`] on a line, to paint its background and
 /// borders on.
 ///
-/// Boxes do not set their own direction: in a left-to-right paragraph the
-/// start edge sits left of the box's leftmost piece on the line and the end
-/// edge right of its rightmost (CSS 2.1 §9.10's rule for a box in the
-/// paragraph's direction); a right-to-left paragraph mirrors this. A box
-/// whose text bidi reordering pulls apart has a fragment for each piece.
+/// In a left-to-right box the start edge sits left of its leftmost piece on the
+/// line and the end edge right of its rightmost, and in a right-to-left one the
+/// other way round (CSS 2.1 §8.6). A box is in the paragraph's direction, or in
+/// its own [`direction`](InlineBox::direction). A box whose text bidi
+/// reordering pulls apart has a fragment for each piece.
 ///
 /// The fragment gives horizontal positions. Its height is the caller's: a
 /// box has no font of its own.
@@ -405,7 +405,8 @@ pub fn layout(stack: &[Shaper], text: &str, options: &LayoutOptions) -> Result<L
 /// around ranges of the text, whatever spans are inside. They may nest but
 /// not partly overlap; a malformed or overlapping box is
 /// [`Error::InvalidBox`]. A box's start edge sits before its text and its
-/// end edge after it, on the paragraph's start and end sides, and no line
+/// end edge after it, on the start and end sides of the box's
+/// [`direction`](InlineBox::direction) or else the paragraph's, and no line
 /// break separates an edge from the box's first or its last visible character.
 /// A box that wraps has its edges once, or with
 /// [`DecorationBreak::Clone`](crate::DecorationBreak::Clone) on every line
@@ -885,7 +886,7 @@ fn visual_items(
     order: &[usize],
     line: &Range<usize>,
     boxes: &[&Ordered],
-    rtl: bool,
+    direction: Direction,
 ) -> (Vec<Item>, Vec<BoxFragment>) {
     if boxes.is_empty() {
         return (order.iter().map(|&ri| Item::Run(ri)).collect(), Vec::new());
@@ -903,7 +904,10 @@ fn visual_items(
         let (start, end) = b.edges_on(line);
         let start = start.then_some((EdgeSide::Start, b.inline.start));
         let end = end.then_some((EdgeSide::End, b.inline.end));
-        let (on_left, on_right) = if rtl { (end, start) } else { (start, end) };
+        let (on_left, on_right) = match b.inline.direction.unwrap_or(direction) {
+            Direction::RightToLeft => (end, start),
+            Direction::LeftToRight => (start, end),
+        };
         let edge = |on: Option<(EdgeSide, InlineEdge)>, left| {
             on.map(|(side, edge)| PositionedEdge {
                 side,
@@ -1108,7 +1112,7 @@ pub(crate) fn place_line(
     let levels: Vec<u8> = runs.iter().map(|r| r.level).collect();
     let order = visual_order(&levels);
     let rtl = plan.direction == Direction::RightToLeft;
-    let (items, mut fragments) = visual_items(&runs, &order, shown, boxes, rtl);
+    let (items, mut fragments) = visual_items(&runs, &order, shown, boxes, plan.direction);
     let mut advances: Vec<Vec<f32>> = runs
         .iter()
         .map(|r| r.glyphs.iter().map(|g| g.x_advance).collect())

@@ -1630,3 +1630,26 @@ before a hard break apart from the others (CSS Text 3 §6.3).
   `text-align-last` with each of `text-align`, in both directions, and with an
   indent, text that is too wide and spaces that are kept. The `layout` fuzz
   target checks that a last line is as in a block that is all aligned like it.
+
+## D43: Boxes with a direction of their own
+`InlineBox::direction` is the CSS `direction` of an element. Until now a box was
+always in the paragraph's (D38), so `<span dir="rtl">` had its edges swapped in a
+left-to-right paragraph.
+- **It decides the sides of the edges, and only that.** `start` and `end` are the
+  box's own: the start edge of a right-to-left box is right of its rightmost
+  piece on its first line, and its end edge left of the leftmost on its last (CSS
+  2.1 §8.6). With `Clone` each line has both. Boxes inside it have their own,
+  or the paragraph's, as a flat list does not inherit.
+- **It does not reorder text.** `direction` without `unicode-bidi` does not in CSS
+  either. For `dir`, or `unicode-bidi`, the caller puts the control characters of
+  Writing Modes §2.4.2 in the text, and outside the box's range.
+- **`None` is the paragraph's direction,** as before, so nothing changes for
+  callers that do not set it.
+- **Spaces at the end of a line** are at the paragraph's level (UAX #9, L1), so
+  under `pre-wrap` they are not between the text and the end edge of a box in the
+  other direction. Such a box does not keep them from hanging (D40), as in
+  Chrome.
+- **Tests:** `tests/css.rs` has Chrome 159's positions in both directions, for
+  boxes on one line, that wrap, with cloned edges, in each other, empty, and with
+  kept spaces and hard breaks. The box fuzz targets give boxes directions and
+  check the side of every edge.

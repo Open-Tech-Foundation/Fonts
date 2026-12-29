@@ -116,6 +116,10 @@ A box may be empty, such as a padded `<span></span>`: `InlineBox::new(4..4)`
 takes the room of its edges there. At the edge of another box it is outside
 it, unless `.inside(index)` puts it in the box at that index of the list.
 
+A box is in the paragraph's direction, with its start edge on the left in
+left-to-right text. For an element with its own `dir`, set `.direction(…)`: the
+start edge of a right-to-left box is on its right.
+
 ### One line at a time
 
 `Paragraph` prepares a text once and lays out each line in a width of its

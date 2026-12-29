@@ -217,8 +217,13 @@ impl<'a> Paragraph<'a> {
         work.spend(boxes.len())?;
         spans::validate(text, base, spans)?;
         let wrapping = Wrappings::new(base, spans, options);
-        let mut boxes = Boxes::new(text, boxes, |pos| wrapping.at(pos).white_space)?;
         let bidi = BidiParagraphs::new(text, options.shape.direction);
+        let mut boxes = Boxes::new(
+            text,
+            boxes,
+            |pos| wrapping.at(pos).white_space,
+            |pos| Direction::from_level(bidi.paragraph_level(pos)),
+        )?;
         let mut prep = Prepared::new(base, spans.to_vec(), &boxes, options);
         let (mut parts, joined) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
         if !joined.is_empty() {

@@ -25,6 +25,7 @@ use otf_fonts_layout::{
     Align, Atom, BoxFragment, DecorationBreak, EdgeSide, Error, LayoutOptions, LineHeight,
     OverflowWrap, Span, Style, WhiteSpace, WordBreak, layout_spans,
 };
+use otf_fonts_shape::Direction;
 
 /// Spans straight from the bytes, valid or not.
 fn raw(text: &str, params: &[u8]) -> Vec<Span<'static>> {
@@ -216,6 +217,9 @@ fn run(data: &[u8]) -> bool {
                     EdgeSide::End => (1, b.end),
                 };
                 assert_eq!(edge.edge, want);
+                // Its start is on the left if it is left to right.
+                let ltr = b.direction.unwrap_or(line.direction) == Direction::LeftToRight;
+                assert_eq!(edge.left, (edge.side == EdgeSide::Start) == ltr);
                 assert!(edge.x.is_finite());
                 count[n] += 1;
             }

@@ -14,9 +14,9 @@ use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_layout::{
-    Align, Atom, DecorationBreak, InlineBox, InlineEdge, Layout, LayoutOptions, Line, LineHeight,
-    LineOptions, OverflowWrap, Paragraph, Span, Style, WhiteSpace, WholePixelMetrics, WordBreak,
-    layout, layout_spans,
+    Align, Atom, DecorationBreak, EdgeSide, InlineBox, InlineEdge, Layout, LayoutOptions, Line,
+    LineHeight, LineOptions, OverflowWrap, Paragraph, Span, Style, WhiteSpace, WholePixelMetrics,
+    WordBreak, layout, layout_spans,
 };
 use otf_fonts_shape::{Direction, Shaper};
 
@@ -1991,4 +1991,250 @@ fn what_makes_a_last_line() {
     let block = laid(text, &[], &cut);
     assert!(block.truncated && close(block.lines[0].width, 98.0));
     assert_eq!(block.lines[0].x, 0.0);
+}
+
+// ----- Boxes with a direction of their own: CSS 2.1 §8.6 -----
+
+/// The pieces of boxes: the box, its left and right end, and whether it has an
+/// edge there.
+type Piece = (usize, f32, f32, bool, bool);
+
+fn pieces(block: &Layout) -> Vec<Vec<Piece>> {
+    let piece = |b: &otf_fonts_layout::BoxFragment| {
+        let ends = b.margin_box();
+        let edges = (b.left.is_some(), b.right.is_some());
+        (b.index, ends.start, ends.end, edges.0, edges.1)
+    };
+    let line = |line: &Line| line.boxes.iter().map(piece).collect();
+    block.lines.iter().map(line).collect()
+}
+
+fn assert_pieces(got: &[Vec<Piece>], want: &[&[Piece]], what: &str) {
+    let same = |(a, b): (&Piece, &Piece)| {
+        (a.0, a.3, a.4) == (b.0, b.3, b.4) && close(a.1, b.1) && close(a.2, b.2)
+    };
+    let line = |(a, b): (&Vec<Piece>, &&[Piece])| a.len() == b.len() && a.iter().zip(*b).all(same);
+    assert!(
+        got.len() == want.len() && got.iter().zip(want).all(line),
+        "{what}: {got:?}, not {want:?}"
+    );
+}
+
+/// `padding-left: 3px; padding-right: 7px` on a box in a direction.
+fn with_direction(range: core::ops::Range<usize>, direction: Direction) -> InlineBox {
+    let side = |padding| InlineEdge::new(0.0, 0.0, padding);
+    let (start, end) = match direction {
+        Direction::LeftToRight => (side(3.0), side(7.0)),
+        Direction::RightToLeft => (side(7.0), side(3.0)),
+    };
+    InlineBox::new(range).edges(start, end).direction(direction)
+}
+
+/// `<div dir=…>before<span dir=…>inside</span>after</div>`. Each part is in one
+/// font, Hebrew's or the other. Gives the text and the block.
+fn with_dir(
+    parts: [&str; 3],
+    paragraph: Direction,
+    own: Direction,
+    clone: bool,
+    change: &dyn Fn(LayoutOptions) -> LayoutOptions,
+) -> (String, Layout) {
+    let isolate = match own {
+        Direction::LeftToRight => '\u{2066}',
+        Direction::RightToLeft => '\u{2067}',
+    };
+    let [before, inside, after] = parts;
+    let text = format!("{before}{isolate}{inside}\u{2069}{after}");
+    let from = before.len() + isolate.len_utf8();
+    let to = from + inside.len();
+    let font = |hebrew: bool| Style::new(&stack()[if hebrew { 2..3 } else { 0..1 }], 20.0);
+    let outer = font(paragraph == Direction::RightToLeft);
+    let hebrew = |c| ('\u{590}'..'\u{600}').contains(&c);
+    let mut spans = vec![Span::text(0..from, outer)];
+    if from < to {
+        spans.push(Span::text(from..to, font(inside.contains(hebrew))));
+    }
+    spans.push(Span::text(to..text.len(), outer));
+    let mut inline = with_direction(from..to, own);
+    if clone {
+        inline = inline.decoration_break(DecorationBreak::Clone);
+    }
+    let mut options = LayoutOptions::new(20.0).width(60.0);
+    options.shape.direction = Some(paragraph);
+    let boxes = [inline];
+    let block = layout_spans(&text, &outer, &spans, &boxes, &change(options)).unwrap();
+    (text, block)
+}
+
+/// On one line and on several, in both directions. Positions as in Chrome.
+#[test]
+fn a_box_with_its_own_direction_has_its_start_edge_on_that_side() {
+    use Direction::{LeftToRight as Ltr, RightToLeft as Rtl};
+    let same = |o: LayoutOptions| o;
+    let wide = |o: LayoutOptions| o.width(400.0);
+    let rtl = ["aa ", "אב גד הו", " bb"];
+    let ltr = ["אא ", "ab ab ab", " בב"];
+
+    let (_, block) = with_dir(["aa ", "אב גד", " bb"], Ltr, Rtl, false, &wide);
+    let want: &[Piece] = &[(0, 26.0, 83.81, true, true)];
+    assert_pieces(&pieces(&block), &[want], "one line");
+    let edges = |block: &Layout, line: usize| {
+        let piece = &block.lines[line].boxes[0];
+        let side = |e: &Option<otf_fonts_layout::PositionedEdge>| {
+            e.as_ref().map(|e| (e.side, e.edge.padding))
+        };
+        (side(&piece.left), side(&piece.right))
+    };
+    let (start, end) = (
+        |padding| Some((EdgeSide::Start, padding)),
+        |padding| Some((EdgeSide::End, padding)),
+    );
+    assert_eq!(edges(&block, 0), (end(3.0), start(7.0)));
+    let (_, block) = with_dir(["אא ", "ab ab", " בב"], Rtl, Ltr, false, &wide);
+    let want: &[Piece] = &[(0, 317.31, 369.31, true, true)];
+    assert_pieces(&pieces(&block), &[want], "one line, mirrored");
+    assert_eq!(edges(&block, 0), (start(3.0), end(7.0)));
+
+    // The start edge is on the first line and the end edge on the last.
+    let (_, block) = with_dir(rtl, Ltr, Rtl, false, &same);
+    let want: [&[Piece]; 3] = [
+        &[(0, 26.0, 57.09, false, true)],
+        &[(0, 0.0, 45.28, true, false)],
+        &[],
+    ];
+    assert_pieces(&pieces(&block), &want, "wrapped");
+    assert_eq!(edges(&block, 0), (None, start(7.0)));
+    assert_eq!(edges(&block, 1), (end(3.0), None));
+    let (_, block) = with_dir(ltr, Rtl, Ltr, false, &same);
+    let want: [&[Piece]; 3] = [
+        &[(0, 8.31, 29.31, true, false)],
+        &[(0, 11.0, 60.0, false, true)],
+        &[],
+    ];
+    assert_pieces(&pieces(&block), &want, "wrapped, mirrored");
+    assert_eq!(edges(&block, 0), (start(3.0), None));
+    assert_eq!(edges(&block, 1), (None, end(7.0)));
+
+    // `box-decoration-break: clone`, with room for both edges, which Chrome
+    // does not look for.
+    let a_bit_wider = |o: LayoutOptions| o.width(62.0);
+    let (_, block) = with_dir(rtl, Ltr, Rtl, true, &a_bit_wider);
+    let want: [&[Piece]; 3] = [
+        &[(0, 26.0, 60.09, true, true)],
+        &[(0, 0.0, 52.28, true, true)],
+        &[],
+    ];
+    assert_pieces(&pieces(&block), &want, "cloned");
+    let (_, block) = with_dir(ltr, Rtl, Ltr, true, &a_bit_wider);
+    let want: [&[Piece]; 3] = [
+        &[(0, 3.31, 31.31, true, true)],
+        &[(0, 10.0, 62.0, true, true)],
+        &[],
+    ];
+    assert_pieces(&pieces(&block), &want, "cloned, mirrored");
+
+    // The box's direction decides, not that of its text.
+    let (_, block) = with_dir(["aa ", "ab ab ab", " bb"], Ltr, Rtl, false, &same);
+    let want: [&[Piece]; 3] = [
+        &[(0, 26.0, 51.0, false, true)],
+        &[(0, 0.0, 45.0, true, false)],
+        &[],
+    ];
+    assert_pieces(&pieces(&block), &want, "Latin text");
+    // Without text.
+    let (_, block) = with_dir(["aa", "", "bb"], Ltr, Rtl, false, &same);
+    let want: &[Piece] = &[(0, 20.0, 30.0, true, true)];
+    assert_pieces(&pieces(&block), &[want], "empty");
+    assert_eq!(edges(&block, 0), (end(3.0), start(7.0)));
+}
+
+/// The direction goes for the line's pieces as they are, in whichever order the
+/// text is, and a box in another has its own.
+#[test]
+fn a_direction_in_a_box_and_without_a_change_of_the_text() {
+    use Direction::{LeftToRight as Ltr, RightToLeft as Rtl};
+    // `<span dir="rtl">אב <i dir="ltr">ab</i> גד</span>`
+    let text = "aa \u{2067}אב \u{2066}ab\u{2069} גד\u{2069} bb";
+    let at = |of: &str| text.find(of).unwrap();
+    let (latin, hebrew) = (&stack()[..1], &stack()[2..]);
+    let style = |stack| Style::new(stack, 20.0);
+    let inner = at("ab")..at("ab") + 2;
+    let spans = [
+        Span::text(0..at("א"), style(latin)),
+        Span::text(at("א")..inner.start, style(hebrew)),
+        Span::text(inner.clone(), style(latin)),
+        Span::text(inner.end..at("ד") + 2, style(hebrew)),
+        Span::text(at("ד") + 2..text.len(), style(latin)),
+    ];
+    let boxes = [
+        with_direction(at("א")..at("ד") + 2, Rtl),
+        with_direction(inner, Ltr),
+    ];
+    let options = LayoutOptions::new(20.0).width(200.0);
+    let block = layout_spans(text, &style(latin), &spans, &boxes, &options).unwrap();
+    let want: &[Piece] = &[(0, 26.0, 117.22, true, true), (1, 52.73, 80.73, true, true)];
+    assert_pieces(&pieces(&block), &[want], "nested");
+
+    // `direction: rtl` alone moves only the edges: the glyphs are in the same
+    // order.
+    let text = "aa ab bb";
+    let of = |direction| {
+        let edges = with_direction(3..5, Rtl);
+        let mut plain = InlineBox::new(3..5).edges(edges.start, edges.end);
+        plain.direction = direction;
+        laid(text, &[plain], &LayoutOptions::new(20.0))
+    };
+    let (without, with) = (of(None), of(Some(Rtl)));
+    let left = |b: &Layout| b.lines[0].boxes[0].left.clone().unwrap();
+    assert_eq!(left(&without).side, EdgeSide::Start);
+    assert_eq!(left(&with).side, EdgeSide::End);
+    assert_eq!(without.lines[0].width, with.lines[0].width);
+    // The paragraph's own direction is as none.
+    assert_eq!(of(Some(Ltr)), without);
+}
+
+/// Kept spaces and hard breaks are in the paragraph's direction, so they are
+/// not next to the end edge of a box in the other. Positions as in Chrome.
+#[test]
+fn spaces_and_breaks_in_a_box_with_a_direction() {
+    use Direction::{LeftToRight as Ltr, RightToLeft as Rtl};
+    let pre_wrap = |o: LayoutOptions| o.white_space(WhiteSpace::PreWrap);
+    let parts = ["aa ", "אב גד הו ", "bb"];
+    let (_, block) = with_dir(parts, Ltr, Rtl, false, &pre_wrap);
+    let want: [&[Piece]; 3] = [
+        &[(0, 26.0, 62.5, false, true)],
+        &[(0, 0.0, 50.69, true, false)],
+        &[],
+    ];
+    assert_pieces(&pieces(&block), &want, "pre-wrap");
+    let (_, block) = with_dir(parts, Ltr, Rtl, true, &|o| pre_wrap(o).width(62.0));
+    let want: [&[Piece]; 3] = [
+        &[(0, 26.0, 65.5, true, true)],
+        &[(0, 0.0, 57.69, true, true)],
+        &[],
+    ];
+    assert_pieces(&pieces(&block), &want, "pre-wrap, cloned");
+    let mirrored = ["אא ", "ab ab ab ", "בב"];
+    let (_, block) = with_dir(mirrored, Rtl, Ltr, false, &pre_wrap);
+    let want: [&[Piece]; 3] = [
+        &[(0, 2.31, 29.31, true, false)],
+        &[(0, 5.0, 60.0, false, true)],
+        &[],
+    ];
+    assert_pieces(&pieces(&block), &want, "pre-wrap, mirrored");
+
+    let pre = |o: LayoutOptions| o.white_space(WhiteSpace::Pre);
+    let (_, block) = with_dir(["aa ", "אב\nגד", " bb"], Ltr, Rtl, false, &pre);
+    let want: [&[Piece]; 2] = [
+        &[(0, 26.0, 57.09, false, true)],
+        &[(0, 0.0, 21.33, true, false)],
+    ];
+    assert_pieces(&pieces(&block), &want, "a break");
+    let (_, block) = with_dir(["aa ", "אב\n\nגד", " bb"], Ltr, Rtl, false, &pre);
+    let want: [&[Piece]; 3] = [
+        &[(0, 26.0, 57.09, false, true)],
+        &[(0, 0.0, 0.0, false, false)],
+        &[(0, 0.0, 21.33, true, false)],
+    ];
+    assert_pieces(&pieces(&block), &want, "an empty line");
 }
