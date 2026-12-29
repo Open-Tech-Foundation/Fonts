@@ -1,6 +1,7 @@
 //! Lay out hostile text with hostile options across the committed fonts.
 //! The first four bytes pick the width, alignment, line height, limits and
-//! language; the rest is the text. Lines must always tile the text in order.
+//! language; the rest is the text. Lines must always tile the text in order, and
+//! a limit on the work must give the same or its error.
 //!
 //! An input reaches the target if its text wraps.
 #![no_main]
@@ -10,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_core::{Font, Variations};
 use otf_fonts_fuzz::{record, wraps};
-use otf_fonts_layout::{Align, LayoutOptions, LineHeight, layout};
+use otf_fonts_layout::{Align, Error, LayoutOptions, LineHeight, layout};
 use otf_fonts_shape::Shaper;
 
 fn stack() -> &'static [Shaper] {
@@ -88,6 +89,12 @@ fn run(data: &[u8]) -> bool {
     let Ok(block) = layout(stack(), &text, &options) else {
         return false;
     };
+    // Under a limit it is the same, or the typed error.
+    let max = u64::from(head[0] ^ head[3]) * 8;
+    match layout(stack(), &text, &options.clone().max_work(max)) {
+        Ok(limited) => assert_eq!(limited, block),
+        Err(e) => assert_eq!(e, Error::TooMuchWork { max }),
+    }
     let mut at = 0;
     for line in &block.lines {
         assert_eq!(line.range.start, at, "lines must tile the text");

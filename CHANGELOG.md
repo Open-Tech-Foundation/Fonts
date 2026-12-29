@@ -8,6 +8,30 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **otf-fonts-layout:** `LayoutOptions::max_work` limits the steps that one
+  call of `layout`, `layout_spans`, `Paragraph::new`, `Paragraph::line` or a
+  content width may take, so that no input keeps a caller waiting (D41). A call
+  that needs more is `Error::TooMuchWork`. The default,
+  `LayoutOptions::DEFAULT_MAX_WORK`, is a few seconds of work at most, and
+  over three times what the longest text allowed by default needs.
+
+### Changed
+All of these are in **otf-fonts-layout**, and in **otf-fonts**, which
+re-exports it. The release that has them must be 0.11.0.
+
+Code still compiles, but may need a change to lay out right:
+- **(breaking)** A call can now fail with `Error::TooMuchWork`. If you raise
+  `ShapeOptions::max_len` above its default, raise `LayoutOptions::max_work` as
+  well. If you must answer sooner than in a few seconds, lower it.
+
+### Fixed
+- **otf-fonts-layout:** the time for a line grew with the square of its inline
+  boxes, its spans of different line height or baseline shift, or its boxes over
+  spaces, so a page could stop a browser. It now grows with their number. A
+  line of 80,000 boxes side by side took over 2 s and takes 0.1 s. Lines are the
+  same (D41).
+
 ## [0.10.0] - 2026-12-25
 
 ### Added

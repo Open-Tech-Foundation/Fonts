@@ -22,8 +22,8 @@ use otf_fonts_fuzz::{
     wraps,
 };
 use otf_fonts_layout::{
-    Align, Atom, BoxFragment, DecorationBreak, EdgeSide, LayoutOptions, LineHeight, OverflowWrap,
-    Span, Style, WhiteSpace, WordBreak, layout_spans,
+    Align, Atom, BoxFragment, DecorationBreak, EdgeSide, Error, LayoutOptions, LineHeight,
+    OverflowWrap, Span, Style, WhiteSpace, WordBreak, layout_spans,
 };
 
 /// Spans straight from the bytes, valid or not.
@@ -106,6 +106,12 @@ fn run(data: &[u8]) -> bool {
             return false;
         }
     };
+    // Under a limit it is the same, or the typed error.
+    let max = u64::from(head[1] ^ head[2]) * 8;
+    match layout_spans(&text, &base, &spans, &boxes, &options.clone().max_work(max)) {
+        Ok(limited) => assert_eq!(limited, block),
+        Err(e) => assert_eq!(e, Error::TooMuchWork { max }),
+    }
     let mut at = 0;
     let mut placed = 0;
     // How often each sliced box's start and end edge is placed.

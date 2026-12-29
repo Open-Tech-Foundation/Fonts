@@ -11,12 +11,14 @@ use otf_fonts_shape::{
 
 use crate::boxes::{Boxes, InlineBox, Ordered};
 use crate::breaks::{
-    Break, NO_BREAK_SPACE, Rules, break_opportunities, breaks_after_spaces, is_hard_break, is_space,
+    Break, Rules, break_opportunities, breaks_after_spaces, is_hard_break, is_space,
 };
 use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line, word_space,
 };
 use crate::spans::{self, OBJECT_REPLACEMENT, Prepared, Span, Style};
+use crate::trailing::Trailing;
+use crate::work::Work;
 use crate::wrapping::{Wrapping, Wrappings};
 use crate::{Align, Error, LayoutOptions, LineHeight, OverflowWrap, WhiteSpace};
 
@@ -81,6 +83,7 @@ pub struct Paragraph<'a> {
     /// Every paragraph of the text, in order.
     parts: Vec<Part>,
     wrapping: Wrappings,
+    trailing: Trailing,
     breaks: Vec<Break>,
     graphemes: Vec<usize>,
 }
@@ -190,6 +193,17 @@ impl<'a> Paragraph<'a> {
         boxes: &[InlineBox],
         options: &LayoutOptions,
     ) -> Result<Self, Error> {
+        Self::prepare(text, base, spans, boxes, options, &options.work())
+    }
+
+    pub(crate) fn prepare(
+        text: &'a str,
+        base: &Style<'a>,
+        spans: &[Span<'a>],
+        boxes: &[InlineBox],
+        options: &LayoutOptions,
+        work: &Work,
+    ) -> Result<Self, Error> {
         validate(options)?;
         if text.len() > options.shape.max_len {
             return Err(otf_fonts_shape::Error::TooLong {
@@ -198,6 +212,9 @@ impl<'a> Paragraph<'a> {
             }
             .into());
         }
+        work.spend(text.len())?;
+        work.spend(spans.len())?;
+        work.spend(boxes.len())?;
         spans::validate(text, base, spans)?;
         let wrapping = Wrappings::new(base, spans, options);
         let mut boxes = Boxes::new(text, boxes, |pos| wrapping.at(pos).white_space)?;
@@ -207,12 +224,14 @@ impl<'a> Paragraph<'a> {
         if !joined.is_empty() {
             // A box starts or ends inside a ligature: shape that apart, so
             // that each box holds exactly its own glyphs.
+            work.spend(text.len())?;
             boxes.stop_shaping_at(&joined);
             prep = Prepared::new(base, prep.spans, &boxes, options);
             let again;
             (parts, again) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
             if !again.is_empty() {
                 // Shaping apart joined others; no box is shaped across then.
+                work.spend(text.len())?;
                 let all = boxes.apart.clone();
                 boxes.stop_shaping_at(&all);
                 prep = Prepared::new(base, prep.spans, &boxes, options);
@@ -245,6 +264,7 @@ impl<'a> Paragraph<'a> {
             boxes,
             prep,
             parts,
+            trailing: Trailing::new(text, |pos| wrapping.at(pos).white_space),
             wrapping,
             breaks,
             graphemes: GraphemeClusterSegmenter::new().segment_str(text).collect(),
@@ -277,7 +297,7 @@ impl<'a> Paragraph<'a> {
     /// a place kept from another width.
     pub fn line(&self, at: usize, options: &LineOptions) -> Result<Option<LineLayout>, Error> {
         options.validate()?;
-        let Some(mut laid) = self.compose(at, options, Purpose::Line)? else {
+        let Some(mut laid) = self.compose(at, options, Purpose::Line, &self.options.work())? else {
             return Ok(None);
         };
         let width = options.width.unwrap_or(laid.line.width + self.indent(at));
@@ -363,11 +383,12 @@ impl<'a> Paragraph<'a> {
             width,
             ..LineOptions::default()
         };
+        let work = &self.options.work();
         let (mut at, mut widest) = (0, 0.0f32);
-        while let Some(laid) = self.compose(at, &options, purpose)? {
+        while let Some(laid) = self.compose(at, &options, purpose, work)? {
             widest = widest.max(laid.line.width + self.indent(at));
             if purpose == Purpose::MinContent
-                && let Some(first) = self.first_piece(at, laid.next, &options)?
+                && let Some(first) = self.first_piece(at, laid.next, &options, work)?
             {
                 widest = widest.max(first + self.indent(at));
             }
@@ -384,6 +405,7 @@ impl<'a> Paragraph<'a> {
         at: usize,
         end: usize,
         options: &LineOptions,
+        work: &Work,
     ) -> Result<Option<f32>, Error> {
         let start = self.content_start(at);
         let first = self.breaks.partition_point(|b| b.pos <= start);
@@ -393,18 +415,20 @@ impl<'a> Paragraph<'a> {
             return Ok(None);
         };
         let shown = self.shown(at, first);
-        let set = self.set(part, at..first, shown, Vec::new(), false, options)?;
+        let set = self.set(part, at..first, shown, Vec::new(), false, options, work)?;
         Ok(Some(set.laid.line.width))
     }
 
     /// Whether an object is right before or after `pos`, but for spaces.
     fn by_object(&self, pos: usize) -> bool {
-        let (before, after) = self.text.split_at_checked(pos).unwrap_or_default();
-        after.starts_with(OBJECT_REPLACEMENT) || before.trim_end().ends_with(OBJECT_REPLACEMENT)
+        let after = self.text.get(pos..).unwrap_or_default();
+        let before = self.text.get(..self.trailing.trimmed_end(pos));
+        after.starts_with(OBJECT_REPLACEMENT)
+            || before.is_some_and(|t| t.ends_with(OBJECT_REPLACEMENT))
     }
 
     /// Every line, in the width and the most lines of the options.
-    pub(crate) fn layout(&self) -> Result<Layout, Error> {
+    pub(crate) fn layout(&self, work: &Work) -> Result<Layout, Error> {
         let max = self.options.max_lines.unwrap_or(usize::MAX);
         let mut options = LineOptions {
             width: self.options.width,
@@ -421,7 +445,7 @@ impl<'a> Paragraph<'a> {
         while out.lines.len() < max {
             options.last = out.lines.len() + 1 == max;
             options.top = out.height;
-            let Some(laid) = self.compose(at, &options, Purpose::Line)? else {
+            let Some(laid) = self.compose(at, &options, Purpose::Line, work)? else {
                 break;
             };
             out.width = out.width.max(laid.line.width + self.indent(at));
@@ -461,12 +485,13 @@ impl<'a> Paragraph<'a> {
         at: usize,
         options: &LineOptions,
         purpose: Purpose,
+        work: &Work,
     ) -> Result<Option<LineLayout>, Error> {
         let text = self.text;
         // A line after the text has only empty boxes. The next is past it.
         if self.boxes.line_after_text && at >= text.len() {
             return match at - text.len() {
-                0 => Ok(Some(self.set_after_text(options))),
+                0 => Ok(Some(self.set_after_text(options, work)?)),
                 1 => Ok(None),
                 _ => Err(Error::InvalidPosition(at)),
             };
@@ -478,7 +503,7 @@ impl<'a> Paragraph<'a> {
         let Some(part) = self.parts.get(part) else {
             return Ok(None);
         };
-        let mut set = self.fill(part, at, options, purpose)?;
+        let mut set = self.fill(part, at, options, purpose, work)?;
         let room = self.room(at, options);
         // Cut as the last line, or by the width without wrapping.
         let end = set.laid.next;
@@ -487,7 +512,7 @@ impl<'a> Paragraph<'a> {
                 && !self.wrapping.paragraph.white_space.wraps()
                 && room.is_some_and(|room| !set.fits(room)))
         {
-            set = self.cut(part, at, end, options)?;
+            set = self.cut(part, at, end, options, work)?;
         }
         Ok(Some(set.laid))
     }
@@ -516,20 +541,19 @@ impl<'a> Paragraph<'a> {
         at: usize,
         options: &LineOptions,
         purpose: Purpose,
+        work: &Work,
     ) -> Result<Set, Error> {
         let max = self.room(at, options);
-        let may_fit = |end: usize| {
-            max.is_none_or(|max| {
-                self.measure(part, at, self.shown(at, end).fixed, end) <= max + EPSILON
-            })
-        };
+        let start = self.content_start(at);
+        // The width of the line up to `end`.
+        let measure = |end: usize| self.measure(part, &(at..end), start..self.shown(at, end).fixed);
+        let may_fit = |end: usize| max.is_none_or(|max| measure(end) <= max + EPSILON);
         let set = |end: usize| {
             let cut = options.last && self.goes_on(end);
             let shown = self.shown(at, end);
-            self.set(part, at..end, shown, Vec::new(), cut, options)
+            self.set(part, at..end, shown, Vec::new(), cut, options, work)
         };
 
-        let start = self.content_start(at);
         let first_place = self.breaks.partition_point(|b| b.pos <= start);
         let places = self.breaks.get(first_place..).unwrap_or_default();
         let mut count = 0;
@@ -542,6 +566,7 @@ impl<'a> Paragraph<'a> {
                 break;
             }
         }
+        work.spend(count)?;
         let places = places.get(..count.max(1)).unwrap_or_default();
         let word = places.first().map_or(part.range.end, |b| b.pos);
         let Some(max) = max else {
@@ -564,7 +589,7 @@ impl<'a> Paragraph<'a> {
                 return Ok(None);
             }
             let places = self.breaks.get(first_place..).unwrap_or_default();
-            let width = |b: &Break| self.measure(part, at, self.shown(at, b.pos).fixed, b.pos);
+            let width = |b: &Break| measure(b.pos);
             let narrower = places
                 .windows(2)
                 .take_while(|two| match two {
@@ -572,6 +597,7 @@ impl<'a> Paragraph<'a> {
                     _ => false,
                 })
                 .count();
+            work.spend(narrower)?;
             let rest = places.get(narrower..).unwrap_or_default();
             if narrower == 0 || rest.first().is_none_or(|b| !may_fit(b.pos)) {
                 return Ok(None);
@@ -607,6 +633,7 @@ impl<'a> Paragraph<'a> {
         }
         // Keep at least one cluster per line.
         let pieces: Vec<usize> = inside().take_while(|&g| may_fit(g)).collect();
+        work.spend(pieces.len())?;
         let line = longest(&pieces, |&g| g, max, set)?;
         let cut = match &line {
             Some(line) => line.laid.next,
@@ -631,17 +658,33 @@ impl<'a> Paragraph<'a> {
     /// that starts with them and whose edge had no room.
     fn content_start(&self, at: usize) -> usize {
         let rest = self.text.get(at..).unwrap_or_default();
-        let before = self.text.get(..at).unwrap_or_default();
-        if !rest.starts_with(is_space) || before.is_empty() || before.ends_with(is_hard_break) {
+        if !rest.starts_with(is_space) {
             return at;
         }
+        self.starts_after_spaces(at, self.after_spaces(at))
+    }
+
+    /// The first character from `at` on that is not a space that a line
+    /// removes, and where it is.
+    fn after_spaces(&self, at: usize) -> Option<(usize, char)> {
         let removed = |i: usize| {
             use WhiteSpace::{Normal, PreLine};
             matches!(self.wrapping.at(i).white_space, Normal | PreLine)
         };
-        let shown = |&(i, c): &(usize, char)| !is_space(c) || !removed(at + i);
-        match rest.char_indices().find(shown) {
-            Some((i, c)) if !is_hard_break(c) && self.boxes.edge_before(at, at + i) => at + i,
+        let rest = self.text.get(at..)?.char_indices();
+        let mut rest = rest.map(|(i, c)| (at + i, c));
+        rest.find(|&(i, c)| !is_space(c) || !removed(i))
+    }
+
+    /// [`content_start`](Self::content_start) where `goes_on` is what
+    /// [`after_spaces`](Self::after_spaces) gives.
+    fn starts_after_spaces(&self, at: usize, goes_on: Option<(usize, char)>) -> usize {
+        let before = self.text.get(..at).unwrap_or_default();
+        if before.is_empty() || before.ends_with(is_hard_break) {
+            return at;
+        }
+        match goes_on {
+            Some((i, c)) if i > at && !is_hard_break(c) && self.boxes.edge_before(at, i) => i,
             _ => at,
         }
     }
@@ -650,34 +693,29 @@ impl<'a> Paragraph<'a> {
     /// `word`: at a box that starts there with an edge.
     fn before_box(&self, at: usize, word: usize) -> Option<usize> {
         let spaces = self.shown(at, word).fixed.max(at + 1)..word;
-        let mut starts = self.boxes.starts_in(spaces);
-        starts.find(|&p| self.content_start(p) > p)
+        // Where the text goes on after the spaces is the same for all before it.
+        let mut goes_on = (0, None);
+        self.boxes.starts_in(spaces).find(|&p| {
+            if goes_on.0 <= p {
+                let next = self.after_spaces(p);
+                goes_on = (next.map_or(usize::MAX, |n| n.0), next);
+            }
+            self.starts_after_spaces(p, goes_on.1) > p
+        })
     }
 
     /// What a line over `at..end` shows of the spaces and the break at its end
     /// (CSS Text 3 §4.1.3).
     fn shown(&self, at: usize, end: usize) -> Shown {
         let text = self.text.get(at..end).unwrap_or_default();
-        let (mut fixed, mut hangs_to) = (end, None);
-        for (i, c) in text.char_indices().rev() {
-            // A no-break space is no white space in CSS (CSS Text 3 §4).
-            if !c.is_whitespace() || c == NO_BREAK_SPACE {
-                break;
-            }
-            let after = at + i + c.len_utf8();
-            if !is_hard_break(c) {
-                match self.wrapping.at(at + i).white_space {
-                    WhiteSpace::Pre | WhiteSpace::BreakSpaces => break,
-                    WhiteSpace::PreWrap => {
-                        if self.boxes.is_solid(after..=end) {
-                            break;
-                        }
-                        hangs_to.get_or_insert(after);
-                    }
-                    WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine => {}
-                }
-            }
-            fixed = at + i;
+        let mut fixed = self.trailing.start(self.text, end).max(at);
+        let mut hangs_to = self.trailing.last_hanging(fixed..end);
+        if hangs_to.is_some() {
+            // With padding after them, spaces are kept.
+            let solid = self.boxes.last_solid(end);
+            let kept = solid.and_then(|p| self.trailing.last_hanging(fixed..p));
+            fixed = kept.unwrap_or(fixed);
+            hangs_to = hangs_to.filter(|&h| h > fixed);
         }
         // The end of the text is a forced break.
         let forced = end == self.text.len() || text.ends_with(is_hard_break);
@@ -688,25 +726,31 @@ impl<'a> Paragraph<'a> {
         }
     }
 
-    /// The width of a line over `at..end` that shows its text up to `shown`, by
-    /// the widths of the text in the whole paragraph.
-    fn measure(&self, part: &Part, at: usize, shown: usize, end: usize) -> f32 {
-        let start = self.content_start(at);
-        let edges = self.boxes.width_on(&(at..end));
-        (part.measure.width(start..shown.max(start)) + edges) as f32
+    /// The width of a line over `line` that shows the text `shown`, by the
+    /// widths of the text in the whole paragraph.
+    fn measure(&self, part: &Part, line: &Range<usize>, shown: Range<usize>) -> f32 {
+        let edges = self.boxes.width_on(line);
+        (part.measure.width(shown.start..shown.end.max(shown.start)) + edges) as f32
     }
 
     /// The line `at..end` cut before its end, with the ellipsis.
-    fn cut(&self, part: &Part, at: usize, end: usize, options: &LineOptions) -> Result<Set, Error> {
+    fn cut(
+        &self,
+        part: &Part,
+        at: usize,
+        end: usize,
+        options: &LineOptions,
+        work: &Work,
+    ) -> Result<Set, Error> {
         let ellipsis = self.ellipsis(part.direction)?;
         let all = self.shown(at, end);
         let Some(room) = self.room(at, options).filter(|_| !ellipsis.is_empty()) else {
-            return self.set(part, at..end, all, ellipsis, true, options);
+            return self.set(part, at..end, all, ellipsis, true, options, work);
         };
         let all = all.fixed;
         let set = |end_of_text: usize| {
             let (ellipsis, shown) = (ellipsis.clone(), Shown::to(end_of_text));
-            self.set(part, at..end, shown, ellipsis, true, options)
+            self.set(part, at..end, shown, ellipsis, true, options, work)
         };
         let mark: f32 = ellipsis.iter().map(LineRun::width).sum();
         // The latest grapheme boundary the ellipsis fits after, without the
@@ -715,12 +759,13 @@ impl<'a> Paragraph<'a> {
         let lo = self.graphemes.partition_point(|&g| g <= start);
         let hi = self.graphemes.partition_point(|&g| g <= all);
         let inside = self.graphemes.get(lo..hi).unwrap_or_default();
-        let content_end = |g: &usize| visible_end(self.text, at, *g);
+        work.spend(inside.len())?;
+        let content_end = |g: &usize| self.trailing.visible_end(*g).max(at);
         let count = inside
             .iter()
             .rposition(|g| {
                 let end = content_end(g);
-                self.measure(part, at, end, end) <= room - mark + EPSILON
+                self.measure(part, &(at..end), start..end) <= room - mark + EPSILON
             })
             .map_or(0, |i| i + 1);
         let pieces = inside.get(..count).unwrap_or_default();
@@ -729,6 +774,7 @@ impl<'a> Paragraph<'a> {
 
     /// The line over `range`, showing its text up to where `shown` says and
     /// then `ellipsis`; not aligned yet.
+    #[allow(clippy::too_many_arguments)]
     fn set(
         &self,
         part: &Part,
@@ -737,7 +783,9 @@ impl<'a> Paragraph<'a> {
         ellipsis: Vec<LineRun>,
         truncated: bool,
         options: &LineOptions,
+        work: &Work,
     ) -> Result<Set, Error> {
+        work.spend(range.len().max(1))?;
         let text = self.text;
         let Range { start: at, end } = range;
         let content_end = shown.end;
@@ -780,6 +828,7 @@ impl<'a> Paragraph<'a> {
         let has_ellipsis = !ellipsis.is_empty();
         let shown = at..if has_ellipsis { content_end } else { end };
         let on_line = self.boxes.on(&shown);
+        work.spend(on_line.len())?;
         let mut runs = self.with_boxes(runs, &on_line, &content, &shown, part.direction);
         runs.extend(ellipsis);
         let (mut line, natural) = self.place(&plan, content, &shown, runs, &on_line);
@@ -796,7 +845,7 @@ impl<'a> Paragraph<'a> {
     }
 
     /// The line after the text, which has only empty boxes.
-    fn set_after_text(&self, options: &LineOptions) -> LineLayout {
+    fn set_after_text(&self, options: &LineOptions, work: &Work) -> Result<LineLayout, Error> {
         let end = self.text.len();
         let direction = self.options.shape.direction;
         let direction = direction.unwrap_or(Direction::LeftToRight);
@@ -813,14 +862,15 @@ impl<'a> Paragraph<'a> {
         };
         let shown = end..end + 1;
         let on_line = self.boxes.on(&shown);
+        work.spend(on_line.len())?;
         let runs = self.with_boxes(Vec::new(), &on_line, &(end..end), &shown, direction);
         let (line, _) = self.place(&plan, end..end, &shown, runs, &on_line);
-        LineLayout {
+        Ok(LineLayout {
             line,
             next: end + 1,
             truncated: false,
             missing: Vec::new(),
-        }
+        })
     }
 
     /// `runs`, the text of a line over `shown` that shows `content`, with a
@@ -1299,12 +1349,4 @@ fn shape_parts(
         });
     }
     Ok((parts, joined))
-}
-
-/// Where `text[start..end]` ends without the spaces and breaks at its end.
-fn visible_end(text: &str, start: usize, end: usize) -> usize {
-    text.get(start..end).map_or(start, |s| {
-        let hidden = |c: char| c.is_whitespace() && c != NO_BREAK_SPACE;
-        start + s.trim_end_matches(hidden).len()
-    })
 }

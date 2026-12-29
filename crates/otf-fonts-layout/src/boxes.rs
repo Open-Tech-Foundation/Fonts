@@ -208,6 +208,11 @@ pub(crate) struct Ordered {
     pub place: usize,
     /// The place in the order of the box around it.
     pub parent: Option<usize>,
+    /// How many boxes are around it.
+    depth: usize,
+    /// The place of one further out, or its own if none is around it: from box
+    /// to box by these, any around it is a logarithm of `depth` away.
+    jump: usize,
     /// A byte of the character its start edge stays with. The box is on no
     /// line before that one's.
     first: usize,
@@ -390,8 +395,15 @@ impl Solid {
     }
 
     fn within(&self, places: RangeInclusive<usize>) -> bool {
-        let i = self.0.partition_point(|s| s.end() < places.start());
-        self.0.get(i).is_some_and(|s| s.start() <= places.end())
+        self.last(*places.end())
+            .is_some_and(|p| p >= *places.start())
+    }
+
+    /// The last such place up to `end`.
+    fn last(&self, end: usize) -> Option<usize> {
+        let count = self.0.partition_point(|s| *s.start() <= end);
+        let last = count.checked_sub(1).and_then(|i| self.0.get(i));
+        last.map(|s| *s.end().min(&end))
     }
 }
 
@@ -513,11 +525,13 @@ impl Boxes {
             - self.cloned_ends.before(line.start + 1)
     }
 
-    /// Where boxes start in `range`, in order.
+    /// The places where boxes start in `range`, in order, each once.
     pub fn starts_in(&self, range: Range<usize>) -> impl Iterator<Item = usize> + '_ {
         let first = (self.order).partition_point(|b| b.inline.range.start < range.start);
-        let boxes = self.order.get(first..).unwrap_or_default().iter();
+        let boxes = self.order.get(first..).unwrap_or_default();
         boxes
+            .chunk_by(|a, b| a.inline.range.start == b.inline.range.start)
+            .filter_map(|same| same.first())
             .map(|b| b.inline.range.start)
             .take_while(move |&start| start < range.end)
     }
@@ -545,7 +559,8 @@ impl Boxes {
         let started = self
             .order
             .partition_point(|b| b.inline.range.start < line.start);
-        let innermost = started.checked_sub(1).and_then(|i| self.order.get(i));
+        let last = started.checked_sub(1);
+        let innermost = last.and_then(|i| self.going_past(i, line.start));
         let mut on: Vec<&Ordered> =
             core::iter::successors(innermost, |b| b.parent.and_then(|i| self.order.get(i)))
                 .filter(|b| b.is_on(line))
@@ -561,6 +576,20 @@ impl Boxes {
                 .filter(|b| b.is_on(line)),
         );
         on
+    }
+
+    /// The box at place `i` of the order or the innermost around it that goes on
+    /// past `at`. Those around a box end no earlier than it.
+    fn going_past(&self, mut i: usize, at: usize) -> Option<&Ordered> {
+        loop {
+            let b = self.order.get(i)?;
+            if b.end() > at {
+                return Some(b);
+            }
+            let parent = b.parent?;
+            let ended = self.order.get(b.jump).is_some_and(|b| b.end() <= at);
+            i = if ended { b.jump } else { parent };
+        }
     }
 
     /// The cuts strictly inside `range`.
@@ -588,10 +617,10 @@ impl Boxes {
         }
     }
 
-    /// Whether a line can have the padding or the border of a box at one of
-    /// `places`.
-    pub fn is_solid(&self, places: RangeInclusive<usize>) -> bool {
-        self.solid.within(places)
+    /// The last place up to `end` where a line can have the padding or the
+    /// border of a box.
+    pub fn last_solid(&self, end: usize) -> Option<usize> {
+        self.solid.last(end)
     }
 
     /// The cuts strictly inside `range` that no cluster may cross.
@@ -794,23 +823,41 @@ fn nest(list: &[InlineBox]) -> Result<Vec<Ordered>, Error> {
         }
     }
     let mut places = vec![0; list.len()];
-    let mut order = Vec::with_capacity(list.len());
+    let mut order: Vec<Ordered> = Vec::with_capacity(list.len());
     while let Some(i) = next.pop() {
         let Some(inline) = list.get(i) else { continue };
         if let Some(slot) = places.get_mut(i) {
             *slot = order.len();
         }
+        let parent = around(&parents, i).and_then(|p| places.get(p).copied());
+        let (depth, jump) = match parent.and_then(|p| order.get(p)) {
+            None => (0, order.len()),
+            Some(p) => (p.depth + 1, jump_past(&order, p)),
+        };
         order.push(Ordered {
             index: i,
             inline: inline.clone(),
             place: order.len(),
-            parent: around(&parents, i).and_then(|p| places.get(p).copied()),
+            parent,
+            depth,
+            jump,
             first: 0,
             last: 0,
         });
         next.append(held.get_mut(i).unwrap_or(&mut Vec::new()));
     }
     Ok(order)
+}
+
+/// Where a box right inside `parent` jumps to: as far as the last two jumps
+/// from there together if they are as long as each other, else to `parent`.
+fn jump_past(order: &[Ordered], parent: &Ordered) -> usize {
+    let first = order.get(parent.jump);
+    let second = first.and_then(|b| order.get(b.jump));
+    match (first, second) {
+        (Some(a), Some(b)) if parent.depth - a.depth == a.depth - b.depth => b.place,
+        _ => parent.place,
+    }
 }
 
 #[cfg(test)]
@@ -1031,6 +1078,35 @@ mod tests {
             let all = width + 1000.0 * once as f64;
             assert_eq!(boxes.width_on(&(a..b)), all, "{a}..{b}");
         }
+    }
+
+    #[test]
+    fn boxes_that_ended_are_jumped_over() {
+        // Each ends one byte after the one in it.
+        let text = "a".repeat(1000);
+        let list: Vec<InlineBox> = (1..=900).rev().map(|end| InlineBox::new(0..end)).collect();
+        let boxes = Boxes::new(&text, &list, |_| WhiteSpace::Normal).unwrap();
+        for at in 1..1000 {
+            let on = boxes.on(&(at..at + 1));
+            let want: Vec<usize> = (0..900 - at.min(900)).collect();
+            assert_eq!(on.iter().map(|b| b.index).collect::<Vec<_>>(), want);
+        }
+        // Few steps from the innermost out to any.
+        let mut most = 0;
+        for start in 0..900 {
+            let (mut i, mut steps) = (899, 0);
+            while i > start {
+                let b = &boxes.order[i];
+                i = if b.jump >= start {
+                    b.jump
+                } else {
+                    b.parent.unwrap()
+                };
+                steps += 1;
+            }
+            most = most.max(steps);
+        }
+        assert!(most <= 30, "{most} steps");
     }
 
     #[test]

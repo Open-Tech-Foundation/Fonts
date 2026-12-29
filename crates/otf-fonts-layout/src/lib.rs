@@ -37,6 +37,8 @@ mod metrics;
 mod options;
 mod paragraph;
 mod spans;
+mod trailing;
+mod work;
 mod wrapping;
 
 pub use boxes::{BoxProblem, DecorationBreak, InlineBox, InlineEdge};

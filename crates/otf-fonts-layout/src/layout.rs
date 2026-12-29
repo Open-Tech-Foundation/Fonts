@@ -429,7 +429,9 @@ pub fn layout_spans(
     boxes: &[InlineBox],
     options: &LayoutOptions,
 ) -> Result<Layout, Error> {
-    Paragraph::new(text, base, spans, boxes, options)?.layout()
+    // One limit for both.
+    let work = options.work();
+    Paragraph::prepare(text, base, spans, boxes, options, &work)?.layout(&work)
 }
 
 /// What a run on a line is.
@@ -670,23 +672,35 @@ fn line_boxes(
     prep: &Prepared<'_>,
     fonts: &FontCache<'_, '_>,
 ) -> LineMetrics {
+    // Boxes that are alike and apart on the line are listed more than once,
+    // which changes nothing: the line fits all of them.
     let mut texts: Vec<TextBox> = Vec::new();
     // Each atom with its run's index.
     let mut atoms: Vec<(usize, Atom)> = Vec::new();
-    // The fonts each box's text uses, for the line's ascent and descent.
+    // The fonts each box's text uses, for the line's ascent and descent. One
+    // can be there more than once.
     let mut used: Vec<(usize, usize, usize)> = Vec::new();
     // The text box of each run, if it has one.
     let mut run_box: Vec<Option<usize>> = Vec::with_capacity(runs.len());
-    let add = |texts: &mut Vec<TextBox>,
-               used: &mut Vec<(usize, usize, usize)>,
-               group: usize,
-               line_height: LineHeight,
-               shift: BaselineShift,
-               font: usize| {
-        let index = match texts
-            .iter()
-            .position(|t| t.group == group && t.line_height == line_height && t.shift == shift)
-        {
+    // The last box with `line-height: normal`, which all of its group's fonts
+    // are in, wherever their text is. Runs are in text order, and so are
+    // groups, each with one shift.
+    let mut normal: Option<usize> = None;
+    let mut add = |texts: &mut Vec<TextBox>,
+                   used: &mut Vec<(usize, usize, usize)>,
+                   group: usize,
+                   line_height: LineHeight,
+                   shift: BaselineShift,
+                   font: usize| {
+        let alike = |&i: &usize| {
+            let same =
+                |t: &TextBox| t.group == group && t.line_height == line_height && t.shift == shift;
+            texts.get(i).is_some_and(same)
+        };
+        // The one before, that, or for the ellipsis the strut.
+        let last = texts.len().checked_sub(1);
+        let known = last.into_iter().chain(normal).chain([0]).find(alike);
+        let index = match known {
             Some(i) => i,
             None => {
                 // The first available font sets the box.
@@ -701,10 +715,13 @@ fn line_boxes(
                     raise: 0.0,
                 });
                 used.push((texts.len() - 1, group, 0));
+                if line_height == LineHeight::Normal {
+                    normal = Some(texts.len() - 1);
+                }
                 texts.len() - 1
             }
         };
-        if font != 0 && !used.contains(&(index, group, font)) {
+        if font != 0 && used.last() != Some(&(index, group, font)) {
             used.push((index, group, font));
             if line_height == LineHeight::Normal
                 && let Some(t) = texts.get_mut(index)
@@ -882,16 +899,7 @@ fn visual_items(
             *slot = v;
         }
     }
-    for (b, held) in boxes.iter().zip(runs_in(runs, line, boxes)) {
-        let mut places = visual.get(held).unwrap_or_default().to_vec();
-        places.sort_unstable();
-        let mut pieces: Vec<(usize, usize)> = Vec::new();
-        for v in places {
-            match pieces.last_mut() {
-                Some((_, end)) if *end + 1 == v => *end = v,
-                _ => pieces.push((v, v)),
-            }
-        }
+    for (b, pieces) in boxes.iter().zip(pieces_of(runs, line, boxes, &visual)) {
         let (start, end) = b.edges_on(line);
         let start = start.then_some((EdgeSide::Start, b.inline.start));
         let end = end.then_some((EdgeSide::End, b.inline.end));
@@ -930,9 +938,73 @@ fn visual_items(
     (items, fragments)
 }
 
+/// For each of the line's boxes, the places in the visual order that its runs
+/// are at, as pieces from the first to the last of some side by side. `visual`
+/// has the place of each run.
+///
+/// The pieces of a box are joined from those of the boxes right inside it and
+/// the runs in none of these, so boxes inside each other do not go over the
+/// same runs again. There are few pieces however many runs a box holds: at most
+/// about two for each bidi level.
+fn pieces_of(
+    runs: &[LineRun],
+    line: &Range<usize>,
+    boxes: &[&Ordered],
+    visual: &[usize],
+) -> Vec<Vec<(usize, usize)>> {
+    // The box around each, by its index here.
+    let around: Vec<Option<usize>> = boxes
+        .iter()
+        .map(|b| b.parent.map(|p| boxes.partition_point(|b| b.place < p)))
+        .collect();
+    let held = runs_in(runs, line, boxes, &around);
+    let mut inside: Vec<Vec<usize>> = vec![Vec::new(); boxes.len()];
+    let mut out: Vec<Vec<(usize, usize)>> = vec![Vec::new(); boxes.len()];
+    for (i, runs) in held.iter().enumerate().rev() {
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        let mut at = runs.start;
+        let single = |runs: Range<usize>| {
+            let places = visual.get(runs).unwrap_or_default();
+            places.iter().map(|&v| (v, v))
+        };
+        // They were added last to first.
+        for inner in inside.get(i).into_iter().flatten().rev() {
+            let (Some(range), Some(pieces)) = (held.get(*inner), out.get(*inner)) else {
+                continue;
+            };
+            parts.extend(single(at..range.start.max(at)));
+            parts.extend(pieces);
+            at = at.max(range.end);
+        }
+        parts.extend(single(at..runs.end.max(at)));
+        parts.sort_unstable();
+        // Boxes side by side can share a run.
+        parts.dedup_by(|next, last| {
+            let joins = next.0 <= last.1 + 1;
+            if joins {
+                last.1 = last.1.max(next.1);
+            }
+            joins
+        });
+        if let Some(slot) = out.get_mut(i) {
+            *slot = parts;
+        }
+        let outer = around.get(i).copied().flatten();
+        if let Some(outer) = outer.and_then(|o| inside.get_mut(o)) {
+            outer.push(i);
+        }
+    }
+    out
+}
+
 /// For each of the line's boxes, the runs it holds. Runs are in text order, so
-/// they are together.
-fn runs_in(runs: &[LineRun], line: &Range<usize>, boxes: &[&Ordered]) -> Vec<Range<usize>> {
+/// they are together. `around` has the box around each.
+fn runs_in(
+    runs: &[LineRun],
+    line: &Range<usize>,
+    boxes: &[&Ordered],
+    around: &[Option<usize>],
+) -> Vec<Range<usize>> {
     let mut held: Vec<Range<usize>> = vec![0..0; boxes.len()];
     let mut texts = Vec::with_capacity(runs.len());
     let mut placed = vec![None; boxes.len()];
@@ -970,10 +1042,9 @@ fn runs_in(runs: &[LineRun], line: &Range<usize>, boxes: &[&Ordered]) -> Vec<Ran
     }
     // With those of the boxes inside it.
     for i in (0..boxes.len()).rev() {
-        let (Some(b), Some(inner)) = (boxes.get(i), held.get(i).cloned()) else {
+        let (Some(around), Some(inner)) = (around.get(i), held.get(i).cloned()) else {
             continue;
         };
-        let around = b.parent.map(|p| boxes.partition_point(|b| b.place < p));
         if let Some(outer) = around.and_then(|i| held.get_mut(i)) {
             *outer = outer.start.min(inner.start)..outer.end.max(inner.end);
         }
