@@ -1638,10 +1638,26 @@ before a hard break apart from the others (CSS Text 3 §6.3).
 - **A line that `max_lines` or an ellipsis cuts** is one of them only if the text
   or a hard break ends there. It is never justified, so `Justify` puts it at
   the start.
-- **A line that cannot be justified,** as it has no spaces, is at the start, as in
-  Chrome. §6.4.3 aligns it as `text-align-last` says, and centres it when that is
-  `justify` as well. This is the one place where Chrome differs, and here we
-  follow it and not the spec, as the browser compares with Chrome's positions.
+- **A line that cannot be justified,** as it has no spaces, is at the start,
+  whatever `align_last` says. This contradicts CSS Text 3 §6.4.3, "Unexpandable
+  Text":
+
+  > If the inline contents of a line cannot be stretched to the full width of the
+  > line box, then they must be aligned as specified by the `text-align-last`
+  > property. (If `text-align-last` is `justify`, then they must be aligned as for
+  > `center`.)
+
+  We follow the browsers here, as pages are made for what they do:
+  - *Chrome 159 and Firefox 162* put it at the start. They agree in all 90 cases
+    measured, in both directions, for text, images and empty elements.
+  - *The web platform tests* (at 107d1ff) are not of one mind.
+    `text-align/text-align-last-empty-inline.html` is about this rule and wants
+    the centre; it was changed to match the spec in 2019 (wpt#17599), and Chrome,
+    Edge, Firefox and Safari all fail it. `text-justify/text-justify-none-001.html`
+    has lines that cannot stretch under `text-align-last: justify` and wants them
+    at the start; all but Safari pass it.
+
+  If browsers change to what the spec says, so should we.
 - **Tests:** `tests/css.rs` has Chrome 159's positions for each value of
   `text-align-last` with each of `text-align`, in both directions, and with an
   indent, text that is too wide and spaces that are kept. The `layout` fuzz

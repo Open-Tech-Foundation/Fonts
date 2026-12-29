@@ -17,7 +17,9 @@ versioning: [SemVer](https://semver.org/).
   over three times what the longest text allowed by default needs.
 - **otf-fonts-layout:** `LayoutOptions::align_last` is CSS `text-align-last`:
   the alignment of the last line and of each line before a hard break. `None`,
-  the default, is `auto` (D42).
+  the default, is `auto`. A justified line without spaces is at the start
+  whatever it says, as in Chrome and Firefox, and not as in CSS Text 3 §6.4.3
+  (D42).
 - **otf-fonts-layout:** `InlineBox::direction` gives a box its own direction, for
   an element with `dir` or `unicode-bidi`: the start edge of a right-to-left box
   is on its right, on its first line (D43).
