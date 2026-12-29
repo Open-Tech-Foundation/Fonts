@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
 ### Added
 - **otf-fonts-layout:** `LayoutOptions::max_work` limits the steps that one
   call of `layout`, `layout_spans`, `Paragraph::new`, `Paragraph::line` or a
