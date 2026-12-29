@@ -6,6 +6,7 @@ use core::fmt;
 use core::ops::{Range, RangeInclusive};
 
 use crate::breaks::{NO_BREAK_SPACE, is_hard_break};
+use crate::trailing::Inserted;
 use crate::{Error, WhiteSpace};
 use otf_fonts_shape::Direction;
 
@@ -380,7 +381,12 @@ struct Solid(Vec<RangeInclusive<usize>>);
 
 impl Solid {
     /// The empty boxes of `order` have their places.
-    fn new(text: &str, order: &[Ordered], paragraph: impl Fn(usize) -> Direction) -> Self {
+    fn new(
+        text: &str,
+        order: &[Ordered],
+        paragraph: impl Fn(usize) -> Direction,
+        inserted: &Inserted,
+    ) -> Self {
         let mut places: Vec<RangeInclusive<usize>> = Vec::new();
         for b in order {
             let range = &b.inline.range;
@@ -399,7 +405,7 @@ impl Solid {
             }
             // Its start is after text on the line if that goes on with a space
             // or a break.
-            let rest = text.get(range.start..).unwrap_or_default();
+            let rest = text.get(inserted.past(range.start)..).unwrap_or_default();
             if start && rest.starts_with(char::is_whitespace) {
                 places.push(range.start..=range.start);
             }
@@ -443,6 +449,7 @@ impl Boxes {
         list: &[InlineBox],
         text_white_space: impl Fn(usize) -> WhiteSpace,
         paragraph: impl Fn(usize) -> Direction,
+        inserted: &Inserted,
     ) -> Result<Self, Error> {
         validate(text, list)?;
         let mut order = nest(list)?;
@@ -468,11 +475,11 @@ impl Boxes {
                 (b.first, b.last) = (stays_with, stays_with);
             }
         }
-        let solid = Solid::new(text, &order, paragraph);
+        let solid = Solid::new(text, &order, paragraph, inserted);
         let white_space = box_white_space(&order);
         let spaces = match list.is_empty() {
             true => Spaces::default(),
-            false => Spaces::new(text, text_white_space, &solid),
+            false => Spaces::new(text, text_white_space, &solid, inserted),
         };
         for b in &mut order {
             if !b.inline.range.is_empty() {
@@ -695,16 +702,19 @@ struct Spaces {
 }
 
 impl Spaces {
-    fn new(text: &str, white_space: impl Fn(usize) -> WhiteSpace, solid: &Solid) -> Self {
+    fn new(
+        text: &str,
+        white_space: impl Fn(usize) -> WhiteSpace,
+        solid: &Solid,
+        inserted: &Inserted,
+    ) -> Self {
         let (mut stretches, mut breaks) = (Vec::<Range<usize>>::new(), Vec::new());
         // Where the white space that a character is in ends.
         let mut white_end = 0;
         for (i, c) in text.char_indices().filter(|(_, c)| c.is_whitespace()) {
             let end = i + c.len_utf8();
             if end > white_end {
-                let rest = text.get(end..).unwrap_or_default();
-                let visible = |c: char| !c.is_whitespace() || c == NO_BREAK_SPACE;
-                white_end = end + rest.find(visible).unwrap_or(rest.len());
+                white_end = inserted.past_white(text, end);
             }
             if is_hard_break(c) {
                 if !(c == '\r' && text.get(end..).is_some_and(starts_with_lf)) {
@@ -721,9 +731,10 @@ impl Spaces {
                     continue;
                 }
             }
+            // A stretch goes on through the controls after a space.
             match stretches.last_mut() {
-                Some(last) if last.end == i => last.end = end,
-                _ => stretches.push(i..end),
+                Some(last) if last.end == i => last.end = inserted.past(end),
+                _ => stretches.push(i..inserted.past(end)),
             }
         }
         Self { stretches, breaks }
@@ -904,7 +915,14 @@ mod tests {
     #[test]
     fn boxes_sort_outer_first_and_keep_equal_ones_in_order() {
         let list = [2..4, 0..6, 2..5, 2..5, 5..6].map(InlineBox::new);
-        let boxes = Boxes::new("abcdef", &list, |_| WhiteSpace::Normal, LTR).unwrap();
+        let boxes = Boxes::new(
+            "abcdef",
+            &list,
+            |_| WhiteSpace::Normal,
+            LTR,
+            &Inserted::default(),
+        )
+        .unwrap();
         let order: Vec<usize> = boxes.order.iter().map(|b| b.index).collect();
         assert_eq!(order, [1, 2, 3, 0, 4]);
         assert_eq!(boxes.cuts, [0, 2, 4, 5, 6]);
@@ -921,7 +939,14 @@ mod tests {
         ] {
             let list: Vec<InlineBox> = list.into_iter().map(InlineBox::new).collect();
             assert_eq!(
-                Boxes::new("abcdef", &list, |_| WhiteSpace::Normal, LTR).err(),
+                Boxes::new(
+                    "abcdef",
+                    &list,
+                    |_| WhiteSpace::Normal,
+                    LTR,
+                    &Inserted::default()
+                )
+                .err(),
                 Some(Error::InvalidBox {
                     index,
                     problem: BoxProblem::PartialOverlap { other }
@@ -934,7 +959,14 @@ mod tests {
     fn edges_stay_with_the_first_and_the_last_visible_character() {
         let anchors = |text: &str, range| {
             let list = [InlineBox::new(range)];
-            let boxes = Boxes::new(text, &list, |_| WhiteSpace::Normal, LTR).unwrap();
+            let boxes = Boxes::new(
+                text,
+                &list,
+                |_| WhiteSpace::Normal,
+                LTR,
+                &Inserted::default(),
+            )
+            .unwrap();
             let b = &boxes.order[0];
             (b.first, b.last)
         };
@@ -961,7 +993,14 @@ mod tests {
     #[test]
     fn empty_boxes_stay_with_the_text_before() {
         let anchor = |text: &str, list: &[InlineBox]| {
-            let boxes = Boxes::new(text, list, |_| WhiteSpace::Normal, LTR).unwrap();
+            let boxes = Boxes::new(
+                text,
+                list,
+                |_| WhiteSpace::Normal,
+                LTR,
+                &Inserted::default(),
+            )
+            .unwrap();
             let last = boxes.order.iter().find(|b| b.index == list.len() - 1);
             last.map(|b| (b.first, b.last)).unwrap()
         };
@@ -982,22 +1021,47 @@ mod tests {
         assert_eq!(anchor("a b", &[empty(2), empty(2).inside(0)]), (1, 1));
         // A line after the text, only for edges.
         assert!(
-            Boxes::new("", &[empty(0)], |_| WhiteSpace::Normal, LTR)
-                .unwrap()
-                .line_after_text
+            Boxes::new(
+                "",
+                &[empty(0)],
+                |_| WhiteSpace::Normal,
+                LTR,
+                &Inserted::default()
+            )
+            .unwrap()
+            .line_after_text
         );
         assert!(
-            Boxes::new("a\n", &[empty(2)], |_| WhiteSpace::Normal, LTR)
-                .unwrap()
-                .line_after_text
+            Boxes::new(
+                "a\n",
+                &[empty(2)],
+                |_| WhiteSpace::Normal,
+                LTR,
+                &Inserted::default()
+            )
+            .unwrap()
+            .line_after_text
         );
         assert!(
-            !Boxes::new("a", &[empty(1)], |_| WhiteSpace::Normal, LTR)
-                .unwrap()
-                .line_after_text
+            !Boxes::new(
+                "a",
+                &[empty(1)],
+                |_| WhiteSpace::Normal,
+                LTR,
+                &Inserted::default()
+            )
+            .unwrap()
+            .line_after_text
         );
         let bare = [InlineBox::new(2..2)];
-        let boxes = Boxes::new("a\n", &bare, |_| WhiteSpace::Normal, LTR).unwrap();
+        let boxes = Boxes::new(
+            "a\n",
+            &bare,
+            |_| WhiteSpace::Normal,
+            LTR,
+            &Inserted::default(),
+        )
+        .unwrap();
         assert!(!boxes.line_after_text);
         assert!(boxes.on(&(0..2)).is_empty());
     }
@@ -1006,7 +1070,8 @@ mod tests {
     fn edges_stay_with_spaces_that_are_kept() {
         let anchors = |text: &str, range, white_space, around: &[InlineBox]| {
             let list = [&[InlineBox::new(range)][..], around].concat();
-            let boxes = Boxes::new(text, &list, |_| white_space, LTR).unwrap();
+            let boxes =
+                Boxes::new(text, &list, |_| white_space, LTR, &Inserted::default()).unwrap();
             let b = boxes.order.iter().find(|b| b.index == 0).unwrap();
             (b.first, b.last)
         };
@@ -1029,7 +1094,14 @@ mod tests {
     fn empty_boxes_sort_between_their_neighbours() {
         let empty = |at: usize| InlineBox::new(at..at);
         let order = |list: &[InlineBox]| -> Vec<(usize, Option<usize>)> {
-            let boxes = Boxes::new("abcdef", list, |_| WhiteSpace::Normal, LTR).unwrap();
+            let boxes = Boxes::new(
+                "abcdef",
+                list,
+                |_| WhiteSpace::Normal,
+                LTR,
+                &Inserted::default(),
+            )
+            .unwrap();
             let index = |p: usize| boxes.order[p].index;
             let of = |b: &Ordered| (b.index, b.parent.map(index));
             boxes.order.iter().map(of).collect()
@@ -1059,7 +1131,8 @@ mod tests {
         use WhiteSpace::{NoWrap, Normal, Pre};
         let set = |range, ws| InlineBox::new(range).white_space(ws);
         let of = |list: &[InlineBox]| -> Vec<(Option<WhiteSpace>, bool)> {
-            let boxes = Boxes::new("abcdefgh", list, |_| Normal, LTR).unwrap();
+            let boxes =
+                Boxes::new("abcdefgh", list, |_| Normal, LTR, &Inserted::default()).unwrap();
             let at = |p| boxes.white_space_at(p);
             (0..=8).map(at).map(|w| (w.of_box, w.at_an_end)).collect()
         };
@@ -1095,7 +1168,14 @@ mod tests {
             wide(3..4, 100.0).decoration_break(DecorationBreak::Clone),
             wide(0..9, 1000.0),
         ];
-        let boxes = Boxes::new("abcdefghijk", &list, |_| WhiteSpace::Normal, LTR).unwrap();
+        let boxes = Boxes::new(
+            "abcdefghijk",
+            &list,
+            |_| WhiteSpace::Normal,
+            LTR,
+            &Inserted::default(),
+        )
+        .unwrap();
         for (a, b, width) in [
             (0, 11, 222.0),
             (0, 3, 2.0),
@@ -1117,7 +1197,14 @@ mod tests {
         // Each ends one byte after the one in it.
         let text = "a".repeat(1000);
         let list: Vec<InlineBox> = (1..=900).rev().map(|end| InlineBox::new(0..end)).collect();
-        let boxes = Boxes::new(&text, &list, |_| WhiteSpace::Normal, LTR).unwrap();
+        let boxes = Boxes::new(
+            &text,
+            &list,
+            |_| WhiteSpace::Normal,
+            LTR,
+            &Inserted::default(),
+        )
+        .unwrap();
         for at in 1..1000 {
             let on = boxes.on(&(at..at + 1));
             let want: Vec<usize> = (0..900 - at.min(900)).collect();
@@ -1144,7 +1231,14 @@ mod tests {
     #[test]
     fn any_line_finds_its_boxes() {
         let list = [0..9, 1..3, 4..8, 5..6].map(InlineBox::new);
-        let boxes = Boxes::new("abcdefghijk", &list, |_| WhiteSpace::Normal, LTR).unwrap();
+        let boxes = Boxes::new(
+            "abcdefghijk",
+            &list,
+            |_| WhiteSpace::Normal,
+            LTR,
+            &Inserted::default(),
+        )
+        .unwrap();
         let on = |r: Range<usize>| -> Vec<usize> { boxes.on(&r).iter().map(|b| b.index).collect() };
         assert_eq!(on(0..2), [0, 1]);
         assert_eq!(on(2..2), [0usize; 0]);

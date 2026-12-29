@@ -2238,3 +2238,157 @@ fn spaces_and_breaks_in_a_box_with_a_direction() {
     ];
     assert_pieces(&pieces(&block), &want, "an empty line");
 }
+
+// ----- Spaces before bidi controls: CSS Text 4 §4.3.1 -----
+
+/// `text` in Noto Sans at 16 pixels, with each bidi control in it a span of its
+/// own, that says whether CSS inserted it.
+fn with_controls(text: &str, inserted: bool, options: &LayoutOptions) -> Layout {
+    let base = Style::new(noto(), 16.0);
+    let is_control = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let mut spans: Vec<Span> = Vec::new();
+    let mut from = 0;
+    for (i, control) in text.match_indices(is_control) {
+        if from < i {
+            spans.push(Span::text(from..i, base));
+        }
+        from = i + control.len();
+        spans.push(Span::text(i..from, base).inserted_controls(inserted));
+    }
+    if from < text.len() {
+        spans.push(Span::text(from..text.len(), base));
+    }
+    layout_spans(text, &base, &spans, &[], options).unwrap()
+}
+
+/// `<span dir="ltr">I </span>` and the controls it stands for, typed. Widths as
+/// in Chrome.
+#[test]
+fn spaces_before_a_control_that_css_inserted_are_removed() {
+    let width = |text: &str, inserted, white_space| {
+        let options = LayoutOptions::new(16.0).white_space(white_space);
+        with_controls(text, inserted, &options).lines[0].width
+    };
+    use WhiteSpace::{BreakSpaces, NoWrap, Normal, Pre, PreLine, PreWrap};
+    let one = [
+        "I \u{2069}",
+        "\u{2066}I \u{2069}",
+        "\u{202a}I \u{202c}",
+        "\u{2066}\u{202a}I \u{202c}\u{2069}",
+    ];
+    for text in one {
+        for white_space in [Normal, NoWrap, PreLine] {
+            assert!(close(width(text, true, white_space), 5.44), "{text:?}");
+            // In the text they are characters like others.
+            assert!(close(width(text, false, white_space), 9.59), "{text:?}");
+        }
+        for white_space in [PreWrap, Pre, BreakSpaces] {
+            for inserted in [true, false] {
+                assert!(close(width(text, inserted, white_space), 9.59), "{text:?}");
+            }
+        }
+    }
+    // With a space after the element too.
+    let two = "\u{2066}I \u{2069} ";
+    assert!(close(width(two, true, Normal), 5.44));
+    assert!(close(width(two, false, Normal), 9.59));
+    assert!(close(width(two, true, PreWrap), 13.77));
+    // No text before, and only controls.
+    assert_eq!(width("\u{2066} \u{2069}", true, Normal), 0.0);
+    assert_eq!(width("\u{2066}\u{2069}", true, Normal), 0.0);
+    // The other characters of the span are as they were.
+    let base = Style::new(noto(), 16.0);
+    let spans = [Span::text(0..3, base).inserted_controls(true)];
+    let options = LayoutOptions::new(16.0);
+    let block = layout_spans("I I", &base, &spans, &[], &options).unwrap();
+    assert!(close(block.lines[0].width, 15.02));
+}
+
+/// Where lines wrap, and before a forced break. Lines as in Chrome.
+#[test]
+fn an_inserted_control_after_spaces_has_no_line_of_its_own() {
+    use WhiteSpace::{BreakSpaces, Normal, PreWrap};
+    let lines = |text: &str, width, inserted, white_space| {
+        let options = LayoutOptions::new(16.0)
+            .width(width)
+            .overflow_wrap(OverflowWrap::Normal)
+            .white_space(white_space);
+        let block = with_controls(text, inserted, &options);
+        let of = |line: &Line| {
+            text[line.range.clone()].replace(|c: char| c.is_control() || c > '\u{2000}', "")
+        };
+        block.lines.iter().map(of).collect::<Vec<_>>()
+    };
+    let break_after = "\u{2066}wide \u{2069}\nb";
+    let space_after = "\u{2066}wide \u{2069} b";
+    for white_space in [Normal, PreWrap, BreakSpaces] {
+        let of = |text, inserted| lines(text, 20.0, inserted, white_space);
+        assert_eq!(of("\u{2066}wide \u{2069}", true), ["wide "]);
+        assert_eq!(of(break_after, true), ["wide ", "b"]);
+        assert_eq!(of(break_after, false), ["wide ", "", "b"]);
+        assert_eq!(of("\u{2066}wide \u{2069}b", true), ["wide ", "b"]);
+        let nested = "\u{2066}a \u{2067}b \u{2069}\u{2069} c";
+        match white_space {
+            // Each space can end a line.
+            BreakSpaces => {
+                assert_eq!(of(space_after, true), ["wide ", " b"]);
+                assert_eq!(of(nested, true), ["a ", "b  ", "c"]);
+            }
+            _ => {
+                assert_eq!(of(space_after, true), ["wide  ", "b"]);
+                assert_eq!(of(nested, true), ["a ", "b  ", "c"]);
+            }
+        }
+    }
+    // A word that is cut leaves no line with only the space and the control.
+    let options = LayoutOptions::new(16.0).width(12.0);
+    assert_eq!(
+        with_controls("\u{2066}II \u{2069}", true, &options)
+            .lines
+            .len(),
+        1
+    );
+}
+
+/// The text is aligned without the spaces. Positions as in Chrome.
+#[test]
+fn text_is_aligned_without_the_spaces_before_an_inserted_control() {
+    let of = |text: &str, inserted, white_space| {
+        let options = LayoutOptions::new(16.0)
+            .width(12.0)
+            .align(Align::Right)
+            .white_space(white_space);
+        ends(&with_controls(text, inserted, &options), text)[0]
+    };
+    let same = |a: (f32, f32), b: (f32, f32)| close(a.0, b.0) && close(a.1, b.1);
+    let text = "\u{2066}I \u{2069}I";
+    for white_space in [WhiteSpace::Normal, WhiteSpace::PreWrap] {
+        assert!(same(of(text, true, white_space), (6.56, 12.0)));
+    }
+    assert!(same(of(text, true, WhiteSpace::BreakSpaces), (2.41, 7.84)));
+    // An ellipsis comes right after the text, too.
+    let text = "\u{2066}II \u{2069} IIIIIIIII";
+    let options = LayoutOptions::new(16.0).width(40.0).no_wrap("…");
+    let cut = with_controls(text, true, &options.clone().width(29.0));
+    assert!(cut.lines[0].ellipsis);
+    assert_eq!(&text[cut.lines[0].content.clone()], "\u{2066}II");
+}
+
+/// The edge of a box around the element stays with the last visible character.
+#[test]
+fn a_box_over_an_inserted_control_ends_at_its_text() {
+    let text = "\u{2067}I \u{2069} I";
+    let base = Style::new(noto(), 16.0);
+    let to = text.len() - 1;
+    let of = |inserted: bool| {
+        let spans = [Span::text(0..text.len(), base).inserted_controls(inserted)];
+        let options = LayoutOptions::new(16.0).width(16.0);
+        let block = layout_spans(text, &base, &spans, &[padded(0..to)], &options).unwrap();
+        let line = &block.lines[0];
+        (line.width, line.boxes[0].right.is_some(), block.lines.len())
+    };
+    let (width, ends, lines) = of(true);
+    assert!(close(width, 15.44) && ends && lines == 2, "{width}");
+    // In the text, the control is the last character that shows.
+    assert!(!of(false).1);
+}

@@ -43,6 +43,10 @@ fn raw(text: &str, params: &[u8]) -> Vec<Span<'static>> {
         .collect()
 }
 
+fn is_control(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 fuzz_target!(|data: &[u8]| {
     record(run(data));
 });
@@ -55,6 +59,10 @@ fn run(data: &[u8]) -> bool {
     let (params, rest) = rest.split_at(n);
     // Bound the work: layout is linear, but a fuzzer run should stay short.
     let text = String::from_utf8_lossy(&rest[..rest.len().min(2048)]);
+    // Bidi controls are rare in the bytes.
+    let text = text
+        .replace('\u{1}', "\u{2067}")
+        .replace('\u{2}', "\u{2069}");
     let flags = head[1];
     let mut options = LayoutOptions::new(12.0);
     options.width = match head[0] {
@@ -172,7 +180,10 @@ fn run(data: &[u8]) -> bool {
                 // It is some of the last spaces, which can be of less than no
                 // width with negative spacing.
                 let shown = &text[line.content.clone()];
-                let from = line.content.start + shown.trim_end().len();
+                let from = line.content.start
+                    + shown
+                        .trim_end_matches(|c: char| c.is_whitespace() || is_control(c))
+                        .len();
                 let mut spaces: Vec<_> = line
                     .runs
                     .iter()

@@ -17,7 +17,7 @@ use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line, word_space,
 };
 use crate::spans::{self, OBJECT_REPLACEMENT, Prepared, Span, Style};
-use crate::trailing::Trailing;
+use crate::trailing::{Inserted, Trailing};
 use crate::work::Work;
 use crate::wrapping::{Wrapping, Wrappings};
 use crate::{Align, Error, LayoutOptions, LineHeight, OverflowWrap, WhiteSpace};
@@ -84,6 +84,7 @@ pub struct Paragraph<'a> {
     parts: Vec<Part>,
     wrapping: Wrappings,
     trailing: Trailing,
+    inserted: Inserted,
     breaks: Vec<Break>,
     graphemes: Vec<usize>,
 }
@@ -218,11 +219,13 @@ impl<'a> Paragraph<'a> {
         spans::validate(text, base, spans)?;
         let wrapping = Wrappings::new(base, spans, options);
         let bidi = BidiParagraphs::new(text, options.shape.direction);
+        let inserted = Inserted::new(text, spans);
         let mut boxes = Boxes::new(
             text,
             boxes,
             |pos| wrapping.at(pos).white_space,
             |pos| Direction::from_level(bidi.paragraph_level(pos)),
+            &inserted,
         )?;
         let mut prep = Prepared::new(base, spans.to_vec(), &boxes, options);
         let (mut parts, joined) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
@@ -254,10 +257,24 @@ impl<'a> Paragraph<'a> {
             .all()
             .any(|w| w.white_space == WhiteSpace::BreakSpaces)
         {
-            breaks.extend(breaks_after_spaces(text, |pos| {
-                wrapping.at(pos).white_space == WhiteSpace::BreakSpaces
-            }));
+            let applies = |pos| wrapping.at(pos).white_space == WhiteSpace::BreakSpaces;
+            breaks.extend(breaks_after_spaces(text, applies, &inserted));
         }
+        // UAX #14 breaks between a space and a control. If the spaces go on
+        // after one that the caller inserted, or the line ends, there is no place
+        // to break between.
+        breaks.retain(|b| {
+            let past = inserted.past(b.pos);
+            if b.mandatory || past == b.pos {
+                return true;
+            }
+            let before = b.pos.saturating_sub(1);
+            let each = wrapping.at(before).white_space == WhiteSpace::BreakSpaces;
+            let spaced = (text.get(..b.pos)).is_some_and(|t| t.ends_with(is_space));
+            let goes_on = |c| is_hard_break(c) || (is_space(c) && !each);
+            let next = text.get(past..).and_then(|t| t.chars().next());
+            !(spaced && next.is_none_or(goes_on))
+        });
         breaks.sort_by_key(|b| (b.pos, !b.mandatory));
         breaks.dedup_by_key(|b| b.pos);
         breaks.retain(|b| b.mandatory || wrapping.wraps_at(text, b.pos, &prep, &boxes));
@@ -269,7 +286,8 @@ impl<'a> Paragraph<'a> {
             boxes,
             prep,
             parts,
-            trailing: Trailing::new(text, |pos| wrapping.at(pos).white_space),
+            trailing: Trailing::new(text, |pos| wrapping.at(pos).white_space, &inserted),
+            inserted,
             wrapping,
             breaks,
             graphemes: GraphemeClusterSegmenter::new().segment_str(text).collect(),
@@ -699,7 +717,11 @@ impl<'a> Paragraph<'a> {
         };
         let rest = self.text.get(at..)?.char_indices();
         let mut rest = rest.map(|(i, c)| (at + i, c));
-        rest.find(|&(i, c)| !is_space(c) || !removed(i))
+        rest.find(|&(i, c)| {
+            // Controls that the caller inserted are as if not there.
+            let control = self.inserted.past(i) > i;
+            !control && !(is_space(c) && removed(i))
+        })
     }
 
     /// [`content_start`](Self::content_start) where `goes_on` is what

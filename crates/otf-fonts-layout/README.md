@@ -118,7 +118,10 @@ it, unless `.inside(index)` puts it in the box at that index of the list.
 
 A box is in the paragraph's direction, with its start edge on the left in
 left-to-right text. For an element with its own `dir`, set `.direction(…)`: the
-start edge of a right-to-left box is on its right.
+start edge of a right-to-left box is on its right. The order of the text comes
+from bidi control characters: put U+2067 before its text and U+2069 after it, as
+spans with `.inserted_controls(true)`, so that spaces before them can still
+disappear at the end of a line.
 
 ### One line at a time
 

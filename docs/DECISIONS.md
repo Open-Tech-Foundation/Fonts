@@ -1443,8 +1443,24 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   where the line wraps. `break-spaces` breaks after each space, but
   not before a hard break, as in Chrome. An ellipsis still comes right after
   the text, whatever the spaces. A no-break space is not white space (§4) and
-  is kept at the end of any line; until now it was removed. Positions are Chrome's, but for spaces with
-  padding after them (see below).
+  is kept at the end of any line; until now it was removed. Positions are
+  Chrome's, but for spaces with padding after them (see below).
+- **Spaces before a bidi control** at the end of a line. White space is
+  processed "ignoring bidi formatting characters […] as if they were not there"
+  (CSS Text 4 §4.3.1). There are two cases, and in Noto Sans at 16 pixels:
+  - *Controls that CSS inserts,* for `unicode-bidi` and `dir`: the spaces before
+    them go as others do. `<span dir="ltr">I </span>` is `I ` in U+2066 and
+    U+2069, and 5.44 wide. Only the caller knows that it put them there, so it
+    says so with `Span::inserted_controls`. The space and the control after it
+    are also no place to break, unless text follows: else a word too wide for
+    its line would leave the control on an empty one. The ellipsis, justification
+    and the end edge of a box go by the text before the spaces.
+  - *Controls typed in the text* keep the spaces before them: `I ` and U+2069 is
+    9.59 wide. The spec makes no such difference, but Chrome 159 does, and we
+    follow it here. This is the default, and what 0.10.0 did for all.
+
+  Under `pre-wrap` the spaces before an inserted control hang, and the kept
+  spaces of `pre` and `break-spaces` stay, as without the control.
 - **Settings by span.** `white_space`, `word_break`, `overflow_wrap` and
   `word_spacing` are on `Style`, as they are inherited in CSS; the first three
   default to the paragraph's. Where text with different ones meets:

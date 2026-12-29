@@ -292,6 +292,7 @@ pub fn tiling(text: &str, params: &[u8], atoms: bool) -> Vec<Span<'static>> {
         }
         if cut > start {
             let span = Span::text(start..cut, style(style_byte)).tag(tag);
+            let span = span.inserted_controls(p.count_ones() % 2 == 0);
             spans.push(decorate(span, style_byte));
         }
         at = cut;
