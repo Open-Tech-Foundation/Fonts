@@ -1060,10 +1060,8 @@ fn edge_width(edge: Option<&PositionedEdge>) -> f32 {
 pub(crate) struct Plan {
     pub range: Range<usize>,
     pub direction: Direction,
-    /// The last line of its paragraph (not justified).
-    pub last_in_paragraph: bool,
-    /// Text is cut here, so the line is not justified.
-    pub cut: bool,
+    /// Its spaces are widened to fill the room.
+    pub justify: bool,
     /// Spaces from this byte on hang.
     pub hang_from: Option<usize>,
     /// They hang whether or not there is room for them.
@@ -1087,7 +1085,6 @@ pub(crate) fn place_line(
     runs: Vec<LineRun>,
     prep: &Prepared<'_>,
     boxes: &[&Ordered],
-    justify: bool,
     fonts: &Fonts,
 ) -> (Line, f32) {
     let fonts = &FontCache { prep, fonts };
@@ -1159,8 +1156,7 @@ pub(crate) fn place_line(
     };
     let natural = pen - hung;
 
-    // Justification: widen word separators on all but a paragraph's last
-    // line, never on a line with an ellipsis, nor those that hang.
+    // Justification: widen word separators, but not those that hang.
     let widens = |g: &Glyph| {
         is_word_separator(char_at(g.cluster))
             && plan
@@ -1168,10 +1164,8 @@ pub(crate) fn place_line(
                 .is_none_or(|from| (g.cluster as usize) < from)
     };
     let mut extra = 0.0;
-    if justify
+    if plan.justify
         && let Some(width) = plan.room
-        && !plan.last_in_paragraph
-        && !plan.cut
         && width > natural
     {
         let spaces = runs

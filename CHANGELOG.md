@@ -15,6 +15,9 @@ versioning: [SemVer](https://semver.org/).
   that needs more is `Error::TooMuchWork`. The default,
   `LayoutOptions::DEFAULT_MAX_WORK`, is a few seconds of work at most, and
   over three times what the longest text allowed by default needs.
+- **otf-fonts-layout:** `LayoutOptions::align_last` is CSS `text-align-last`:
+  the alignment of the last line and of each line before a hard break. `None`,
+  the default, is `auto` (D42).
 
 ### Changed
 All of these are in **otf-fonts-layout**, and in **otf-fonts**, which
@@ -24,6 +27,10 @@ Code still compiles, but may need a change to lay out right:
 - **(breaking)** A call can now fail with `Error::TooMuchWork`. If you raise
   `ShapeOptions::max_len` above its default, raise `LayoutOptions::max_work` as
   well. If you must answer sooner than in a few seconds, lower it.
+
+The same input can give other lines than in 0.10.0:
+- With `Align::Justify`, a line before U+2028, a line tabulation or a form feed
+  is aligned to the start. It was justified, though it is a last line (D42).
 
 ### Fixed
 - **otf-fonts-layout:** the time for a line grew with the square of its inline

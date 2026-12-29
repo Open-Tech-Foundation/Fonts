@@ -1350,11 +1350,14 @@ line may have to be laid out twice. `layout_spans` has one width for all.
   with what must hold for it, and prints how many of each it saw; any other
   fails it, and its own tests check that. They are:
   - a line that ends earlier where 0.9.1's overflowed, also before an
-    ellipsis, and a line with tabs that 0.9.1 cut though it fits;
+    ellipsis, and a line that 0.9.1 cut though it fits: one with tabs, or with
+    letters that no font has, which it measured with another font than it drew;
   - the boxes on a line of only spaces, which 0.9.1 left out, with all else
     on that line the same;
   - a box with a piece at the hard break in it, on a line with the same
     glyphs, edges and width; the lines after it are compared as well;
+  - a line before U+2028 that 0.9.1 justified, and that is now as 0.9.1 gives
+    it when aligned to the start (D42);
   - a no-break space at the end of a line, which 0.9.1 left out, so that the
     line has more text up to the same end, or ends earlier;
   - rounding: 0.9.1 gives the same line in a width 0.003 more or less. More
@@ -1605,3 +1608,25 @@ faults.
   checks that the limit stops hostile input in each of the calls. The three
   layout fuzz targets lay out again under a small limit, which must give the
   same or the error.
+
+## D42: The alignment of the last line (`text-align-last`)
+`LayoutOptions::align_last` aligns the last line of the text and each line
+before a hard break apart from the others (CSS Text 3 §6.3).
+- **`None` is `auto`:** such a line is aligned as `align` says, but to the start
+  for `Justify`. It is an `Option` and not a value of `Align`, as `auto` means
+  nothing for the other lines.
+- **Every hard break makes a last line.** §6.3 has "a line right before a forced
+  line break". Until now only those that end a bidi paragraph did, so a line
+  before U+2028, a line tabulation or a form feed was justified. It is now at the
+  start.
+- **A line that `max_lines` or an ellipsis cuts** is one of them only if the text
+  or a hard break ends there. It is never justified, so `Justify` puts it at
+  the start.
+- **A line that cannot be justified,** as it has no spaces, is at the start, as in
+  Chrome. §6.4.3 aligns it as `text-align-last` says, and centres it when that is
+  `justify` as well. This is the one place where Chrome differs, and here we
+  follow it and not the spec, as the browser compares with Chrome's positions.
+- **Tests:** `tests/css.rs` has Chrome 159's positions for each value of
+  `text-align-last` with each of `text-align`, in both directions, and with an
+  indent, text that is too wide and spaces that are kept. The `layout` fuzz
+  target checks that a last line is as in a block that is all aligned like it.

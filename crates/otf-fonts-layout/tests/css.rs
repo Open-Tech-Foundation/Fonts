@@ -1820,3 +1820,175 @@ fn whole_pixels_in_the_middle() {
         assert!(ok, "{line_height:?}: {got:?}");
     }
 }
+
+// ----- The last line, and lines before a forced break: CSS Text 3 §6.3 -----
+
+const LEFT_TO_RIGHT: Option<Direction> = Some(Direction::LeftToRight);
+const RIGHT_TO_LEFT: Option<Direction> = Some(Direction::RightToLeft);
+
+/// Where the text of each line starts and ends, without spaces at its end.
+fn ends(block: &Layout, text: &str) -> Vec<(f32, f32)> {
+    let ends = |line: &Line| {
+        let glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
+        let shown = glyphs.filter(|g| !text[g.cluster as usize..].starts_with(char::is_whitespace));
+        shown.fold((f32::INFINITY, f32::NEG_INFINITY), |(from, to), g| {
+            (from.min(g.x), to.max(g.x + g.advance))
+        })
+    };
+    block.lines.iter().map(ends).collect()
+}
+
+fn assert_ends(got: &[(f32, f32)], want: &[(f32, f32)], what: &str) {
+    let same = |(a, b): (&(f32, f32), &(f32, f32))| close(a.0, b.0) && close(a.1, b.1);
+    assert!(
+        got.len() == want.len() && got.iter().zip(want).all(same),
+        "{what}: {got:?}, not {want:?}"
+    );
+}
+
+/// `<div dir=… style="width: 100px; text-align: …; text-align-last: …">ab ab
+/// ab ab ab<br>b b<br>a</div>`, for every pair of values in both directions.
+/// Positions as in Chrome. All the right-to-left text is in one font, as Chrome
+/// takes its spaces from the first.
+#[test]
+fn the_last_line_and_lines_before_a_break_have_their_own_alignment() {
+    type Ends = [(f32, f32); 3];
+    // The first line, and the others, aligned to each place.
+    let ltr = (
+        "ab ab ab ab ab\nb b\na",
+        LEFT_TO_RIGHT,
+        [(0.0, 90.0), (10.0, 100.0), (5.0, 95.0), (0.0, 100.0)],
+        [
+            [(0.0, 18.0), (0.0, 22.0), (0.0, 10.0)],
+            [(82.0, 100.0), (78.0, 100.0), (90.0, 100.0)],
+            [(41.0, 59.0), (39.0, 61.0), (45.0, 55.0)],
+            [(0.0, 18.0), (0.0, 100.0), (0.0, 10.0)],
+        ] as [Ends; 4],
+    );
+    let rtl = (
+        "אב אב אב אב אב\nב ב\nא",
+        RIGHT_TO_LEFT,
+        [(16.95, 100.0), (0.0, 83.05), (8.47, 91.52), (0.0, 100.0)],
+        [
+            [(46.44, 100.0), (71.72, 100.0), (87.36, 100.0)],
+            [(0.0, 53.56), (0.0, 28.28), (0.0, 12.64)],
+            [(23.22, 76.78), (35.86, 64.14), (43.67, 56.31)],
+            [(0.0, 100.0), (0.0, 100.0), (87.36, 100.0)],
+        ] as [Ends; 4],
+    );
+    for (text, direction, first, others) in [ltr, rtl] {
+        let is_rtl = direction == RIGHT_TO_LEFT;
+        let place = |align| match align {
+            Align::Start => 0,
+            Align::End => 1,
+            Align::Left => usize::from(is_rtl),
+            Align::Right => usize::from(!is_rtl),
+            Align::Center => 2,
+            Align::Justify => 3,
+        };
+        let all = [
+            Align::Start,
+            Align::End,
+            Align::Left,
+            Align::Right,
+            Align::Center,
+            Align::Justify,
+        ];
+        for align in all {
+            for last in [None].into_iter().chain(all.map(Some)) {
+                let mut options = LayoutOptions::new(20.0).width(100.0).align(align);
+                options.shape.direction = direction;
+                if let Some(last) = last {
+                    options = options.align_last(last);
+                }
+                let block = laid(text, &[], &options);
+                let auto = match align {
+                    Align::Justify => Align::Start,
+                    _ => align,
+                };
+                let mut want = vec![first[place(align)]];
+                want.extend(others[place(last.unwrap_or(auto))]);
+                let what = format!("{direction:?} {align:?} {last:?}");
+                assert_ends(&ends(&block, text), &want, &what);
+
+                // The same line by line.
+                let base = Style::new(stack(), 20.0);
+                let spans = [Span::text(0..text.len(), base)];
+                let p = Paragraph::new(text, &base, &spans, &[], &options).unwrap();
+                for line in &block.lines {
+                    let place = LineOptions::new(100.0).at(0.0, line.top);
+                    let laid = p.line(line.range.start, &place).unwrap().unwrap();
+                    assert_eq!(&laid.line, line, "{what}");
+                }
+            }
+        }
+    }
+}
+
+/// With an indent, too wide, with spaces that are kept, and lines that cannot
+/// be justified. Positions as in Chrome.
+#[test]
+fn the_alignment_of_the_last_line_in_other_cases() {
+    let of = |text: &str, direction, change: &dyn Fn(LayoutOptions) -> LayoutOptions| {
+        let mut options = LayoutOptions::new(20.0).width(100.0);
+        options.shape.direction = direction;
+        let options = change(options.overflow_wrap(OverflowWrap::Normal));
+        ends(&laid(text, &[], &options), text)
+    };
+    // `text-indent: 20px`
+    let indented = |last| move |o: LayoutOptions| o.indent(20.0).align_last(last);
+    let (justify, end) = (indented(Align::Justify), indented(Align::End));
+    assert_ends(&of("b b", None, &justify), &[(20.0, 100.0)], "indent");
+    assert_ends(&of("b b", None, &end), &[(78.0, 100.0)], "indent");
+    assert_ends(&of("ב ב", None, &justify), &[(0.0, 80.0)], "indent");
+    assert_ends(&of("ב ב", None, &end), &[(0.0, 28.28)], "indent");
+    // `white-space: nowrap`, too wide.
+    let nowrap = |o: LayoutOptions| o.white_space(WhiteSpace::NoWrap).align_last(Align::Center);
+    let wide = of("aaaaaaaaaaaaa b", None, &nowrap);
+    assert_ends(&wide, &[(0.0, 144.0)], "too wide");
+    let wide = of("אבאבאבאבאבאבאב ב", None, &nowrap);
+    assert_ends(&wide, &[(-85.41, 100.0)], "too wide");
+    // `white-space: pre-wrap`: the spaces at the end stay and are not widened.
+    let pre_wrap = |o: LayoutOptions| {
+        o.white_space(WhiteSpace::PreWrap)
+            .align_last(Align::Justify)
+    };
+    let spaces = of("b b  \na a ", None, &pre_wrap);
+    assert_ends(&spaces, &[(0.0, 88.0), (0.0, 94.0)], "pre-wrap");
+    let spaces = of("ב ב  \nא א ", None, &pre_wrap);
+    assert_ends(&spaces, &[(10.78, 100.0), (5.39, 100.0)], "pre-wrap");
+    // A line without spaces in a justified paragraph is at the start, whatever
+    // the last line does. CSS Text 3 §6.4.3 has it as `text-align-last` says,
+    // and centred for `justify`; no browser does that.
+    for (last, want) in [
+        (Align::Center, (3.0, 97.0)),
+        (Align::End, (6.0, 100.0)),
+        (Align::Justify, (0.0, 100.0)),
+    ] {
+        let justified = move |o: LayoutOptions| o.align(Align::Justify).align_last(last);
+        let got = of("aaaaaaaa aaaaaaaa b", None, &justified);
+        assert_ends(&got, &[(0.0, 80.0), want], "no spaces");
+    }
+}
+
+/// Every hard break ends a last line, also those that end no bidi paragraph.
+/// A line that is cut is not justified.
+#[test]
+fn what_makes_a_last_line() {
+    let options = LayoutOptions::new(20.0).width(100.0).align(Align::Justify);
+    for mark in [
+        "\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}",
+    ] {
+        let text = format!("b b{mark}a a a a a a a a a");
+        let want = [(0.0, 22.0), (0.0, 100.0), (0.0, 42.0)];
+        assert_ends(&ends(&laid(&text, &[], &options), &text), &want, mark);
+        let last = options.clone().align_last(Align::End);
+        let want = [(78.0, 100.0), (0.0, 100.0), (58.0, 100.0)];
+        assert_ends(&ends(&laid(&text, &[], &last), &text), &want, mark);
+    }
+    let text = "a a a a a a a a a a";
+    let cut = options.max_lines(1, "b").align_last(Align::End);
+    let block = laid(text, &[], &cut);
+    assert!(block.truncated && close(block.lines[0].width, 98.0));
+    assert_eq!(block.lines[0].x, 0.0);
+}

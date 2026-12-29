@@ -87,8 +87,8 @@ const OTHER: [&str; 16] = [
     "x\u{ad}y",
 ];
 const REACHING: [&str; 6] = ["xa", "ay", FAR, FAR, "b", "a"];
-const SEPARATORS: [&str; 12] = [
-    " ", " ", " ", " ", " ", "  ", "\u{a0}", "", "", "\t", "\n", "\u{2029}",
+const SEPARATORS: [&str; 13] = [
+    " ", " ", " ", " ", " ", "  ", "\u{a0}", "", "", "\t", "\n", "\u{2028}", "\u{2029}",
 ];
 
 /// A xorshift generator.
@@ -163,6 +163,9 @@ pub struct SeenLine {
     tabs: bool,
     /// It leaves out a no-break space at its end.
     no_break_space: bool,
+    /// It is justified though it ends in a hard break, one that ends no bidi
+    /// paragraph.
+    justified_break: bool,
     /// It has text of a box that goes on over the hard break at its end.
     boxed_break: bool,
     /// How many pieces of boxes it has.
@@ -206,7 +209,12 @@ pub struct Probe {
     uncut: bool,
     /// In a width that fits everything, where there is none.
     wide: bool,
+    /// Aligned to the start.
+    start: bool,
 }
+
+/// The hard breaks in the texts.
+const BREAKS: [char; 3] = ['\n', '\u{2028}', '\u{2029}'];
 
 /// How far the rounding of 0.9.1's sums can be off.
 const ROUNDING: f32 = 0.003;
@@ -224,7 +232,9 @@ enum Accepted {
     /// ellipsis, and without the limit 0.9.1's overflows. Or it ends at the
     /// same place, and 0.9.1's overflows with its ellipsis.
     CutShorter,
-    /// Item 1: 0.9.1 cut a line with tabs, that fits.
+    /// Item 1: 0.9.1 cut a line that fits. It has tabs, or 0.9.1 gives the same
+    /// line, which fits, when nothing is cut: it measured letters that no font
+    /// has with another font than it drew them with.
     NotCut,
     /// Item 3: a line of only spaces has boxes that 0.9.1 left out. Nothing
     /// else on it differs.
@@ -235,13 +245,16 @@ enum Accepted {
     /// The line ends with a no-break space, which 0.9.1 left out: it shows
     /// more text and ends at the same place, or it ends earlier, or it is cut.
     NoBreakSpace,
+    /// The line ends in U+2028 and 0.9.1 justified it. This is the line that it
+    /// gives when it aligns to the start.
+    LastLine,
     /// 0.9.1 gives this line too in a width that is [`ROUNDING`] more or less:
     /// it summed long texts with less precision.
     Rounding,
 }
 
 /// Each with what is printed for it.
-const ACCEPTED: [(Accepted, &str); 7] = [
+const ACCEPTED: [(Accepted, &str); 8] = [
     (
         Accepted::Shorter,
         "item 1: a line that overflowed is shorter",
@@ -250,10 +263,7 @@ const ACCEPTED: [(Accepted, &str); 7] = [
         Accepted::CutShorter,
         "item 1: a line cut by an ellipsis is shorter",
     ),
-    (
-        Accepted::NotCut,
-        "item 1: a line with tabs that fits is not cut",
-    ),
+    (Accepted::NotCut, "item 1: a line that fits is not cut"),
     (
         Accepted::BlankLineBoxes,
         "item 3: a line of spaces has its boxes",
@@ -266,6 +276,7 @@ const ACCEPTED: [(Accepted, &str); 7] = [
         Accepted::NoBreakSpace,
         "a no-break space at the end of a line is kept",
     ),
+    (Accepted::LastLine, "a line before U+2028 is not justified"),
     (
         Accepted::Rounding,
         "rounding: 0.9.1 agrees a hair wider or narrower",
@@ -312,6 +323,22 @@ fn compare(new: &Seen, old: &Seen, probe: impl Fn(Probe) -> Seen) -> Result<Outc
         if blank && b.boxes == 0 && a.boxes > 0 && a.bare == b.bare {
             out.accepted.push(Accepted::BlankLineBoxes);
             continue;
+        }
+        if b.justified_break && a.end == b.end {
+            let start = probe(Probe {
+                start: true,
+                ..Probe::default()
+            });
+            let same = |l: &SeenLine| {
+                // It can have a piece at the break as well.
+                let boxes = b.boxed_break && a.boxes > l.boxes && a.edges == l.edges;
+                let close = a.glyphs == l.glyphs && (a.width - l.width).abs() < 0.01;
+                a.level_with(l) && (a.placed == l.placed || (boxes && close))
+            };
+            if start.line_at(b.start).is_some_and(same) {
+                out.accepted.push(Accepted::LastLine);
+                continue;
+            }
         }
         let as_wide = b.tabs || (a.width - b.width).abs() < 0.01;
         let same = a.glyphs == b.glyphs && a.edges == b.edges && as_wide && a.level_with(b);
@@ -362,6 +389,16 @@ fn accept(a: &SeenLine, b: &SeenLine, probe: impl Fn(Probe) -> Seen) -> Option<A
     if same_end && b.tabs && b.ellipsis && !a.ellipsis && !a.overflows {
         return Some(Accepted::NotCut);
     }
+    if same_end && b.ellipsis && !a.ellipsis && !a.overflows {
+        let uncut = probe(Probe {
+            uncut: true,
+            ..Probe::default()
+        });
+        let same = |l: &SeenLine| l.glyphs == a.glyphs && !l.overflows;
+        if uncut.line_at(b.start).is_some_and(same) {
+            return Some(Accepted::NotCut);
+        }
+    }
     if a.end < b.end && a.ellipsis && b.ellipsis {
         let uncut = probe(Probe {
             uncut: true,
@@ -403,8 +440,8 @@ fn different(new: &str, old: &str) -> String {
 /// only a break or spaces of the box, and that is now a piece of it (CSS Text
 /// 3 §4.1.3).
 fn moves_box(text: &str) -> bool {
-    let text = text.strip_suffix(['\n', '\u{2029}']).unwrap_or(text);
-    let mut lines = text.split(['\n', '\u{2029}']);
+    let text = text.strip_suffix(BREAKS).unwrap_or(text);
+    let mut lines = text.split(BREAKS);
     lines.any(|line| line.trim().is_empty())
 }
 
@@ -425,7 +462,9 @@ fn no_break_spaces(text: &str) -> usize {
 macro_rules! version {
     ($name:ident, $core:ident, $shape:ident, $layout:ident, $normal:expr, $anywhere:expr, $old:expr) => {
         mod $name {
-            use super::{Probe, ROOT, Random, STACKS, Seen, SeenLine, moves_box, no_break_spaces};
+            use super::{
+                BREAKS, Probe, ROOT, Random, STACKS, Seen, SeenLine, moves_box, no_break_spaces,
+            };
             use $core::{Font, Tag, Variations};
             use $layout::*;
             use $shape::{Direction, Feature, Shaper};
@@ -624,11 +663,12 @@ macro_rules! version {
                     content_end: line.content.end,
                     overflows: options.width.is_some_and(|w| line.width > w + 0.001),
                     ellipsis: line.ellipsis,
-                    blank: line.content.is_empty()
-                        && !text[line.range.clone()].starts_with(['\n', '\u{2029}']),
+                    blank: line.content.is_empty() && !text[line.range.clone()].starts_with(BREAKS),
                     tabs: text[line.range.clone()].contains('\t'),
                     no_break_space: text[line.content.end..line.range.end].contains('\u{a0}'),
-                    boxed_break: text[line.range.clone()].ends_with(['\n', '\u{2029}'])
+                    justified_break: options.align == Align::Justify
+                        && text[line.range.clone()].ends_with('\u{2028}'),
+                    boxed_break: text[line.range.clone()].ends_with(BREAKS)
                         && boxes.iter().any(|b| {
                             b.range.start < line.content.end && line.range.end <= b.range.end
                         }),
@@ -719,6 +759,9 @@ macro_rules! version {
                 options.width = options.width.map(|w| (w + probe.nudge).max(0.0));
                 if probe.wide {
                     options.width = options.width.or(Some(100_000.0));
+                }
+                if probe.start {
+                    options.align = Align::Start;
                 }
                 if probe.uncut {
                     options.max_lines = None;
@@ -885,6 +928,7 @@ mod tests {
             blank: false,
             tabs: false,
             no_break_space: false,
+            justified_break: false,
             boxed_break: false,
             boxes: 0,
             edges: 0,
@@ -960,11 +1004,23 @@ mod tests {
         };
         let accepted = one(tabs(false), tabs(true), || line(5));
         assert_eq!(accepted, Some(Accepted::NotCut));
-        let no_tabs = SeenLine {
+        // Without tabs, only if the old version agrees when nothing is cut.
+        let no_tabs = || SeenLine {
             tabs: false,
             ..tabs(true)
         };
-        assert_eq!(one(line(5), no_tabs, || line(9)), None);
+        let agrees = one(line(5), no_tabs(), || line(5));
+        assert_eq!(agrees, Some(Accepted::NotCut));
+        let other = || SeenLine {
+            glyphs: "other".into(),
+            ..line(5)
+        };
+        assert_eq!(one(line(5), no_tabs(), other), None);
+        let too_wide = || SeenLine {
+            overflows: true,
+            ..line(5)
+        };
+        assert_eq!(one(line(5), no_tabs(), too_wide), None);
     }
 
     #[test]
@@ -1068,6 +1124,32 @@ mod tests {
             ..of("new", true, 2, 1)
         };
         assert!(check(other, of("old", true, 1, 1)).is_err());
+    }
+
+    #[test]
+    fn a_last_line_only_as_the_old_version_aligns_it_to_the_start() {
+        let justified = || SeenLine {
+            justified_break: true,
+            placed: "justified".into(),
+            all: "justified".into(),
+            ..line(5)
+        };
+        let of = |new, old| one(new, old, || line(5));
+        assert_eq!(of(line(5), justified()), Some(Accepted::LastLine));
+        // Set in a third way, or before another break.
+        let other = SeenLine {
+            placed: "other".into(),
+            all: "other".into(),
+            glyphs: "other".into(),
+            ..line(5)
+        };
+        assert_eq!(of(other, justified()), None);
+        let elsewhere = SeenLine {
+            justified_break: false,
+            glyphs: "old".into(),
+            ..justified()
+        };
+        assert_eq!(of(line(5), elsewhere), None);
     }
 
     #[test]

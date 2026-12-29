@@ -55,6 +55,7 @@ fn run(data: &[u8]) -> bool {
         4 => Align::Center,
         _ => Align::Justify,
     };
+    options.align_last = otf_fonts_fuzz::align(head[1] / 6);
     options.line_height = match head[2] % 3 {
         0 => LineHeight::Normal,
         1 => LineHeight::Relative(f32::from(head[2]) / 64.0),
@@ -89,6 +90,18 @@ fn run(data: &[u8]) -> bool {
     let Ok(block) = layout(stack(), &text, &options) else {
         return false;
     };
+    // A last line is as in a block aligned like it, and the others as without.
+    if let Some(last) = options.align_last {
+        let as_last = layout(stack(), &text, &options.clone().align(last)).unwrap();
+        let mut auto = options.clone();
+        auto.align_last = None;
+        let as_others = layout(stack(), &text, &auto).unwrap();
+        for (i, line) in block.lines.iter().enumerate() {
+            let own = otf_fonts_fuzz::ends_lines(&text, line.range.end);
+            let same = if own { &as_last } else { &as_others };
+            assert_eq!(*line, same.lines[i], "alignment of the last line");
+        }
+    }
     // Under a limit it is the same, or the typed error.
     let max = u64::from(head[0] ^ head[3]) * 8;
     match layout(stack(), &text, &options.clone().max_work(max)) {

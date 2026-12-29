@@ -19,8 +19,10 @@ pub enum Align {
     Right,
     /// Centred.
     Center,
-    /// Both edges, by widening the spaces between words; the last line of a
-    /// paragraph, and lines without spaces, are aligned to the start.
+    /// Both edges, by widening the spaces between words. The last line of a
+    /// paragraph, and one before a hard break, is aligned to the start unless
+    /// [`LayoutOptions::align_last`] says otherwise. So is any line without
+    /// spaces.
     Justify,
 }
 
@@ -131,6 +133,12 @@ pub struct LayoutOptions {
     pub width: Option<f32>,
     /// Horizontal alignment.
     pub align: Align,
+    /// Alignment of the last line and of each line before a hard break (CSS
+    /// `text-align-last`). `None` is CSS's `auto`: as [`align`](Self::align),
+    /// but [`Align::Start`] for [`Align::Justify`]. The line
+    /// that [`max_lines`](Self::max_lines) keeps last is one of them only if the
+    /// text or a hard break ends there.
+    pub align_last: Option<Align>,
     /// Line height; for [`layout_spans`](crate::layout_spans), the base
     /// style's when it sets none.
     pub line_height: LineHeight,
@@ -206,6 +214,7 @@ impl LayoutOptions {
             shape: ShapeOptions::new(size),
             width: None,
             align: Align::Start,
+            align_last: None,
             line_height: LineHeight::Normal,
             max_lines: None,
             ellipsis: None,
@@ -230,6 +239,13 @@ impl LayoutOptions {
     #[must_use]
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
+        self
+    }
+
+    /// Sets the alignment of the last line and of lines before a hard break.
+    #[must_use]
+    pub fn align_last(mut self, align: Align) -> Self {
+        self.align_last = Some(align);
         self
     }
 

@@ -475,7 +475,28 @@ impl<'a> Paragraph<'a> {
             Direction::LeftToRight => x + indent,
             Direction::RightToLeft => x,
         };
-        align_line(line, self.options.align, width - indent, left);
+        let align = self.align_of(line.range.end);
+        align_line(line, align, width - indent, left);
+    }
+
+    /// The alignment of a line that ends at `end`: the last line and one before a
+    /// hard break have their own (CSS Text 3 §6.3).
+    fn align_of(&self, end: usize) -> Align {
+        let last = self.ends_lines(end);
+        match (self.options.align_last, self.options.align) {
+            (Some(align), _) if last => align,
+            (None, Align::Justify) if last => Align::Start,
+            (_, align) => align,
+        }
+    }
+
+    /// The text ends at `end`, or there is a hard break before it.
+    fn ends_lines(&self, end: usize) -> bool {
+        let before = self.text.get(..end).unwrap_or_default();
+        end >= self.text.len()
+            || before.ends_with(is_hard_break)
+            // Bidi ends paragraphs at some more characters.
+            || self.parts.binary_search_by_key(&end, |p| p.range.end).is_ok()
     }
 
     /// The line that starts at `at`, not aligned yet. One that is only to size
@@ -792,8 +813,7 @@ impl<'a> Paragraph<'a> {
         let plan = Plan {
             range,
             direction: part.direction,
-            last_in_paragraph: end >= part.range.end,
-            cut: truncated,
+            justify: !truncated && self.align_of(end) == Align::Justify,
             hang_from: (shown.fixed < shown.end && ellipsis.is_empty()).then_some(shown.fixed),
             hang_all: shown.wraps,
             room: self.room(at, options),
@@ -852,8 +872,7 @@ impl<'a> Paragraph<'a> {
         let plan = Plan {
             range: end..end,
             direction,
-            last_in_paragraph: true,
-            cut: false,
+            justify: false,
             hang_from: None,
             hang_all: false,
             room: self.room(end, options),
@@ -943,7 +962,6 @@ impl<'a> Paragraph<'a> {
             runs,
             &self.prep,
             on_line,
-            self.options.align == Align::Justify,
             &self.fonts,
         )
     }

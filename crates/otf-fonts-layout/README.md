@@ -200,7 +200,7 @@ Collapsing spaces, and turning line feeds into spaces, stays with the caller.
 | `layout` | Lay out text across a font stack, in one style |
 | `layout_spans`, `Span`, `Style`, `Atom` | Lay out a paragraph of mixed styles and inline objects; spans tile the text and carry a caller's tag |
 | `Paragraph`, `LineOptions`, `LineLayout` | Prepare a paragraph once, then lay out any line of it in any width; its smallest and largest widths |
-| `LayoutOptions` | Size and shaping, width, alignment, first line's indent, line height, line limit, ellipsis, `white_space`, `word_break`, `overflow_wrap`, tab size, a limit on the work |
+| `LayoutOptions` | Size and shaping, width, alignment (of the last line too), first line's indent, line height, line limit, ellipsis, `white_space`, `word_break`, `overflow_wrap`, tab size, a limit on the work |
 | `Align`, `LineHeight` | Start, end, left, right, centre, justify; normal, relative or fixed line height |
 | `Layout`, `Line` | Lines with their text range, position, width, baseline and metrics; block size, whether text was cut, uncovered text; `glyph_texts` gives each glyph's text for a PDF `ToUnicode` map or a font subset |
 | `PositionedRun`, `PositionedGlyph` | Runs in visual order with a font and span each, and the font's underline and strikeout; glyphs at their final position |

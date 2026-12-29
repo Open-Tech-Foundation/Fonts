@@ -18,8 +18,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use otf_fonts_fuzz::{
-    HARD_BREAKS, boxes, is_inside, language, record, style, tiling, white_space, whole_pixels,
-    wraps,
+    HARD_BREAKS, align, boxes, is_inside, language, record, style, tiling, white_space,
+    whole_pixels, wraps,
 };
 use otf_fonts_layout::{
     Align, Atom, BoxFragment, DecorationBreak, EdgeSide, Error, LayoutOptions, LineHeight,
@@ -65,6 +65,7 @@ fn run(data: &[u8]) -> bool {
         1 => Align::Center,
         _ => Align::Justify,
     };
+    options.align_last = align(head[0].rotate_left(5) ^ head[2]);
     options.line_height = match (flags >> 2) % 3 {
         0 => LineHeight::Normal,
         1 => LineHeight::Relative(1.5),
