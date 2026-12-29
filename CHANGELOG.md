@@ -57,6 +57,10 @@ The same input can give other lines than in 0.10.0:
   9.59 wide and not 5.44. They go now if the control is one that the caller
   inserted. After one in the document they stay, as in Chrome (D40).
 
+### Internal
+- The lockfiles of `compare/` and `fuzz/` have the current crates. They still
+  named 0.9.1.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added
