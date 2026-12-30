@@ -8,6 +8,50 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
+### Added
+- **otf-fonts-shape:** `ShapedParagraph::piece` gives the glyphs of a short line
+  without splitting it into runs or copying them, to measure many. `ShapedPieces`
+  keeps those that had to be shaped again.
+- **otf-fonts-shape:** `ShapedParagraph::all` shapes every paragraph of a text,
+  faster than one by one where they are short.
+- **otf-fonts-layout:** `Paragraph::into_owned` gives a `Paragraph<'static>`, which
+  has its own copy of the text and shares the fonts, to keep a prepared paragraph
+  beside what it was made from (D44). `Paragraph::new` still borrows, for one that
+  is used at once.
+- **otf-fonts-core:** `Font::from_static` and `Collection::add_static` take a font
+  that is compiled into the program, as with `include_bytes!`, and use it where it
+  is (D45). `Font::from_bytes` with its `Arc<[u8]>` would first need a copy on the
+  heap of each process. `FontData` is either kind of bytes.
+- **Repository:** `tsr speed` times paragraphs in the working tree against the last
+  release. Results are in `speed/RESULTS.md`.
+
+### Changed
+- **otf-fonts-layout:** `Paragraph::min_content_width` is several times faster, and
+  so is `max_content_width` for text of one run a line. They measure most lines
+  from the glyphs of the paragraph, and place only the others. The widths are the
+  same to the last bit.
+- **otf-fonts-layout:** `Paragraph::new`, `layout` and `layout_spans` are faster for
+  text with many hard breaks or inline boxes. Setting up a font and its options,
+  shaping a space for tab stops and measuring took a fixed time for each paragraph
+  and each piece of text between boxes; now these share it, and very short runs
+  that are there again are shaped once.
+- **Breaking:** **otf-fonts-layout:** `Paragraph::text` returns a `&str` that
+  borrows from the paragraph, not from the text given to `new`, as a paragraph can
+  now own its text.
+- **Breaking:** **otf-fonts-core:** `Font::data` returns a `&[u8]`, not an
+  `&Arc<[u8]>`, as a font need not be in an `Arc`. To see whether two fonts share
+  a file, `Arc::ptr_eq(a.data(), b.data())` becomes
+  `std::ptr::eq(a.data(), b.data())`; to keep the bytes, keep a clone of the font.
+- **Breaking:** **otf-fonts-core:** `FontSource::load` returns a `FontData`, which
+  an `Arc<[u8]>`, a `Vec<u8>` or a `&'static [u8]` becomes with `into()`.
+- **Breaking:** **otf-fonts-bundled:** `FONTS` is a `static`, not a `const`. Each
+  crate that used it could put another copy of the fonts in the binary. Only code
+  that needs it in a constant may need a change.
+- **otf-fonts-bundled:** `add_to` no longer copies the fonts to the heap, 0.9 MB in
+  each process.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

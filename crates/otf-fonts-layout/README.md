@@ -155,6 +155,17 @@ A line costs the same in a paragraph of any length: its glyphs come from the
 paragraph's, and it is shaped again only if it starts or ends where a break
 changes the shaping.
 
+A `Paragraph` borrows the text and the fonts. That is what to use when it is laid
+out and dropped. To store one, such as from frame to frame in a user interface, so
+that a new width costs only the lines, call `into_owned`:
+
+```rust
+let kept: Paragraph<'static> = paragraph.into_owned();
+```
+
+It has a copy of the text and shares the fonts, which costs next to nothing beside
+preparing the paragraph.
+
 `Paragraph::min_content_width` and `Paragraph::max_content_width` give the
 widest piece that no line break divides, and the widest line without
 wrapping, for sizing a box to its text. As in CSS, the breaks inside words

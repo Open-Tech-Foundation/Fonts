@@ -1,22 +1,25 @@
 //! Paragraphs prepared once and laid out one line at a time (D40).
 
+use core::cell::{LazyCell, RefCell};
 use core::fmt;
 use core::ops::Range;
 
 use icu_segmenter::GraphemeClusterSegmenter;
 use otf_fonts_core::GlyphId;
 use otf_fonts_shape::{
-    BidiParagraphs, Direction, Glyph, GlyphRun, Segment, ShapedParagraph, shape_text,
+    BidiParagraphs, Direction, Glyph, GlyphRun, Segment, ShapedParagraph, ShapedPieces, shape_text,
 };
 
 use crate::boxes::{Boxes, InlineBox, Ordered};
 use crate::breaks::{
     Break, Rules, break_opportunities, breaks_after_spaces, is_hard_break, is_space,
 };
+use crate::held::Held;
 use crate::layout::{
-    Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line, word_space,
+    Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line,
+    spaced_advances, word_space,
 };
-use crate::spans::{self, OBJECT_REPLACEMENT, Prepared, Span, Style};
+use crate::spans::{self, Atom, OBJECT_REPLACEMENT, Prepared, Span, Style};
 use crate::trailing::{Inserted, Trailing};
 use crate::work::Work;
 use crate::wrapping::{Wrapping, Wrappings};
@@ -40,6 +43,9 @@ pub(crate) const EPSILON: f32 = 1e-3;
 /// A line costs the same in a paragraph of any length. Its glyphs come from
 /// the paragraph's; it is shaped again only if it starts or ends where a
 /// break changes how text shapes (joined Arabic, a ligature, kerning).
+///
+/// It borrows the text and the fonts. To store one, call
+/// [`into_owned`](Self::into_owned).
 ///
 /// ```
 /// # fn beside_a_float(
@@ -74,7 +80,7 @@ pub(crate) const EPSILON: f32 = 1e-3;
 /// ```
 #[derive(Clone)]
 pub struct Paragraph<'a> {
-    text: &'a str,
+    text: Held<'a, str>,
     options: LayoutOptions,
     bidi: BidiParagraphs,
     boxes: Boxes,
@@ -82,6 +88,7 @@ pub struct Paragraph<'a> {
     fonts: Fonts,
     /// Every paragraph of the text, in order.
     parts: Vec<Part>,
+    measure: Measure,
     wrapping: Wrappings,
     trailing: Trailing,
     inserted: Inserted,
@@ -95,7 +102,8 @@ struct Part {
     range: Range<usize>,
     direction: Direction,
     shaped: ShapedParagraph,
-    measure: Measure,
+    /// Where its widths start in [`Paragraph::measure`].
+    measure: usize,
 }
 
 /// Where and how to lay out one line of a [`Paragraph`].
@@ -172,7 +180,7 @@ pub struct LineLayout {
 impl fmt::Debug for Paragraph<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Paragraph")
-            .field("text", &self.text)
+            .field("text", &&*self.text)
             .field("spans", &self.prep.spans)
             .field("options", &self.options)
             .finish_non_exhaustive()
@@ -228,24 +236,24 @@ impl<'a> Paragraph<'a> {
             &inserted,
         )?;
         let mut prep = Prepared::new(base, spans.to_vec(), &boxes, options);
-        let (mut parts, joined) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
-        if !joined.is_empty() {
+        let mut shaped = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
+        if !shaped.joined.is_empty() {
             // A box starts or ends inside a ligature: shape that apart, so
             // that each box holds exactly its own glyphs.
             work.spend(text.len())?;
-            boxes.stop_shaping_at(&joined);
+            boxes.stop_shaping_at(&shaped.joined);
             prep = Prepared::new(base, prep.spans, &boxes, options);
-            let again;
-            (parts, again) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
-            if !again.is_empty() {
+            shaped = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
+            if !shaped.joined.is_empty() {
                 // Shaping apart joined others; no box is shaped across then.
                 work.spend(text.len())?;
                 let all = boxes.apart.clone();
                 boxes.stop_shaping_at(&all);
                 prep = Prepared::new(base, prep.spans, &boxes, options);
-                (parts, _) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
+                shaped = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
             }
         }
+        let Shaped { parts, measure, .. } = shaped;
         let mut breaks = opportunities(text, &prep, &wrapping);
         // Bidi ends paragraphs at a few control characters that UAX #14 does
         // not break after.
@@ -279,13 +287,14 @@ impl<'a> Paragraph<'a> {
         breaks.dedup_by_key(|b| b.pos);
         breaks.retain(|b| b.mandatory || wrapping.wraps_at(text, b.pos, &prep, &boxes));
         Ok(Self {
-            text,
-            fonts: Fonts::new(&prep, options.tab_size)?,
+            text: Held::Borrowed(text),
+            fonts: Fonts::new(text, &prep, options.tab_size)?,
             options: options.clone(),
             bidi,
             boxes,
             prep,
             parts,
+            measure,
             trailing: Trailing::new(text, |pos| wrapping.at(pos).white_space, &inserted),
             inserted,
             wrapping,
@@ -295,8 +304,59 @@ impl<'a> Paragraph<'a> {
     }
 
     /// The text.
-    pub fn text(&self) -> &'a str {
-        self.text
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The same paragraph without borrows, to keep: with a copy of the text and
+    /// with the fonts, which are shared, not copied.
+    ///
+    /// A paragraph from [`new`](Self::new) borrows the text and the font stacks,
+    /// which is all that a paragraph used at once needs. Call this for one that
+    /// is stored, as from one frame to the next in a user interface: a change of
+    /// width then costs only the lines. It gives the same lines, and costs
+    /// about as much as copying the text and what was given for the spans,
+    /// next to nothing beside preparing it.
+    ///
+    /// ```
+    /// use otf_fonts_layout::{Error, LayoutOptions, Paragraph, Span, Style};
+    /// use otf_fonts_shape::Shaper;
+    ///
+    /// struct Label {
+    ///     paragraph: Paragraph<'static>,
+    /// }
+    ///
+    /// fn label(text: &str, stack: &[Shaper]) -> Result<Label, Error> {
+    ///     let base = Style::new(stack, 16.0);
+    ///     let spans = [Span::text(0..text.len(), base)];
+    ///     let paragraph = Paragraph::new(text, &base, &spans, &[], &LayoutOptions::new(16.0))?;
+    ///     Ok(Label { paragraph: paragraph.into_owned() })
+    /// }
+    /// ```
+    ///
+    /// To share one between threads or owners, put it in an [`Arc`]: a clone
+    /// copies the glyphs too.
+    ///
+    /// [`Arc`]: std::sync::Arc
+    pub fn into_owned(self) -> Paragraph<'static> {
+        Paragraph {
+            text: Held::Shared(match self.text {
+                Held::Borrowed(text) => text.into(),
+                Held::Shared(text) => text,
+            }),
+            options: self.options,
+            bidi: self.bidi,
+            boxes: self.boxes,
+            prep: self.prep.into_owned(),
+            fonts: self.fonts,
+            parts: self.parts,
+            measure: self.measure,
+            wrapping: self.wrapping,
+            trailing: self.trailing,
+            inserted: self.inserted,
+            breaks: self.breaks,
+            graphemes: self.graphemes,
+        }
     }
 
     /// Lays out the line that starts at byte `at`: 0, or the
@@ -346,7 +406,7 @@ impl<'a> Paragraph<'a> {
     /// [`max_content_width`](Self::max_content_width). Spaces that hang do not
     /// count.
     ///
-    /// This lays out every piece, so keep the result.
+    /// This measures every piece, so keep the result.
     pub fn min_content_width(&self) -> Result<f32, Error> {
         self.widest_line(Some(0.0), Purpose::MinContent)
     }
@@ -362,7 +422,7 @@ impl<'a> Paragraph<'a> {
     /// indent, takes the line back: 50 for an object of 50 and one of -20, as
     /// in Chrome, though their line is 30.
     ///
-    /// This lays out every line, so keep the result.
+    /// This measures every line, so keep the result.
     pub fn max_content_width(&self) -> Result<f32, Error> {
         let line = self.widest_line(None, Purpose::MaxContent)?;
         if !self.goes_back() {
@@ -396,7 +456,7 @@ impl<'a> Paragraph<'a> {
         // Clusters have no break inside, so any byte before is in the text
         // before.
         allows(self.wrapping.at(pos - 1).overflow_wrap)
-            && (self.wrapping).wraps_at(self.text, pos, &self.prep, &self.boxes)
+            && (self.wrapping).wraps_at(&self.text, pos, &self.prep, &self.boxes)
     }
 
     /// The width of the block with every line in `width`, as
@@ -407,11 +467,12 @@ impl<'a> Paragraph<'a> {
             ..LineOptions::default()
         };
         let work = &self.options.work();
+        let pieces = &RefCell::new(ShapedPieces::new());
         let (mut at, mut widest) = (0, 0.0f32);
-        while let Some(laid) = self.compose(at, &options, purpose, work)? {
-            widest = widest.max(laid.line.width + self.indent(at));
+        while let Some(laid) = self.line_size(at, &options, purpose, pieces, work)? {
+            widest = widest.max(laid.width + self.indent(at));
             if purpose == Purpose::MinContent
-                && let Some(first) = self.first_piece(at, laid.next, &options, work)?
+                && let Some(first) = self.first_piece(at, laid.next, &options, pieces, work)?
             {
                 widest = widest.max(first + self.indent(at));
             }
@@ -420,14 +481,41 @@ impl<'a> Paragraph<'a> {
         Ok(widest)
     }
 
+    /// The size of the line [`compose`](Self::compose) gives, which is much
+    /// cheaper to know than the line.
+    fn line_size<'p>(
+        &'p self,
+        at: usize,
+        options: &LineOptions,
+        purpose: Purpose,
+        pieces: &RefCell<ShapedPieces<'p>>,
+        work: &Work,
+    ) -> Result<Option<Size>, Error> {
+        if at >= self.text.len() {
+            let laid = self.compose(at, options, purpose, work)?;
+            return Ok(laid.map(|laid| Size {
+                natural: laid.line.width,
+                width: laid.line.width,
+                next: laid.next,
+            }));
+        }
+        let part = self.parts.partition_point(|p| p.range.end <= at);
+        let Some(part) = self.parts.get(part) else {
+            return Ok(None);
+        };
+        let size = |end| self.size(part, at..end, self.shown(at, end), options, pieces, work);
+        self.fill(part, at, options, purpose, work, size).map(Some)
+    }
+
     /// The width of the line `at..end` up to its first place to break, if it
     /// goes on after that. At width 0 it does so only where it gets no wider, so
     /// this is as far as it reaches.
-    fn first_piece(
-        &self,
+    fn first_piece<'p>(
+        &'p self,
         at: usize,
         end: usize,
         options: &LineOptions,
+        pieces: &RefCell<ShapedPieces<'p>>,
         work: &Work,
     ) -> Result<Option<f32>, Error> {
         let start = self.content_start(at);
@@ -438,8 +526,8 @@ impl<'a> Paragraph<'a> {
             return Ok(None);
         };
         let shown = self.shown(at, first);
-        let set = self.set(part, at..first, shown, Vec::new(), false, options, work)?;
-        Ok(Some(set.laid.line.width))
+        let size = self.size(part, at..first, shown, options, pieces, work)?;
+        Ok(Some(size.width))
     }
 
     /// Whether an object is right before or after `pos`, but for spaces.
@@ -531,7 +619,7 @@ impl<'a> Paragraph<'a> {
         purpose: Purpose,
         work: &Work,
     ) -> Result<Option<LineLayout>, Error> {
-        let text = self.text;
+        let text = &*self.text;
         // A line after the text has only empty boxes. The next is past it.
         if self.boxes.line_after_text && at >= text.len() {
             return match at - text.len() {
@@ -547,7 +635,12 @@ impl<'a> Paragraph<'a> {
         let Some(part) = self.parts.get(part) else {
             return Ok(None);
         };
-        let mut set = self.fill(part, at, options, purpose, work)?;
+        let set = |end: usize| {
+            let cut = options.last && self.goes_on(end);
+            let shown = self.shown(at, end);
+            self.set(part, at..end, shown, Vec::new(), cut, options, work)
+        };
+        let mut set = self.fill(part, at, options, purpose, work, set)?;
         let room = self.room(at, options);
         // Cut as the last line, or by the width without wrapping.
         let end = set.laid.next;
@@ -578,25 +671,22 @@ impl<'a> Paragraph<'a> {
     ///
     /// The widths of the text in the whole paragraph say what may fit. A line
     /// can be wider than that, where cutting the text undoes its kerning or
-    /// changes its shapes, so the line as it is drawn decides.
-    fn fill(
+    /// changes its shapes, so the line as it is drawn decides. `set` gives that,
+    /// or its size, for where it ends.
+    fn fill<T: Fitted>(
         &self,
         part: &Part,
         at: usize,
         options: &LineOptions,
         purpose: Purpose,
         work: &Work,
-    ) -> Result<Set, Error> {
+        set: impl Fn(usize) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let max = self.room(at, options);
         let start = self.content_start(at);
         // The width of the line up to `end`.
         let measure = |end: usize| self.measure(part, &(at..end), start..self.shown(at, end).fixed);
         let may_fit = |end: usize| max.is_none_or(|max| measure(end) <= max + EPSILON);
-        let set = |end: usize| {
-            let cut = options.last && self.goes_on(end);
-            let shown = self.shown(at, end);
-            self.set(part, at..end, shown, Vec::new(), cut, options, work)
-        };
 
         let first_place = self.breaks.partition_point(|b| b.pos <= start);
         let places = self.breaks.get(first_place..).unwrap_or_default();
@@ -617,8 +707,9 @@ impl<'a> Paragraph<'a> {
             return set(places.last().map_or(part.range.end, |b| b.pos));
         };
         // Between grapheme clusters, for a word too wide on its own.
+        let first_inside = LazyCell::new(|| self.graphemes.partition_point(|&g| g <= start));
         let inside = || {
-            let first = self.graphemes.partition_point(|&g| g <= start);
+            let first = *first_inside;
             let inside = self.graphemes.get(first..).unwrap_or_default().iter();
             inside
                 .copied()
@@ -628,7 +719,7 @@ impl<'a> Paragraph<'a> {
         let before_box = self.before_box(at, word);
         // What makes the line narrower after a word that is too wide, as
         // negative margins do, can bring it back.
-        let brought_back = || -> Result<Option<Set>, Error> {
+        let brought_back = || -> Result<Option<T>, Error> {
             if purpose == Purpose::MinContent && self.by_object(word) {
                 return Ok(None);
             }
@@ -655,14 +746,19 @@ impl<'a> Paragraph<'a> {
                     fits
                 })
                 .count();
-            longest(rest.get(..fitting).unwrap_or_default(), |b| b.pos, max, set)
+            longest(
+                rest.get(..fitting).unwrap_or_default(),
+                |b| b.pos,
+                max,
+                &set,
+            )
         };
         let others = count > 1 || before_box.is_some();
         let Some(first) = inside().next().or(others.then_some(word)) else {
             return brought_back()?.map_or_else(|| set(word), Ok);
         };
         let pieces = places.get(..count).unwrap_or_default();
-        if let Some(line) = longest(pieces, |b| b.pos, max, set)? {
+        if let Some(line) = longest(pieces, |b| b.pos, max, &set)? {
             return Ok(line);
         }
         // Without the start edge of a box at the space after the word.
@@ -678,9 +774,9 @@ impl<'a> Paragraph<'a> {
         // Keep at least one cluster per line.
         let pieces: Vec<usize> = inside().take_while(|&g| may_fit(g)).collect();
         work.spend(pieces.len())?;
-        let line = longest(&pieces, |&g| g, max, set)?;
+        let line = longest(&pieces, |&g| g, max, &set)?;
         let cut = match &line {
-            Some(line) => line.laid.next,
+            Some(line) => line.next(),
             // A blank line, too narrow for the edges on it, takes all of the
             // spaces there.
             None if first < word && self.shown(at, first).fixed == at => {
@@ -756,7 +852,7 @@ impl<'a> Paragraph<'a> {
     /// (CSS Text 3 §4.1.3).
     fn shown(&self, at: usize, end: usize) -> Shown {
         let text = self.text.get(at..end).unwrap_or_default();
-        let mut fixed = self.trailing.start(self.text, end).max(at);
+        let mut fixed = self.trailing.start(&self.text, end).max(at);
         let mut hangs_to = self.trailing.last_hanging(fixed..end);
         if hangs_to.is_some() {
             // With padding after them, spaces are kept.
@@ -778,7 +874,10 @@ impl<'a> Paragraph<'a> {
     /// widths of the text in the whole paragraph.
     fn measure(&self, part: &Part, line: &Range<usize>, shown: Range<usize>) -> f32 {
         let edges = self.boxes.width_on(line);
-        (part.measure.width(shown.start..shown.end.max(shown.start)) + edges) as f32
+        (self
+            .measure
+            .width(part, shown.start..shown.end.max(shown.start))
+            + edges) as f32
     }
 
     /// The line `at..end` cut before its end, with the ellipsis.
@@ -834,7 +933,138 @@ impl<'a> Paragraph<'a> {
         work: &Work,
     ) -> Result<Set, Error> {
         work.spend(range.len().max(1))?;
-        let text = self.text;
+        self.set_counted(part, range, shown, ellipsis, truncated, options, work)
+    }
+
+    /// The size of the line [`set`](Self::set) gives for a range that is not
+    /// cut, for as much work.
+    fn size<'p>(
+        &'p self,
+        part: &Part,
+        range: Range<usize>,
+        shown: Shown,
+        options: &LineOptions,
+        pieces: &RefCell<ShapedPieces<'p>>,
+        work: &Work,
+    ) -> Result<Size, Error> {
+        work.spend(range.len().max(1))?;
+        let pieces = &mut pieces.borrow_mut();
+        if let Some((size, boxes)) = self.size_in_place(part, &range, shown, options, pieces)? {
+            work.spend(boxes)?;
+            return Ok(size);
+        }
+        let set = self.set_counted(part, range, shown, Vec::new(), false, options, work)?;
+        Ok(Size {
+            natural: set.natural,
+            width: set.laid.line.width,
+            next: set.laid.next,
+        })
+    }
+
+    /// [`size`](Self::size) from the glyphs of the paragraph, with how many boxes
+    /// are on the line, if it has just one run of text in one style. This adds the same numbers in the same order as
+    /// [`place_line`], as another order could round to another width.
+    fn size_in_place<'p>(
+        &'p self,
+        part: &Part,
+        range: &Range<usize>,
+        shown: Shown,
+        options: &LineOptions,
+        pieces: &mut ShapedPieces<'p>,
+    ) -> Result<Option<(Size, usize)>, Error> {
+        let &Range { start: at, end } = range;
+        let start = self.content_start(at);
+        let content = start..shown.end.max(start);
+        let on_line = self.boxes.on(range);
+        let (level, glyphs) = match content.is_empty() {
+            true if on_line.is_empty() => (0, [].as_slice()),
+            true => return Ok(None),
+            false => {
+                let group = self.prep.group_index_at(content.start);
+                let Some(group) = group.and_then(|i| self.prep.groups.get(i)) else {
+                    return Ok(None);
+                };
+                let segment = Segment::new(group.range.clone(), &group.stack, &group.shape);
+                let piece =
+                    (part.shaped).piece(&self.text, &content, &self.bidi, &segment, pieces)?;
+                let Some(piece) = piece else {
+                    return Ok(None);
+                };
+                piece
+            }
+        };
+        let text = self.text.get(content.clone()).unwrap_or_default();
+        // How wide a tab is hangs on where it is.
+        if text.contains('\t') || !self.boxes.cuts_in(&content).is_empty() {
+            return Ok(None);
+        }
+        // A box without text on the line has a place of its own, and so does a
+        // hard break in a box, if it is at another level than the text.
+        let has_text =
+            |b: &&Ordered| !b.inline.range.is_empty() && b.inline.range.start < content.end;
+        let one_level = Direction::from_level(level) == part.direction && level < 2;
+        if !on_line.iter().all(has_text) || !(on_line.is_empty() || one_level) {
+            return Ok(None);
+        }
+        let span = self.prep.span_at(content.start);
+        if !content.is_empty() && self.prep.span_at(content.end - 1) != span {
+            return Ok(None);
+        }
+        let style = self.prep.spans.get(span).and_then(Span::style);
+        let spacing = style.map_or((0.0, 0.0), |s| (s.letter_spacing, s.word_spacing));
+        let advances = || spaced_advances(&self.text, glyphs, spacing);
+        let widths = |b: &&Ordered| b.edge_widths_on(range, part.direction);
+        // The end of the line from its start, as `place_line` walks along it.
+        let walk = |from: f32| {
+            let opened = on_line.iter().fold(from, |pen, b| pen + widths(b).0);
+            let written = advances().fold(opened, |pen, (_, a)| pen + a);
+            on_line
+                .iter()
+                .rev()
+                .fold(written, |pen, b| pen + widths(b).1)
+        };
+        let room = self.room(at, options);
+        let pen = walk(0.0);
+        let hung = match room {
+            Some(room) if shown.fixed < shown.end && (shown.wraps || pen > room) => {
+                let hangs = |&(at, _): &(usize, f32)| at >= shown.fixed;
+                let spaces: f32 = advances().filter(hangs).map(|(_, a)| a).sum();
+                match shown.wraps {
+                    true => spaces,
+                    false => spaces.min(pen - room).max(0.0),
+                }
+            }
+            _ => 0.0,
+        };
+        let natural = pen - hung;
+        if self.align_of(end) == Align::Justify && room.is_some_and(|room| room > natural) {
+            return Ok(None);
+        }
+        let left = match part.direction {
+            Direction::LeftToRight => 0.0,
+            Direction::RightToLeft => -hung,
+        };
+        let size = Size {
+            natural,
+            width: walk(left) - left - hung,
+            next: end,
+        };
+        Ok(Some((size, on_line.len())))
+    }
+
+    /// [`set`](Self::set) with its text counted.
+    #[allow(clippy::too_many_arguments)]
+    fn set_counted(
+        &self,
+        part: &Part,
+        range: Range<usize>,
+        shown: Shown,
+        ellipsis: Vec<LineRun>,
+        truncated: bool,
+        options: &LineOptions,
+        work: &Work,
+    ) -> Result<Set, Error> {
+        let text = &*self.text;
         let Range { start: at, end } = range;
         let content_end = shown.end;
         let plan = Plan {
@@ -949,8 +1179,8 @@ impl<'a> Paragraph<'a> {
                 places.push(LineRun::of_box(i, content.end, base));
             } else if range.is_empty() {
                 // With the text that follows, as in Chrome.
-                let levels =
-                    levels.get_or_insert_with(|| self.bidi.line_levels(self.text, content.clone()));
+                let levels = levels
+                    .get_or_insert_with(|| self.bidi.line_levels(&self.text, content.clone()));
                 let level = levels.get(at - content.start).copied().unwrap_or(base);
                 places.push(LineRun::of_box(i, at, level));
             }
@@ -982,7 +1212,7 @@ impl<'a> Paragraph<'a> {
         on_line: &[&Ordered],
     ) -> (Line, f32) {
         place_line(
-            self.text,
+            &self.text,
             plan,
             content,
             shown,
@@ -1001,9 +1231,9 @@ impl<'a> Paragraph<'a> {
         };
         let base = &self.prep.base;
         let shaped = shape_text(
-            base.style.stack,
+            &base.stack,
             mark,
-            &base.shape.clone().direction(direction),
+            &base.shape.as_ref().clone().direction(direction),
         )?;
         let run = |r: GlyphRun| {
             let mut glyphs = r.glyphs;
@@ -1081,21 +1311,57 @@ struct Set {
     natural: f32,
 }
 
-impl Set {
+/// What is known of a line without placing it.
+#[derive(Copy, Clone, Debug)]
+struct Size {
+    /// Its width before justification.
+    natural: f32,
+    width: f32,
+    next: usize,
+}
+
+/// A line, or what is known of it, to find one that fits.
+trait Fitted {
+    /// Its width before justification.
+    fn natural(&self) -> f32;
+
+    /// Where the next line starts.
+    fn next(&self) -> usize;
+
     fn fits(&self, room: f32) -> bool {
-        self.natural <= room + EPSILON
+        self.natural() <= room + EPSILON
+    }
+}
+
+impl Fitted for Set {
+    fn natural(&self) -> f32 {
+        self.natural
+    }
+
+    fn next(&self) -> usize {
+        self.laid.next
+    }
+}
+
+impl Fitted for Size {
+    fn natural(&self) -> f32 {
+        self.natural
+    }
+
+    fn next(&self) -> usize {
+        self.next
     }
 }
 
 /// The longest line that fits in `room`, of those that end at `places`, in
 /// order. All are expected to, so the last is tried first, then others in
 /// steps that double, as a wider line can only lose text.
-fn longest<T>(
+fn longest<T, S: Fitted>(
     places: &[T],
     end: impl Fn(&T) -> usize,
     room: f32,
-    set: impl Fn(usize) -> Result<Set, Error>,
-) -> Result<Option<Set>, Error> {
+    set: impl Fn(usize) -> Result<S, Error>,
+) -> Result<Option<S>, Error> {
     // The places before `fitting` fit; those from `wide` on do not.
     let (mut fitting, mut wide) = (0, places.len());
     let mut best = None;
@@ -1150,7 +1416,7 @@ fn segments<'p>(prep: &'p Prepared<'_>, range: &Range<usize>) -> Vec<Segment<'p>
         .take_while(|g| g.range.start < range.end)
         .map(|g| {
             let r = g.range.start.max(range.start)..g.range.end.min(range.end);
-            Segment::new(r, g.style.stack, &g.shape)
+            Segment::new(r, &g.stack, &g.shape)
         })
         .collect()
 }
@@ -1175,21 +1441,10 @@ fn styled_runs(
     }
 
     // Atoms, at the level bidi gives their place in the line.
-    let first_span = prep.span_at(range.start);
-    let atoms: Vec<(usize, &Span<'_>)> = prep
-        .spans
-        .iter()
-        .enumerate()
-        .skip(first_span)
-        .take_while(|(_, s)| s.range.start < range.end)
-        .filter(|(_, s)| s.range.start >= range.start && s.as_atom().is_some())
-        .collect();
-    if !atoms.is_empty() {
+    let mut atoms = atoms_in(prep, &range).peekable();
+    if atoms.peek().is_some() {
         let levels = bidi.line_levels(text, range.clone());
-        for (index, span) in atoms {
-            let Some(atom) = span.as_atom() else {
-                continue;
-            };
+        for (index, span, atom) in atoms {
             out.push(LineRun {
                 kind: RunKind::Atom,
                 span: Some(index),
@@ -1214,6 +1469,26 @@ fn styled_runs(
         out.sort_by_key(|r| r.range.start);
     }
     out
+}
+
+/// The objects in `range`, each with its span and the index of that.
+fn atoms_in<'p>(
+    prep: &'p Prepared<'_>,
+    range: &Range<usize>,
+) -> impl Iterator<Item = (usize, &'p Span<'p>, &'p Atom)> {
+    let Range { start, end } = *range;
+    let spans = prep.spans.iter().enumerate().skip(prep.span_at(start));
+    spans
+        .take_while(move |(_, s)| s.range.start < end)
+        .filter(move |(_, s)| s.range.start >= start)
+        .filter_map(|(i, s)| Some((i, s, s.as_atom()?)))
+}
+
+/// The span that all of `run` is in, if no box starts or ends inside it either.
+fn whole_in(prep: &Prepared<'_>, boxes: &Boxes, run: &Range<usize>) -> Option<usize> {
+    let span = prep.span_at(run.start);
+    let one_span = span == prep.span_at(run.end.saturating_sub(1));
+    (one_span && boxes.cuts_in(run).is_empty()).then_some(span)
 }
 
 /// Splits a shaped run of `group` at the ends of spans and boxes, by each
@@ -1245,12 +1520,11 @@ fn split_run(
             glyphs,
         }
     };
-    let cuts = boxes.cuts_in(&run.range);
-    let one_span = prep.span_at(run.range.start) == prep.span_at(run.range.end.saturating_sub(1));
-    if one_span && cuts.is_empty() {
+    if whole_in(prep, boxes, &run.range).is_some() {
         out.push(make(run.range.clone(), run.glyphs));
         return;
     }
+    let cuts = boxes.cuts_in(&run.range);
     // Consecutive glyphs of one span and box (clusters are monotonic in a
     // run), each with its smallest cluster.
     let mut pieces: Vec<((usize, usize), u32, Vec<Glyph>)> = Vec::new();
@@ -1278,18 +1552,20 @@ fn split_run(
     }
 }
 
-/// Advance widths of a paragraph shaped as one line, summed by cluster, so
+/// Advance widths of paragraphs each shaped as one line, summed by cluster, so
 /// the width of any range is a subtraction.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Measure {
-    start: usize,
-    /// `prefix[i]`: advances of glyphs whose cluster is before byte
-    /// `start + i`. The sums are `f64` so that those far into a long text
-    /// keep their precision.
+    /// For each paragraph, from its [`Part::measure`] on: the advances of
+    /// glyphs whose cluster is before its first byte, its second, and so on to
+    /// past its end. The sums are `f64` so that those far into a long text keep
+    /// their precision.
     prefix: Vec<f64>,
 }
 
 impl Measure {
+    /// Adds the paragraph `para`, shaped as `shaped`, and gives where it is.
+    ///
     /// A tab is as wide as where it is on its line makes it. Where tabs take up
     /// room at the end of a line they have no width here, so that the line as
     /// it is set decides what fits.
@@ -1297,65 +1573,83 @@ impl Measure {
     /// Adds to `joined` the places where a box starts or ends inside a
     /// cluster that shapes across it.
     #[allow(clippy::too_many_arguments)]
-    fn new(
+    fn add(
+        &mut self,
         prep: &Prepared<'_>,
         boxes: &Boxes,
         text: &str,
-        para: Range<usize>,
-        bidi: &BidiParagraphs,
+        para: &Range<usize>,
         shaped: &ShapedParagraph,
         wrapping: &Wrappings,
         joined: &mut Vec<usize>,
-    ) -> Self {
+    ) -> usize {
         let keeps_tab = |at: usize| {
             use WhiteSpace::{BreakSpaces, Pre, PreWrap};
             text.as_bytes().get(at) == Some(&b'\t')
                 && matches!(wrapping.at(at).white_space, Pre | PreWrap | BreakSpaces)
         };
-        let mut by_byte = vec![0.0f64; para.len() + 1];
-        let shaped = shaped.shaped().runs.clone();
-        let runs = styled_runs(prep, boxes, text, para.clone(), bidi, shaped);
-        let cuts = boxes.apart_in(&para);
-        if !cuts.is_empty() {
-            let mut clusters: Vec<usize> = runs
-                .iter()
-                .flat_map(|r| &r.glyphs)
-                .map(|g| g.cluster as usize)
-                .collect();
-            clusters.sort_unstable();
-            joined.extend(
-                cuts.iter()
-                    .filter(|&&c| !boxes.is_unshaped(c) && clusters.binary_search(&c).is_err()),
-            );
-        }
-        for glyph in runs.iter().flat_map(|r| &r.glyphs) {
-            let at = glyph.cluster as usize;
+        let first = self.prefix.len();
+        self.prefix.resize(first + para.len() + 2, 0.0);
+        // The sum up to a byte is without its own cluster.
+        let sums = self.prefix.get_mut(first + 1..).unwrap_or_default();
+        let mut add = |at: usize, advance: f32| {
             if keeps_tab(at) {
+                return;
+            }
+            if let Some(slot) = sums.get_mut(at.saturating_sub(para.start)) {
+                *slot += f64::from(advance);
+            }
+        };
+        let runs = &shaped.shaped().runs;
+        for run in runs {
+            let Some(id) = prep.group_index_at(run.range.start) else {
+                continue;
+            };
+            if let Some(span) = whole_in(prep, boxes, &run.range) {
+                let style = prep.spans.get(span).and_then(Span::style);
+                let spacing = style.map_or((0.0, 0.0), |s| (s.letter_spacing, s.word_spacing));
+                spaced_advances(text, &run.glyphs, spacing).for_each(|(at, a)| add(at, a));
                 continue;
             }
-            let i = at.saturating_sub(para.start);
-            if let Some(slot) = by_byte.get_mut(i) {
-                *slot += f64::from(glyph.x_advance);
+            let mut pieces = Vec::new();
+            split_run(prep, boxes, text, id, run.clone(), &mut pieces);
+            for g in pieces.iter().flat_map(|r| &r.glyphs) {
+                add(g.cluster as usize, g.x_advance);
             }
         }
-        let mut prefix = Vec::with_capacity(by_byte.len() + 1);
+        for (_, span, atom) in atoms_in(prep, para) {
+            add(span.range.start, atom.width);
+        }
+
+        let mut crossed = boxes.apart_in(para).iter().copied();
+        let mut crossed = crossed
+            .by_ref()
+            .filter(|&c| !boxes.is_unshaped(c))
+            .peekable();
+        if crossed.peek().is_some() {
+            let glyphs = runs.iter().flat_map(|r| &r.glyphs);
+            let mut clusters: Vec<usize> = glyphs
+                .map(|g| g.cluster as usize)
+                .chain(atoms_in(prep, para).map(|(_, span, _)| span.range.start))
+                .collect();
+            clusters.sort_unstable();
+            joined.extend(crossed.filter(|c| clusters.binary_search(c).is_err()));
+        }
+
         let mut sum = 0.0;
-        prefix.push(0.0);
-        for w in by_byte {
-            sum += w;
-            prefix.push(sum);
+        for slot in sums {
+            sum += *slot;
+            *slot = sum;
         }
-        Self {
-            start: para.start,
-            prefix,
-        }
+        first
     }
 
-    /// The width of the glyphs of `range`.
-    fn width(&self, range: Range<usize>) -> f64 {
+    /// The width of the glyphs of `range`, in `part`.
+    fn width(&self, part: &Part, range: Range<usize>) -> f64 {
+        let sums = self.prefix.get(part.measure..).unwrap_or_default();
+        let sums = sums.get(..part.range.len() + 2).unwrap_or_default();
         let at = |i: usize| {
-            self.prefix
-                .get(i.saturating_sub(self.start))
+            sums.get(i.saturating_sub(part.range.start))
                 .copied()
                 .unwrap_or(0.0)
         };
@@ -1363,35 +1657,41 @@ impl Measure {
     }
 }
 
-/// Shapes and measures every paragraph, and lists the places where a box
-/// starts or ends inside a cluster of glyphs that text shapes across.
+/// Paragraphs shaped and measured.
+struct Shaped {
+    parts: Vec<Part>,
+    measure: Measure,
+    /// The places where a box starts or ends inside a cluster of glyphs that
+    /// text shapes across.
+    joined: Vec<usize>,
+}
+
+/// Shapes and measures every paragraph.
 fn shape_parts(
     prep: &Prepared<'_>,
     boxes: &Boxes,
     text: &str,
     bidi: &BidiParagraphs,
     wrapping: &Wrappings,
-) -> Result<(Vec<Part>, Vec<usize>), Error> {
+) -> Result<Shaped, Error> {
     let mut joined = Vec::new();
-    let mut parts = Vec::new();
-    for (range, direction) in bidi.paragraphs() {
-        let shaped = ShapedParagraph::new(text, range.clone(), bidi, &segments(prep, &range))?;
-        let measure = Measure::new(
-            prep,
-            boxes,
-            text,
-            range.clone(),
-            bidi,
-            &shaped,
-            wrapping,
-            &mut joined,
-        );
-        parts.push(Part {
+    let mut measure = Measure::default();
+    let all = ShapedParagraph::all(text, bidi, &segments(prep, &(0..text.len())))?;
+    let parts = bidi
+        .paragraphs()
+        .zip(all)
+        .map(|((range, direction), shaped)| Part {
+            measure: measure.add(prep, boxes, text, &range, &shaped, wrapping, &mut joined),
             range,
             direction,
             shaped,
-            measure,
         });
-    }
-    Ok((parts, joined))
+    Ok(Shaped {
+        parts: parts.collect(),
+        measure,
+        joined,
+    })
 }
+
+#[cfg(test)]
+mod tests;

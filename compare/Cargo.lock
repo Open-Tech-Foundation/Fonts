@@ -193,11 +193,11 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "otf-fonts-compare"
 version = "0.0.0"
 dependencies = [
- "otf-fonts-core 0.10.0",
+ "otf-fonts-core 0.11.0",
  "otf-fonts-core 0.9.1",
- "otf-fonts-layout 0.10.0",
+ "otf-fonts-layout 0.11.0",
  "otf-fonts-layout 0.9.1",
- "otf-fonts-shape 0.10.0",
+ "otf-fonts-shape 0.11.0",
  "otf-fonts-shape 0.9.1",
 ]
 
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "read-fonts",
  "skrifa",
@@ -234,13 +234,13 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-layout"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "icu_locale_core",
  "icu_properties",
  "icu_segmenter",
- "otf-fonts-core 0.10.0",
- "otf-fonts-shape 0.10.0",
+ "otf-fonts-core 0.11.0",
+ "otf-fonts-shape 0.11.0",
 ]
 
 [[package]]
@@ -259,12 +259,12 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-shape"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "harfrust",
  "icu_properties",
  "icu_segmenter",
- "otf-fonts-core 0.10.0",
+ "otf-fonts-core 0.11.0",
  "read-fonts",
  "unicode-bidi",
 ]

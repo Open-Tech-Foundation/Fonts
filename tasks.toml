@@ -108,6 +108,11 @@ run = "cargo bench -p otf-fonts-layout --bench lines"
 [tasks.compare]
 run = "cargo run --release --manifest-path compare/Cargo.toml"
 
+# What preparing and measuring paragraphs costs in the working tree and in the
+# published 0.11.0. For a machine at rest: it prints the load.
+[tasks.speed]
+run = "cargo run --release --manifest-path speed/Cargo.toml"
+
 # A short run per target: a regression gate, not a discovery campaign. Needs
 # cargo-fuzz and nightly.
 [tasks.fuzz]
@@ -115,6 +120,7 @@ run = "./scripts/fuzz.sh"
 
 # What a pull request must pass, needing nothing beyond a Rust toolchain.
 # `msrv`, `deny`, `fonttools`, `harfbuzz`, `subset`, `pdf-cff`, `apple-emoji`, `woff` and `fuzz` need extra tools or
-# downloads and run as their own CI jobs. `compare` and `bench` are run by hand.
+# downloads and run as their own CI jobs. `compare`, `bench` and
+# `speed` are run by hand.
 [tasks.ci]
 deps = ["fmt", "clippy", "readmes", "test", "test:features", "test:doc", "doc"]

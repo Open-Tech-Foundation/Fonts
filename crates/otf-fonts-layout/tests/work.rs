@@ -156,6 +156,30 @@ fn a_line_of_many_baseline_shifts_takes_linear_time() {
     assert_linear(4);
 }
 
+/// Preparing many short paragraphs, and many boxes, takes time that grows with
+/// the text, and so does its smallest width.
+#[test]
+fn preparing_many_short_pieces_takes_linear_time() {
+    let texts: [fn(usize) -> Hostile; 3] = [
+        |n| Hostile::new("a\n".repeat(n), Vec::new()),
+        |n| Hostile::new("\n".repeat(n), Vec::new()),
+        |n| Hostile::new("a".repeat(n), (0..n).map(|i| padded(i..i + 1)).collect()),
+    ];
+    for (case, text) in texts.iter().enumerate() {
+        let sizes = [2_000, 16_000].map(text);
+        let mut fastest = [f64::INFINITY; 2];
+        let linear = (0..8).any(|round| {
+            for (h, fastest) in sizes.iter().zip(&mut fastest) {
+                let start = Instant::now();
+                h.paragraph().min_content_width().unwrap();
+                *fastest = fastest.min(start.elapsed().as_secs_f64());
+            }
+            round > 0 && fastest[1] < 20.0 * fastest[0]
+        });
+        assert!(linear, "text {case}: {fastest:?} s");
+    }
+}
+
 /// The fewest steps with which `run` does not stop.
 fn steps(run: impl Fn(u64) -> Result<(), Error>) -> u64 {
     let (mut few, mut enough) = (0u64, 1 << 30);

@@ -78,6 +78,24 @@ impl BidiParagraphs {
         self.paragraphs.get(i.saturating_sub(1)).map_or(0, |p| p.1)
     }
 
+    /// Whether [`line_levels`](Self::line_levels) gives every byte of `line`
+    /// the level `level`, which they all have in the paragraph as one line.
+    pub(crate) fn keeps_level(&self, line: &Range<usize>, level: u8) -> bool {
+        use unicode_bidi::BidiClass::{BN, FSI, LRE, LRI, LRO, PDF, PDI, RLE, RLI, RLO, WS};
+        // Rule L1 only ever gives the paragraph's level. Where the line has
+        // another, it starts with characters that take the level before them,
+        // or ends with those that L1 resets.
+        let class = |at: usize| self.classes.get(at);
+        level == self.paragraph_level(line.start)
+            || !(matches!(
+                class(line.start),
+                None | Some(BN | LRE | LRO | PDF | RLE | RLO)
+            ) || matches!(
+                class(line.end.saturating_sub(1)),
+                None | Some(WS | FSI | LRI | RLI | PDI | BN | LRE | LRO | PDF | RLE | RLO)
+            ))
+    }
+
     /// The levels of the bytes of `line`, a range of `text` within one
     /// paragraph, with rule L1 applied for a line ending there. The result
     /// has one entry per byte of the line.

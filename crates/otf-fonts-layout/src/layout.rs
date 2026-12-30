@@ -1,7 +1,8 @@
 //! Laid-out text, and placing the glyphs of a line.
 
 use core::ops::Range;
-use std::sync::OnceLock;
+use std::collections::VecDeque;
+use std::sync::{Arc, OnceLock};
 
 use otf_fonts_core::{Decoration, GlyphId, Metrics};
 use otf_fonts_shape::bidi::visual_order;
@@ -10,7 +11,7 @@ use otf_fonts_shape::{Direction, Glyph, Shaper};
 use crate::boxes::{InlineBox, InlineEdge, Ordered};
 use crate::metrics::{WholePixelMetrics, extent};
 use crate::paragraph::{self, EPSILON, Paragraph};
-use crate::spans::{Atom, BaselineShift, Group, Prepared, Span, Style};
+use crate::spans::{Atom, BaselineShift, Group, NEAR, Prepared, Span, Style};
 use crate::{Align, Error, LayoutOptions, LineHeight};
 
 /// A laid-out block of text: lines from top to bottom.
@@ -514,26 +515,86 @@ pub(crate) fn word_space(text: &str, glyphs: &mut [Glyph], spacing: f32) {
     }
 }
 
-/// What each group needs for placing: font metrics at its size (read once
-/// per font, when a line first uses it) and its tab width.
+/// The byte offset and the advance of each of `glyphs`, a run of `text` in one
+/// style, with the letter and the word spacing that [`letter_space`] and
+/// [`word_space`] add.
+pub(crate) fn spaced_advances<'g>(
+    text: &'g str,
+    glyphs: &'g [Glyph],
+    (letter, word): (f32, f32),
+) -> impl Iterator<Item = (usize, f32)> + 'g {
+    glyphs.iter().enumerate().map(move |(i, g)| {
+        let at = g.cluster as usize;
+        let mut advance = g.x_advance;
+        if (letter != 0.0 || word != 0.0)
+            && glyphs
+                .get(i + 1)
+                .is_none_or(|next| next.cluster != g.cluster)
+        {
+            if letter != 0.0 {
+                advance += letter;
+            }
+            let mut rest = text.get(at..).unwrap_or_default().chars();
+            if word != 0.0 && rest.next().is_some_and(is_word_separator) {
+                advance += word;
+            }
+        }
+        (at, advance)
+    })
+}
+
+/// What each group needs for placing. Groups close by with the same fonts and
+/// options share it.
 #[derive(Clone, Debug)]
 pub(crate) struct Fonts {
-    /// Per group id (the base style last), per font of its stack.
-    metrics: Vec<Vec<OnceLock<Option<Metrics>>>>,
-    tab_widths: Vec<f32>,
+    /// The place in `looks` of each group's, by its id (the base style last).
+    of: Vec<usize>,
+    looks: Vec<Look>,
+}
+
+#[derive(Clone, Debug)]
+struct Look {
+    /// Per font of the stack, read when a line first uses it.
+    metrics: Vec<OnceLock<Option<Metrics>>>,
+    /// The distance between tab stops, if the text has tabs.
+    tab_width: f32,
 }
 
 impl Fonts {
-    pub fn new(prep: &Prepared<'_>, tab_size: f32) -> Result<Self, Error> {
-        let all = || prep.groups.iter().chain([&prep.base]);
-        Ok(Self {
-            metrics: all()
-                .map(|g| vec![OnceLock::new(); g.style.stack.len()])
-                .collect(),
-            tab_widths: all()
-                .map(|g| tab_width(g, tab_size, prep.base.style.word_spacing))
-                .collect::<Result<_, _>>()?,
-        })
+    pub fn new(text: &str, prep: &Prepared<'_>, tab_size: f32) -> Result<Self, Error> {
+        let has_tabs = text.contains('\t');
+        let mut new = Self {
+            of: Vec::with_capacity(prep.groups.len() + 1),
+            looks: Vec::new(),
+        };
+        // The latest groups with a look of their own.
+        let mut near: VecDeque<(&Group<'_>, usize)> = VecDeque::new();
+        for group in prep.groups.iter().chain([&prep.base]) {
+            let alike = near.iter().find(|(g, _)| {
+                core::ptr::eq(&*g.stack, &*group.stack) && Arc::ptr_eq(&g.shape, &group.shape)
+            });
+            let look = match alike {
+                Some(&(_, look)) => look,
+                None => {
+                    new.looks.push(Look {
+                        metrics: vec![OnceLock::new(); group.stack.len()],
+                        tab_width: match has_tabs {
+                            true => tab_width(group, tab_size, prep.base.style.word_spacing)?,
+                            false => 0.0,
+                        },
+                    });
+                    near.truncate(NEAR - 1);
+                    near.push_front((group, new.looks.len() - 1));
+                    new.looks.len() - 1
+                }
+            };
+            new.of.push(look);
+        }
+        Ok(new)
+    }
+
+    fn look(&self, group: usize) -> Option<&Look> {
+        self.looks.get(*self.of.get(group)?)
     }
 }
 
@@ -545,15 +606,15 @@ struct FontCache<'p, 'a> {
 
 impl FontCache<'_, '_> {
     fn metrics(&self, group: usize, font: usize) -> Option<Metrics> {
-        let cached = self.fonts.metrics.get(group)?.get(font)?;
+        let cached = self.fonts.look(group)?.metrics.get(font)?;
         *cached.get_or_init(|| {
-            let style = &self.prep.group(group)?.style;
-            style.stack.get(font)?.font().metrics(style.size).ok()
+            let group = self.prep.group(group)?;
+            group.stack.get(font)?.font().metrics(group.style.size).ok()
         })
     }
 
     fn tab_width(&self, group: usize) -> f32 {
-        self.fonts.tab_widths.get(group).copied().unwrap_or(0.0)
+        self.fonts.look(group).map_or(0.0, |look| look.tab_width)
     }
 
     /// (ascent, descent as a positive distance, line gap) of a font of a
@@ -593,7 +654,6 @@ impl FontCache<'_, '_> {
     fn space_glyph(&self, group: usize, font: usize) -> Option<GlyphId> {
         self.prep
             .group(group)?
-            .style
             .stack
             .get(font)?
             .font()
@@ -604,7 +664,7 @@ impl FontCache<'_, '_> {
 /// The distance between tab stops: `tab_size` spaces of the group's first
 /// font, with the paragraph's word spacing (CSS Text 3 §4.2).
 fn tab_width(group: &Group<'_>, tab_size: f32, word_spacing: f32) -> Result<f32, Error> {
-    let Some(first) = group.style.stack.first() else {
+    let Some(first) = group.stack.first() else {
         return Ok(0.0);
     };
     let space: f32 = first

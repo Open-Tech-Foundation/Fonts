@@ -84,6 +84,7 @@ bitmaps and `sbix` images that are not PNG.
 | Item | Purpose |
 | --- | --- |
 | `Font` | One font from a `.ttf`, `.otf`, `.ttc` or `.otc`; `Font::count` for collections |
+| `Font::from_static`, `Collection::add_static`, `FontData` | Fonts compiled into the program, used where they are without a copy |
 | `FontInfo`, `Style`, `Axis`, `OutlineFormat` | Names, weight, stretch, style, variation axes and outline format |
 | `Embedding`, `EmbeddingPermission` | `OS/2` `fsType` embedding rights |
 | `Font::fingerprint` | A 64-bit FNV-1a fingerprint of the whole file, computed once and shared by clones; pair it with `Font::index` to catch fonts in the wrong order or the wrong collection (not a security measure) |

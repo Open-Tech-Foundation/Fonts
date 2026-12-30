@@ -26,6 +26,8 @@ pub(crate) struct Itemized {
     pub items: Vec<Item>,
     /// Grapheme clusters no font in the stack covers.
     pub missing: Vec<Range<usize>>,
+    /// The characters that start inside a grapheme cluster, in order.
+    pub inside: Vec<usize>,
 }
 
 /// The first script in `text` that is not Common or Inherited.
@@ -42,39 +44,34 @@ pub(crate) fn first_script(text: &str) -> Option<Tag> {
 /// between an embedded phrase and the text around it joins the text around
 /// it. With no real script on either side they keep `Common`.
 fn resolved_scripts(text: &str, levels: &[u8]) -> Vec<(usize, Script)> {
-    let raw: Vec<(usize, Script)> = text.char_indices().map(|(i, c)| (i, script(c))).collect();
+    let mut out: Vec<(usize, Script)> = Vec::with_capacity(text.len());
+    out.extend(text.char_indices().map(|(i, c)| (i, script(c))));
     let level = |byte: usize| levels.get(byte).copied().unwrap_or(0);
-    // The next real script at or after each position, scanning backwards.
-    let mut next: Vec<Option<Script>> = vec![None; raw.len()];
-    let mut ahead = None;
-    for (i, entry) in raw.iter().enumerate().rev() {
-        if !is_neutral_script(entry.1) {
-            ahead = Some(entry.1);
-        }
-        if let Some(slot) = next.get_mut(i) {
-            *slot = ahead;
-        }
-    }
-    let mut out = Vec::with_capacity(raw.len());
     let mut prev: Option<(Script, u8)> = None;
-    for (i, &(byte, s)) in raw.iter().enumerate() {
-        let resolved = if is_neutral_script(s) {
-            match prev {
-                Some((p, l)) if l == level(byte) => p,
-                _ => next
-                    .get(i)
-                    .copied()
-                    .flatten()
-                    .or(prev.map(|p| p.0))
-                    .unwrap_or(s),
+    // The next real script at or after `i`, found as far as `searched`.
+    let (mut next, mut searched) = (None, 0);
+    for i in 0..out.len() {
+        let Some(&(byte, s)) = out.get(i) else { break };
+        let level = level(byte);
+        let resolved = match prev {
+            _ if !is_neutral_script(s) => s,
+            Some((p, l)) if l == level => p,
+            _ => {
+                if searched <= i {
+                    let rest = out.get(i..).unwrap_or_default();
+                    let found = rest.iter().position(|e| !is_neutral_script(e.1));
+                    next = found.and_then(|n| rest.get(n)).map(|e| e.1);
+                    searched = found.map_or(usize::MAX, |n| i + n);
+                }
+                next.or(prev.map(|p| p.0)).unwrap_or(s)
             }
-        } else {
-            s
         };
         if !is_neutral_script(resolved) {
-            prev = Some((resolved, level(byte)));
+            prev = Some((resolved, level));
         }
-        out.push((byte, resolved));
+        if let Some(slot) = out.get_mut(i) {
+            slot.1 = resolved;
+        }
     }
     out
 }
@@ -107,7 +104,10 @@ pub(crate) fn itemize(
 
     let mut items: Vec<Item> = Vec::new();
     let mut missing: Vec<Range<usize>> = Vec::new();
+    let mut inside: Vec<usize> = Vec::new();
     let segmenter = GraphemeClusterSegmenter::new();
+    // The tag of the last script, which is looked up by name.
+    let mut tag: Option<(Script, Tag)> = None;
     for (segment, (range, stack)) in segments.iter().enumerate() {
         let base = range.start.saturating_sub(offset);
         let Some(segment_text) = text.get(base..range.end.saturating_sub(offset)) else {
@@ -125,7 +125,16 @@ pub(crate) fn itemize(
                 continue;
             };
             let (start, end) = (base + start, base + end);
+            if cluster.len() > 1 {
+                let later = cluster.char_indices().skip(1);
+                inside.extend(later.map(|(i, _)| offset + start + i));
+            }
             let cluster_script = script_at(start);
+            let cluster_tag = match tag {
+                Some((s, tag)) if s == cluster_script => tag,
+                _ => script_tag(cluster_script),
+            };
+            tag = Some((cluster_script, cluster_tag));
             let level_here = levels.get(start).copied().unwrap_or(0);
             // Spaces and punctuation stay in the font of the run before
             // them, so they do not split it, but only within the same bidi
@@ -167,7 +176,7 @@ pub(crate) fn itemize(
                     Item {
                         range: offset + piece_start..offset + piece_end,
                         level,
-                        script: script_tag(cluster_script),
+                        script: cluster_tag,
                         font,
                         segment,
                     },
@@ -176,7 +185,11 @@ pub(crate) fn itemize(
             }
         }
     }
-    Itemized { items, missing }
+    Itemized {
+        items,
+        missing,
+        inside,
+    }
 }
 
 fn push_item(items: &mut Vec<Item>, item: Item) {

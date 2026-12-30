@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use otf_fonts_core::{Collection, Error, FontSource};
+use otf_fonts_core::{Collection, Error, FontData, FontSource};
 
 use crate::Report;
 use crate::probe::probe_faces;
@@ -115,7 +115,7 @@ pub fn font_dirs() -> Vec<PathBuf> {
 pub struct FileSource {
     path: PathBuf,
     max_size: u64,
-    data: OnceLock<Result<Arc<[u8]>, Error>>,
+    data: OnceLock<Result<FontData, Error>>,
 }
 
 impl FileSource {
@@ -136,7 +136,7 @@ impl FileSource {
 }
 
 impl FontSource for FileSource {
-    fn load(&self) -> Result<Arc<[u8]>, Error> {
+    fn load(&self) -> Result<FontData, Error> {
         self.data
             .get_or_init(|| {
                 let unavailable =
@@ -155,7 +155,7 @@ impl FontSource for FileSource {
                 file.take(self.max_size)
                     .read_to_end(&mut data)
                     .map_err(unavailable)?;
-                Ok(Arc::from(data))
+                Ok(data.into())
             })
             .clone()
     }

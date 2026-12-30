@@ -179,7 +179,7 @@ fn collection_loads_each_font() {
     assert_eq!(second.info().family.as_deref(), Some("Cantarell"));
     assert_eq!(second.info().outline_format, OutlineFormat::Cff2);
     // The fonts share one buffer.
-    assert!(Arc::ptr_eq(first.data(), second.data()));
+    assert!(std::ptr::eq(first.data(), second.data()));
     assert_eq!(
         Font::from_bytes(ttc, 2).unwrap_err(),
         Error::InvalidIndex { index: 2, count: 2 }
@@ -308,7 +308,7 @@ fn fingerprint_follows_the_bytes() {
     // The same bytes loaded twice, into separate buffers, agree.
     let once = Font::from_bytes(corpus("NotoSansHebrew-Regular.ttf"), 0).unwrap();
     let twice = Font::from_bytes(corpus("NotoSansHebrew-Regular.ttf"), 0).unwrap();
-    assert!(!Arc::ptr_eq(once.data(), twice.data()));
+    assert!(!std::ptr::eq(once.data(), twice.data()));
     assert_eq!(once.fingerprint(), twice.fingerprint());
     // Asking again gives the same value.
     assert_eq!(once.fingerprint(), once.fingerprint());

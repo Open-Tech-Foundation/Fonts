@@ -48,7 +48,7 @@ impl Shaper {
                 value,
             }));
         }
-        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(SharedBytes(font.data().clone()));
+        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(FileOf(font.clone()));
         let default = model::Font::new(model::Blob::from(data), font.index())
             .ok_or(Error::Font(otf_fonts_core::Error::NotAFont))?;
         let model = if variations.settings().is_empty() {
@@ -111,14 +111,69 @@ impl Shaper {
         script: Option<Tag>,
         options: &ShapeOptions,
     ) -> Result<Vec<Glyph>, Error> {
-        let run = text.get(range.clone()).ok_or(Error::InvalidRange)?;
-        let before = text.get(..range.start).unwrap_or_default();
-        let after = text.get(range.end..).unwrap_or_default();
+        Runs::default().shape(self, text, range, direction, script, options)
+    }
+}
 
-        let mut buffer = Buffer::new();
-        buffer.set_pre_context(last_chars(before, CONTEXT_CHARS));
+/// Shapes runs one after the other, and keeps what they can share: the buffer,
+/// and what a font and its options need. Setting those up takes longer than
+/// shaping a run of a few characters.
+#[derive(Default)]
+pub(crate) struct Runs<'a> {
+    buffer: Buffer,
+    /// For the fonts and options used last, the latest first.
+    ready: Vec<Ready<'a>>,
+}
+
+/// A font and options, ready to shape with.
+struct Ready<'a> {
+    shaper: &'a Shaper,
+    options: &'a ShapeOptions,
+    font: ShaperFont<'a, 'a>,
+    language: Option<harfrust::Language>,
+    features: Vec<harfrust::Feature>,
+    /// The plan used last.
+    plan: Option<Arc<ShapePlan>>,
+}
+
+/// How many of [`Runs::ready`] are kept: enough for text that goes back and
+/// forth between a few.
+const READY: usize = 4;
+
+impl<'a> Runs<'a> {
+    /// See [`Shaper::shape_range`].
+    pub fn shape(
+        &mut self,
+        shaper: &'a Shaper,
+        text: &str,
+        range: Range<usize>,
+        direction: Option<Direction>,
+        script: Option<Tag>,
+        options: &'a ShapeOptions,
+    ) -> Result<Vec<Glyph>, Error> {
+        let run = text.get(range.clone()).ok_or(Error::InvalidRange)?;
+        let (before, after) = context(text, &range);
+        let ready = self
+            .ready
+            .iter()
+            .position(|r| core::ptr::eq(r.shaper, shaper) && core::ptr::eq(r.options, options));
+        match ready {
+            Some(0) => {}
+            Some(i) => self.ready.swap(0, i),
+            None => {
+                self.ready.truncate(READY - 1);
+                self.ready.insert(0, Ready::new(shaper, options));
+            }
+        }
+        let Self { buffer, ready } = self;
+        let Some(ready) = ready.first_mut() else {
+            return Ok(Vec::new());
+        };
+
+        buffer.clear();
+        buffer.set_pre_context(before);
         buffer.push_str(run);
-        buffer.set_post_context(first_chars(after, CONTEXT_CHARS));
+        buffer.set_post_context(after);
         if let Some(direction) = direction {
             buffer.set_direction(match direction {
                 Direction::LeftToRight => harfrust::Direction::LeftToRight,
@@ -128,31 +183,27 @@ impl Shaper {
         buffer.set_script(
             script.and_then(|tag| harfrust::Script::from_iso15924_tag(harfrust::Tag::new(&tag.0))),
         );
-        buffer.set_language(
-            options
-                .language
-                .as_deref()
-                .and_then(|lang| lang.parse::<harfrust::Language>().ok()),
-        );
+        buffer.set_language(ready.language.clone());
         buffer.guess_segment_properties();
 
-        let features: Vec<harfrust::Feature> = options
-            .features
-            .iter()
-            .map(|f| harfrust::Feature::new(harfrust::Tag::new(&f.tag.0), f.value, ..))
-            .collect();
-        let plan = self.plan(&buffer, &features);
-        let shaper = ShaperFont::new(&self.model);
-        harfrust::shape(
-            &shaper,
-            &mut buffer,
+        let fits = |p: &Arc<ShapePlan>| {
+            p.script() == buffer.script() && p.direction() == buffer.direction()
+        };
+        let plan = match ready.plan.take().filter(fits) {
+            Some(plan) => plan,
+            None => shaper.plan(buffer, &ready.features),
+        };
+        let shaped = harfrust::shape(
+            &ready.font,
+            buffer,
             harfrust::ShapeOptions::new()
-                .features(&features)
+                .features(&ready.features)
                 .plan(Some(&plan)),
-        )
-        .map_err(|e| Error::Shaping(e.to_string()))?;
+        );
+        ready.plan = Some(plan);
+        shaped.map_err(|e| Error::Shaping(e.to_string()))?;
 
-        let scale = options.size / self.units_per_em;
+        let scale = options.size / shaper.units_per_em;
         let offset = range.start as u32;
         Ok(buffer
             .glyph_infos()
@@ -168,6 +219,23 @@ impl Shaper {
                 unsafe_to_break: info.unsafe_to_break(),
             })
             .collect())
+    }
+}
+
+impl<'a> Ready<'a> {
+    fn new(shaper: &'a Shaper, options: &'a ShapeOptions) -> Self {
+        let language = options.language.as_deref();
+        let features = options.features.iter();
+        Self {
+            shaper,
+            options,
+            font: ShaperFont::new(&shaper.model),
+            language: language.and_then(|lang| lang.parse().ok()),
+            features: features
+                .map(|f| harfrust::Feature::new(harfrust::Tag::new(&f.tag.0), f.value, ..))
+                .collect(),
+            plan: None,
+        }
     }
 }
 
@@ -208,13 +276,23 @@ impl fmt::Debug for Shaper {
     }
 }
 
-/// `Arc<[u8]>` as the `AsRef<[u8]>` read-fonts' `Blob` shares without copying.
-struct SharedBytes(Arc<[u8]>);
+/// A font's file as the `AsRef<[u8]>` read-fonts' `Blob` shares without copying.
+struct FileOf(Font);
 
-impl AsRef<[u8]> for SharedBytes {
+impl AsRef<[u8]> for FileOf {
     fn as_ref(&self) -> &[u8] {
-        &self.0
+        self.0.data()
     }
+}
+
+/// The text before and after `range` that can change how it shapes.
+pub(crate) fn context<'t>(text: &'t str, range: &Range<usize>) -> (&'t str, &'t str) {
+    let before = text.get(..range.start).unwrap_or_default();
+    let after = text.get(range.end..).unwrap_or_default();
+    (
+        last_chars(before, CONTEXT_CHARS),
+        first_chars(after, CONTEXT_CHARS),
+    )
 }
 
 fn last_chars(s: &str, n: usize) -> &str {

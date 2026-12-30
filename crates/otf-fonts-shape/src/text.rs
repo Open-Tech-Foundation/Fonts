@@ -7,6 +7,7 @@ use otf_fonts_core::Tag;
 use crate::bidi::{BidiParagraphs, visual_order};
 use crate::itemize::{Item, itemize};
 use crate::paragraph::shape_item;
+use crate::shaper::Runs;
 use crate::{Direction, Error, Glyph, ShapeOptions, Shaper};
 
 /// Text shaped across a font stack: runs in logical order, each with one
@@ -190,20 +191,23 @@ pub fn shape_segments(
     bidi: &BidiParagraphs,
     segments: &[Segment<'_>],
 ) -> Result<ShapedText, Error> {
-    itemize_segments(text, line, bidi, segments, |item, shaper, options| {
-        shape_item(text, item, shaper, options)
-    })
+    let mut shared = Runs::default();
+    let (shaped, _) = itemize_segments(text, line, bidi, segments, |item, shaper, options| {
+        shape_item(text, item, shaper, options, &mut shared)
+    })?;
+    Ok(shaped)
 }
 
 /// Splits a line into items as [`shape_segments`] says, with the glyphs of
-/// each from `shape`, given the font and options of its segment.
-pub(crate) fn itemize_segments(
+/// each from `shape`, given the font and options of its segment. Also gives the
+/// characters that start inside a grapheme cluster.
+pub(crate) fn itemize_segments<'a>(
     text: &str,
     line: Range<usize>,
     bidi: &BidiParagraphs,
-    segments: &[Segment<'_>],
-    mut shape: impl FnMut(&Item, &Shaper, &ShapeOptions) -> Result<Vec<Glyph>, Error>,
-) -> Result<ShapedText, Error> {
+    segments: &[Segment<'a>],
+    mut shape: impl FnMut(&Item, &'a Shaper, &'a ShapeOptions) -> Result<Vec<Glyph>, Error>,
+) -> Result<(ShapedText, Vec<usize>), Error> {
     if text.get(line.clone()).is_none() {
         return Err(Error::InvalidRange);
     }
@@ -238,7 +242,7 @@ pub(crate) fn itemize_segments(
             glyphs,
         });
     }
-    Ok(ShapedText {
+    let shaped = ShapedText {
         runs,
         missing: itemized.missing,
         paragraphs: if line.is_empty() {
@@ -246,5 +250,6 @@ pub(crate) fn itemize_segments(
         } else {
             vec![line]
         },
-    })
+    };
+    Ok((shaped, itemized.inside))
 }
