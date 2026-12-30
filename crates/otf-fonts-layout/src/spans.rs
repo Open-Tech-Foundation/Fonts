@@ -2,6 +2,7 @@
 
 use core::fmt;
 use core::ops::Range;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use otf_fonts_core::Tag;
@@ -9,6 +10,7 @@ use otf_fonts_shape::{Feature, ShapeOptions, Shaper};
 
 use crate::boxes::Boxes;
 use crate::breaks::is_chinese_or_japanese;
+use crate::held::Held;
 use crate::{Error, LayoutOptions, LineHeight, OverflowWrap, WhiteSpace, WordBreak};
 
 /// The object replacement character, which stands for an [`Atom`] in the
@@ -344,6 +346,40 @@ impl<'a> Span<'a> {
     }
 }
 
+impl Style<'_> {
+    /// The style without its fonts, features and language.
+    fn without_borrows(self) -> Style<'static> {
+        Style {
+            stack: &[],
+            features: &[],
+            language: None,
+            size: self.size,
+            letter_spacing: self.letter_spacing,
+            line_height: self.line_height,
+            baseline_shift: self.baseline_shift,
+            word_spacing: self.word_spacing,
+            white_space: self.white_space,
+            word_break: self.word_break,
+            overflow_wrap: self.overflow_wrap,
+        }
+    }
+}
+
+impl Span<'_> {
+    /// The span with its style as [`Style::without_borrows`] gives it.
+    fn without_borrows(self) -> Span<'static> {
+        Span {
+            range: self.range,
+            tag: self.tag,
+            kind: match self.kind {
+                SpanKind::Text(style) => SpanKind::Text(style.without_borrows()),
+                SpanKind::Atom(atom) => SpanKind::Atom(atom),
+            },
+            inserted_controls: self.inserted_controls,
+        }
+    }
+}
+
 /// What is wrong with a span.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -402,6 +438,9 @@ impl fmt::Display for SpanProblem {
 #[derive(Clone, Debug)]
 pub(crate) struct Group<'a> {
     pub style: Style<'a>,
+    /// The fonts of the style. Its own field is not for use, as
+    /// [`Prepared::into_owned`] leaves it empty.
+    pub stack: Held<'a, [Shaper]>,
     /// Shaping options from the style and the layout options.
     /// Groups close by with the same share them.
     pub shape: Arc<ShapeOptions>,
@@ -486,6 +525,7 @@ impl<'a> Prepared<'a> {
                     };
                     groups.push(Group {
                         style: *style,
+                        stack: Held::Borrowed(style.stack),
                         shape,
                         range: start..end,
                         cj_breaks: is_chinese_or_japanese(language),
@@ -502,12 +542,44 @@ impl<'a> Prepared<'a> {
             span_group,
             base: Group {
                 style: *base,
+                stack: Held::Borrowed(base.stack),
                 shape: Arc::new(shape_options(base, paragraph, options)),
                 range: 0..0,
                 cj_breaks: is_chinese_or_japanese(paragraph),
             },
             line_height: base.line_height.unwrap_or(options.line_height),
             whole_pixels: options.whole_pixels,
+        }
+    }
+
+    /// The same with its own share of the fonts. Styles leave out what has gone
+    /// into the groups: the fonts, the features and the language.
+    pub fn into_owned(self) -> Prepared<'static> {
+        // Each stack is copied once, so those that were the same still are.
+        let mut stacks: HashMap<(usize, usize), Arc<[Shaper]>> = HashMap::new();
+        let mut owned = |group: Group<'a>| {
+            let stack = match &group.stack {
+                Held::Shared(stack) => stack.clone(),
+                Held::Borrowed(stack) => stacks
+                    .entry((stack.as_ptr().addr(), stack.len()))
+                    .or_insert_with(|| Arc::from(*stack))
+                    .clone(),
+            };
+            Group {
+                style: group.style.without_borrows(),
+                stack: Held::Shared(stack),
+                shape: group.shape,
+                range: group.range,
+                cj_breaks: group.cj_breaks,
+            }
+        };
+        Prepared {
+            groups: self.groups.into_iter().map(&mut owned).collect(),
+            base: owned(self.base),
+            spans: self.spans.into_iter().map(Span::without_borrows).collect(),
+            span_group: self.span_group,
+            line_height: self.line_height,
+            whole_pixels: self.whole_pixels,
         }
     }
 

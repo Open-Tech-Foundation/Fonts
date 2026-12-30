@@ -14,6 +14,10 @@ versioning: [SemVer](https://semver.org/).
   keeps those that had to be shaped again.
 - **otf-fonts-shape:** `ShapedParagraph::all` shapes every paragraph of a text,
   faster than one by one where they are short.
+- **otf-fonts-layout:** `Paragraph::into_owned` gives a `Paragraph<'static>`, which
+  has its own copy of the text and shares the fonts, to keep a prepared paragraph
+  beside what it was made from (D44). `Paragraph::new` still borrows, for one that
+  is used at once.
 
 ### Changed
 - **otf-fonts-layout:** `Paragraph::min_content_width` is several times faster, and
@@ -25,6 +29,9 @@ versioning: [SemVer](https://semver.org/).
   shaping a space for tab stops and measuring took a fixed time for each paragraph
   and each piece of text between boxes; now these share it, and very short runs
   that are there again are shaped once.
+- **Breaking:** **otf-fonts-layout:** `Paragraph::text` returns a `&str` that
+  borrows from the paragraph, not from the text given to `new`, as a paragraph can
+  now own its text.
 
 ## [0.11.0] - 2026-12-29
 

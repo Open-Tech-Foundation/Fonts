@@ -1685,3 +1685,27 @@ left-to-right paragraph.
   boxes on one line, that wrap, with cloned edges, in each other, empty, and with
   kept spaces and hard breaks. The box fuzz targets give boxes directions and
   check the side of every edge.
+
+## D44: Paragraphs to keep (`Paragraph::into_owned`)
+A user interface wants to keep a prepared paragraph from one frame to the next, as
+a new width then costs only the lines. `Paragraph<'a>` borrows its text and font
+stacks, so it could not be stored beside them without `unsafe`.
+- **One type, as with `Cow`.** `Paragraph::new` borrows as before, and
+  `into_owned` gives a `Paragraph<'static>`: the text in an `Arc<str>`, and each
+  font stack once in an `Arc<[Shaper]>`. A `Shaper` is itself a few shared
+  pointers, so no font data is copied, and the cache of shape plans stays
+  shared. All else was already the paragraph's own.
+- **Which to use.** `Paragraph::new` alone for a paragraph that is laid out and
+  dropped; `.into_owned()` for one that is stored. To share one between threads
+  or owners, put it in an `Arc`; cloning it copies the glyphs.
+- **Cost.** `cargo bench -p otf-fonts-layout --bench texts` has it in the column
+  `own`. It is a copy of the text and a walk over the spans and groups.
+- **Stacks still compare by address** (D36), but only while preparing, which is
+  over by then. Stacks that were the same slice stay one.
+- **`Paragraph::text`** gives a `&str` of the paragraph, no longer `&'a str`: it
+  could not promise more than its own life for a text it owns.
+
+*Rejected:* only an owned paragraph, as one that is used at once would copy its
+text and stacks for nothing, and every caller's code would change; a second type,
+which doubles the API and its documentation; and taking `Arc`s in `Style` and
+`Span`, which would make each caller of `layout` have them.

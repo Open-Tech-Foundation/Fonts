@@ -14,6 +14,7 @@ use crate::boxes::{Boxes, InlineBox, Ordered};
 use crate::breaks::{
     Break, Rules, break_opportunities, breaks_after_spaces, is_hard_break, is_space,
 };
+use crate::held::Held;
 use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line,
     spaced_advances, word_space,
@@ -42,6 +43,9 @@ pub(crate) const EPSILON: f32 = 1e-3;
 /// A line costs the same in a paragraph of any length. Its glyphs come from
 /// the paragraph's; it is shaped again only if it starts or ends where a
 /// break changes how text shapes (joined Arabic, a ligature, kerning).
+///
+/// It borrows the text and the fonts. To store one, call
+/// [`into_owned`](Self::into_owned).
 ///
 /// ```
 /// # fn beside_a_float(
@@ -76,7 +80,7 @@ pub(crate) const EPSILON: f32 = 1e-3;
 /// ```
 #[derive(Clone)]
 pub struct Paragraph<'a> {
-    text: &'a str,
+    text: Held<'a, str>,
     options: LayoutOptions,
     bidi: BidiParagraphs,
     boxes: Boxes,
@@ -176,7 +180,7 @@ pub struct LineLayout {
 impl fmt::Debug for Paragraph<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Paragraph")
-            .field("text", &self.text)
+            .field("text", &&*self.text)
             .field("spans", &self.prep.spans)
             .field("options", &self.options)
             .finish_non_exhaustive()
@@ -283,7 +287,7 @@ impl<'a> Paragraph<'a> {
         breaks.dedup_by_key(|b| b.pos);
         breaks.retain(|b| b.mandatory || wrapping.wraps_at(text, b.pos, &prep, &boxes));
         Ok(Self {
-            text,
+            text: Held::Borrowed(text),
             fonts: Fonts::new(text, &prep, options.tab_size)?,
             options: options.clone(),
             bidi,
@@ -300,8 +304,59 @@ impl<'a> Paragraph<'a> {
     }
 
     /// The text.
-    pub fn text(&self) -> &'a str {
-        self.text
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The same paragraph without borrows, to keep: with a copy of the text and
+    /// with the fonts, which are shared, not copied.
+    ///
+    /// A paragraph from [`new`](Self::new) borrows the text and the font stacks,
+    /// which is all that a paragraph used at once needs. Call this for one that
+    /// is stored, as from one frame to the next in a user interface: a change of
+    /// width then costs only the lines. It gives the same lines, and costs
+    /// about as much as copying the text and what was given for the spans,
+    /// next to nothing beside preparing it.
+    ///
+    /// ```
+    /// use otf_fonts_layout::{Error, LayoutOptions, Paragraph, Span, Style};
+    /// use otf_fonts_shape::Shaper;
+    ///
+    /// struct Label {
+    ///     paragraph: Paragraph<'static>,
+    /// }
+    ///
+    /// fn label(text: &str, stack: &[Shaper]) -> Result<Label, Error> {
+    ///     let base = Style::new(stack, 16.0);
+    ///     let spans = [Span::text(0..text.len(), base)];
+    ///     let paragraph = Paragraph::new(text, &base, &spans, &[], &LayoutOptions::new(16.0))?;
+    ///     Ok(Label { paragraph: paragraph.into_owned() })
+    /// }
+    /// ```
+    ///
+    /// To share one between threads or owners, put it in an [`Arc`]: a clone
+    /// copies the glyphs too.
+    ///
+    /// [`Arc`]: std::sync::Arc
+    pub fn into_owned(self) -> Paragraph<'static> {
+        Paragraph {
+            text: Held::Shared(match self.text {
+                Held::Borrowed(text) => text.into(),
+                Held::Shared(text) => text,
+            }),
+            options: self.options,
+            bidi: self.bidi,
+            boxes: self.boxes,
+            prep: self.prep.into_owned(),
+            fonts: self.fonts,
+            parts: self.parts,
+            measure: self.measure,
+            wrapping: self.wrapping,
+            trailing: self.trailing,
+            inserted: self.inserted,
+            breaks: self.breaks,
+            graphemes: self.graphemes,
+        }
     }
 
     /// Lays out the line that starts at byte `at`: 0, or the
@@ -401,7 +456,7 @@ impl<'a> Paragraph<'a> {
         // Clusters have no break inside, so any byte before is in the text
         // before.
         allows(self.wrapping.at(pos - 1).overflow_wrap)
-            && (self.wrapping).wraps_at(self.text, pos, &self.prep, &self.boxes)
+            && (self.wrapping).wraps_at(&self.text, pos, &self.prep, &self.boxes)
     }
 
     /// The width of the block with every line in `width`, as
@@ -564,7 +619,7 @@ impl<'a> Paragraph<'a> {
         purpose: Purpose,
         work: &Work,
     ) -> Result<Option<LineLayout>, Error> {
-        let text = self.text;
+        let text = &*self.text;
         // A line after the text has only empty boxes. The next is past it.
         if self.boxes.line_after_text && at >= text.len() {
             return match at - text.len() {
@@ -797,7 +852,7 @@ impl<'a> Paragraph<'a> {
     /// (CSS Text 3 §4.1.3).
     fn shown(&self, at: usize, end: usize) -> Shown {
         let text = self.text.get(at..end).unwrap_or_default();
-        let mut fixed = self.trailing.start(self.text, end).max(at);
+        let mut fixed = self.trailing.start(&self.text, end).max(at);
         let mut hangs_to = self.trailing.last_hanging(fixed..end);
         if hangs_to.is_some() {
             // With padding after them, spaces are kept.
@@ -929,9 +984,9 @@ impl<'a> Paragraph<'a> {
                 let Some(group) = group.and_then(|i| self.prep.groups.get(i)) else {
                     return Ok(None);
                 };
-                let segment = Segment::new(group.range.clone(), group.style.stack, &group.shape);
+                let segment = Segment::new(group.range.clone(), &group.stack, &group.shape);
                 let piece =
-                    (part.shaped).piece(self.text, &content, &self.bidi, &segment, pieces)?;
+                    (part.shaped).piece(&self.text, &content, &self.bidi, &segment, pieces)?;
                 let Some(piece) = piece else {
                     return Ok(None);
                 };
@@ -957,7 +1012,7 @@ impl<'a> Paragraph<'a> {
         }
         let style = self.prep.spans.get(span).and_then(Span::style);
         let spacing = style.map_or((0.0, 0.0), |s| (s.letter_spacing, s.word_spacing));
-        let advances = || spaced_advances(self.text, glyphs, spacing);
+        let advances = || spaced_advances(&self.text, glyphs, spacing);
         let widths = |b: &&Ordered| b.edge_widths_on(range, part.direction);
         // The end of the line from its start, as `place_line` walks along it.
         let walk = |from: f32| {
@@ -1009,7 +1064,7 @@ impl<'a> Paragraph<'a> {
         options: &LineOptions,
         work: &Work,
     ) -> Result<Set, Error> {
-        let text = self.text;
+        let text = &*self.text;
         let Range { start: at, end } = range;
         let content_end = shown.end;
         let plan = Plan {
@@ -1124,8 +1179,8 @@ impl<'a> Paragraph<'a> {
                 places.push(LineRun::of_box(i, content.end, base));
             } else if range.is_empty() {
                 // With the text that follows, as in Chrome.
-                let levels =
-                    levels.get_or_insert_with(|| self.bidi.line_levels(self.text, content.clone()));
+                let levels = levels
+                    .get_or_insert_with(|| self.bidi.line_levels(&self.text, content.clone()));
                 let level = levels.get(at - content.start).copied().unwrap_or(base);
                 places.push(LineRun::of_box(i, at, level));
             }
@@ -1157,7 +1212,7 @@ impl<'a> Paragraph<'a> {
         on_line: &[&Ordered],
     ) -> (Line, f32) {
         place_line(
-            self.text,
+            &self.text,
             plan,
             content,
             shown,
@@ -1176,7 +1231,7 @@ impl<'a> Paragraph<'a> {
         };
         let base = &self.prep.base;
         let shaped = shape_text(
-            base.style.stack,
+            &base.stack,
             mark,
             &base.shape.as_ref().clone().direction(direction),
         )?;
@@ -1361,7 +1416,7 @@ fn segments<'p>(prep: &'p Prepared<'_>, range: &Range<usize>) -> Vec<Segment<'p>
         .take_while(|g| g.range.start < range.end)
         .map(|g| {
             let r = g.range.start.max(range.start)..g.range.end.min(range.end);
-            Segment::new(r, g.style.stack, &g.shape)
+            Segment::new(r, &g.stack, &g.shape)
         })
         .collect()
 }

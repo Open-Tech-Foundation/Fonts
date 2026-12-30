@@ -286,6 +286,23 @@ impl Paragraph<'_> {
     }
 }
 
+/// Without its borrows a paragraph gives the same.
+fn same_when_owned(p: Paragraph<'_>, r: &mut Random, what: &str) {
+    let options = LineOptions::new(r.pick(&[0.0, 60.0, 200.0]));
+    let all = |p: &Paragraph<'_>| {
+        let mut lines = vec![];
+        let mut at = 0;
+        while let Some(laid) = p.line(at, &options).unwrap() {
+            at = laid.next;
+            lines.push(laid);
+        }
+        let widths = (p.min_content_width(), p.max_content_width());
+        (lines, widths)
+    };
+    let borrowed = all(&p);
+    assert_eq!(all(&p.into_owned()), borrowed, "owned: {what}");
+}
+
 fn check(seeds: Range<u64>) {
     let (mut quick, mut placed) = (0, 0);
     for seed in seeds {
@@ -314,6 +331,7 @@ fn check(seeds: Range<u64>) {
             "largest of {what}"
         );
         let counts = p.check_sizes(r, &places, &what);
+        same_when_owned(p, r, &what);
         quick += counts.0;
         placed += counts.1;
     }

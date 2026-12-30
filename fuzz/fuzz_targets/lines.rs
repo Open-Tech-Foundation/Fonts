@@ -8,9 +8,9 @@
 //!
 //! The lines must tile the text whatever their widths; trying a line again
 //! must change nothing; with one width they must be those of `layout_spans`,
-//! as must the content widths;
+//! as must the content widths; a paragraph that owns its text must give the same;
 //! and the glyphs of each, mostly taken from the whole paragraph, must be
-//! those of shaping the line itself. An input counts as reaching the target
+//! those of shaping the line itself, also when asked for as one piece. An input counts as reaching the target
 //! if it gave three lines in at least two widths.
 #![no_main]
 
@@ -23,7 +23,8 @@ use otf_fonts_layout::{
     WordBreak, layout_spans,
 };
 use otf_fonts_shape::{
-    BidiParagraphs, Direction, Segment, ShapeOptions, ShapedParagraph, ShapedText, shape_segments,
+    BidiParagraphs, Direction, Segment, ShapeOptions, ShapedParagraph, ShapedPieces, ShapedText,
+    shape_segments,
 };
 
 /// Text that joins, forms ligatures, stacks marks, reorders and breaks.
@@ -149,6 +150,13 @@ fn run(data: &[u8]) -> bool {
             (p, whole)
         })
         .collect();
+    let together = [Segment::new(0..text.len(), stack, &shape)];
+    let together = ShapedParagraph::all(&text, &bidi, &together).unwrap();
+    assert_eq!(together.len(), shaped.len());
+    for (one, (_, alone)) in together.iter().zip(&shaped) {
+        assert_eq!(one.shaped(), alone.shaped(), "not as shaped alone");
+    }
+    let mut pieces = ShapedPieces::new();
 
     // Nothing has less width with more text.
     let tame = boxes
@@ -225,12 +233,32 @@ fn run(data: &[u8]) -> bool {
             let part = shaped.partition_point(|(p, _)| p.end <= at);
             let segment = [Segment::new(content.clone(), stack, &shape)];
             let got = shaped[part].1.line(&text, content.clone(), &bidi, &segment);
-            let want = shape_segments(&text, content, &bidi, &segment);
-            assert_eq!(
-                without_flags(got.unwrap()),
-                without_flags(want.unwrap()),
-                "not as shaped whole"
-            );
+            let want = shape_segments(&text, content.clone(), &bidi, &segment);
+            let want = without_flags(want.unwrap());
+            assert_eq!(without_flags(got.unwrap()), want, "not as shaped whole");
+            // The line, and its first and last letters, as pieces.
+            let inside = |n: usize| text.is_char_boundary(n) && content.contains(&n);
+            let first = (content.start + 1..content.end).find(|&n| inside(n));
+            let last = (content.start + 1..content.end).rfind(|&n| inside(n));
+            let ends = [
+                Some(content.clone()),
+                first.map(|n| content.start..n),
+                last.map(|n| n..content.end),
+            ];
+            for line in ends.into_iter().flatten() {
+                let all = Segment::new(0..text.len(), stack, &shape);
+                let piece = shaped[part].1.piece(&text, &line, &bidi, &all, &mut pieces);
+                let Some((level, glyphs)) = piece.unwrap() else {
+                    continue;
+                };
+                let segment = [Segment::new(line.clone(), stack, &shape)];
+                let want = shape_segments(&text, line, &bidi, &segment).unwrap();
+                let want = without_flags(want).runs;
+                let mut glyphs = glyphs.to_vec();
+                glyphs.iter_mut().for_each(|g| g.unsafe_to_break = false);
+                assert_eq!((want.len(), want[0].level), (1, level), "not one piece");
+                assert_eq!(glyphs, want[0].glyphs, "not as shaped in a piece");
+            }
         }
     }
     assert_eq!(at.min(text.len()), text.len());
@@ -286,6 +314,15 @@ fn run(data: &[u8]) -> bool {
         let place = LineOptions::new(width).at(0.0, line.top);
         let laid = paragraph.line(line.range.start, &place).unwrap().unwrap();
         assert_eq!(&laid.line, line);
+    }
+    let widths = |p: &Paragraph<'_>| (p.min_content_width(), p.max_content_width());
+    let borrowed = widths(&paragraph);
+    let owned = paragraph.into_owned();
+    assert_eq!(widths(&owned), borrowed);
+    for line in block.lines.iter().take(5) {
+        let place = LineOptions::new(width).at(0.0, line.top);
+        let laid = owned.line(line.range.start, &place).unwrap().unwrap();
+        assert_eq!(&laid.line, line, "not the same when owned");
     }
     // `Anywhere` and `BreakWord` break lines the same way.
     let other = match options.overflow_wrap {

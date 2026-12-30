@@ -83,8 +83,8 @@ fn main() {
     let stack = NAMES.map(shaper);
     let base = Style::new(&stack, 16.0);
     println!(
-        "{:12}{:>9}{:>9}{:>9}{:>9}{:>9}",
-        "ms", "bytes", "new", "line", "min", "max"
+        "{:12}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}",
+        "ms", "bytes", "new", "own", "line", "min", "max"
     );
     for (kind, count) in KINDS {
         if only.is_some_and(|o| o != kind) {
@@ -95,11 +95,19 @@ fn main() {
         let spans = [Span::text(0..text.len(), base)];
         let new = || Paragraph::new(&text, &base, &spans, &boxes, &options).unwrap();
         let p = new();
+        // Without the time to copy the paragraph first.
+        let own = || {
+            let p = new();
+            let start = Instant::now();
+            let p = black_box(p.into_owned());
+            (start.elapsed(), p).0.as_secs_f64() * 1e3
+        };
         let line = || p.line(0, &LineOptions::new(1e9)).unwrap();
         println!(
-            "{kind:12}{:>9}{:>9.1}{:>9.1}{:>9.1}{:>9.1}",
+            "{kind:12}{:>9}{:>9.1}{:>9.2}{:>9.1}{:>9.1}{:>9.1}",
             text.len(),
             fastest(rounds, new),
+            (0..rounds).map(|_| own()).fold(f64::INFINITY, f64::min),
             fastest(rounds, line),
             fastest(rounds, || p.min_content_width().unwrap()),
             fastest(rounds, || p.max_content_width().unwrap()),

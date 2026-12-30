@@ -571,14 +571,13 @@ impl Fonts {
         let mut near: VecDeque<(&Group<'_>, usize)> = VecDeque::new();
         for group in prep.groups.iter().chain([&prep.base]) {
             let alike = near.iter().find(|(g, _)| {
-                core::ptr::eq(g.style.stack, group.style.stack)
-                    && Arc::ptr_eq(&g.shape, &group.shape)
+                core::ptr::eq(&*g.stack, &*group.stack) && Arc::ptr_eq(&g.shape, &group.shape)
             });
             let look = match alike {
                 Some(&(_, look)) => look,
                 None => {
                     new.looks.push(Look {
-                        metrics: vec![OnceLock::new(); group.style.stack.len()],
+                        metrics: vec![OnceLock::new(); group.stack.len()],
                         tab_width: match has_tabs {
                             true => tab_width(group, tab_size, prep.base.style.word_spacing)?,
                             false => 0.0,
@@ -609,8 +608,8 @@ impl FontCache<'_, '_> {
     fn metrics(&self, group: usize, font: usize) -> Option<Metrics> {
         let cached = self.fonts.look(group)?.metrics.get(font)?;
         *cached.get_or_init(|| {
-            let style = &self.prep.group(group)?.style;
-            style.stack.get(font)?.font().metrics(style.size).ok()
+            let group = self.prep.group(group)?;
+            group.stack.get(font)?.font().metrics(group.style.size).ok()
         })
     }
 
@@ -655,7 +654,6 @@ impl FontCache<'_, '_> {
     fn space_glyph(&self, group: usize, font: usize) -> Option<GlyphId> {
         self.prep
             .group(group)?
-            .style
             .stack
             .get(font)?
             .font()
@@ -666,7 +664,7 @@ impl FontCache<'_, '_> {
 /// The distance between tab stops: `tab_size` spaces of the group's first
 /// font, with the paragraph's word spacing (CSS Text 3 §4.2).
 fn tab_width(group: &Group<'_>, tab_size: f32, word_spacing: f32) -> Result<f32, Error> {
-    let Some(first) = group.style.stack.first() else {
+    let Some(first) = group.stack.first() else {
         return Ok(0.0);
     };
     let space: f32 = first

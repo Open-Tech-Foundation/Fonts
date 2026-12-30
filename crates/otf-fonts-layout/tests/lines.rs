@@ -6,13 +6,13 @@
 
 use std::sync::OnceLock;
 
-use otf_fonts_core::{Font, GlyphId, Variations};
+use otf_fonts_core::{Font, GlyphId, Tag, Variations};
 use otf_fonts_layout::{
     Align, Atom, BaselineShift, DecorationBreak, EdgeSide, Error, InlineBox, InlineEdge,
     LayoutOptions, Line, LineHeight, LineLayout, LineOptions, OverflowWrap, Paragraph, Span, Style,
     WordBreak, layout_spans,
 };
-use otf_fonts_shape::{Direction, Shaper};
+use otf_fonts_shape::{Direction, Feature, Shaper};
 
 /// Cantarell, then Tamil, Arabic and Hebrew as fallbacks.
 fn stack() -> &'static [Shaper] {
@@ -746,4 +746,85 @@ fn break_word_breaks_lines_as_anywhere() {
         }
     }
     assert!(broke > 20, "words that do not fit were tested: {broke}");
+}
+
+/// A paragraph can outlive its text, fonts and spans, move between threads and
+/// be shared.
+#[test]
+fn an_owned_paragraph_can_be_kept() {
+    fn kept<T: Send + Sync + 'static>(it: T) -> T {
+        it
+    }
+    let lines = |p: &Paragraph<'_>, width: f32| {
+        let mut lines = Vec::new();
+        let mut at = 0;
+        while let Some(laid) = p.line(at, &LineOptions::new(width)).unwrap() {
+            at = laid.next;
+            lines.push(laid);
+        }
+        lines
+    };
+    let (owned, want) = {
+        let text = String::from("An office,\tשלום and السلام\u{fffc} waffles… 漢字");
+        let stack: Vec<Shaper> = stack().to_vec();
+        let features = vec![Feature::new(Tag::new(b"liga"), 0)];
+        let language = String::from("tr");
+        let base = Style::new(&stack, 16.0).language(&language);
+        let object = text.find('\u{fffc}').unwrap();
+        let spans = [
+            Span::text(0..10, base.features(&features)).tag(7),
+            Span::text(10..object, base.letter_spacing(0.5).word_spacing(2.0)),
+            Span::atom(object..object + 3, Atom::new(20.0, 9.0, 1.0)),
+            Span::text(object + 3..text.len(), Style::new(&stack[1..], 20.0)),
+        ];
+        let side = InlineEdge::new(0.0, 1.0, 2.0);
+        let boxes = [InlineBox::new(3..object).edges(side, side)];
+        // The ellipsis shapes with the fonts it kept.
+        let mut options = LayoutOptions::new(16.0);
+        options.ellipsis = Some("…".into());
+        let p = Paragraph::new(&text, &base, &spans, &boxes, &options).unwrap();
+        let want: Vec<_> = [0.0, 90.0, 1000.0].map(|w| lines(&p, w)).into();
+        let cut = p.line(0, &LineOptions::new(60.0).last(true)).unwrap();
+        assert_eq!(p.text(), text);
+        (p.clone().into_owned(), (want, cut, text.clone()))
+    };
+    let (want, cut, text) = want;
+    let owned = std::sync::Arc::new(kept(owned));
+    let threads = [0.0, 90.0, 1000.0].map(|width| {
+        let p = owned.clone();
+        std::thread::spawn(move || {
+            let mut lines = Vec::new();
+            let mut at = 0;
+            while let Some(laid) = p.line(at, &LineOptions::new(width)).unwrap() {
+                at = laid.next;
+                lines.push(laid);
+            }
+            lines
+        })
+    });
+    let got: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(got, want);
+    let last = LineOptions::new(60.0).last(true);
+    assert_eq!(owned.line(0, &last).unwrap(), cut);
+    assert!(cut.unwrap().line.ellipsis);
+    assert_eq!(owned.text(), text);
+    // Again changes nothing, and an empty text can be owned too.
+    let again = (*owned).clone().into_owned();
+    assert_eq!(lines(&again, 90.0), want[1]);
+    let base = Style::new(&[], 16.0);
+    let none = Paragraph::new(
+        "",
+        &Style::new(stack(), 16.0),
+        &[],
+        &[],
+        &LayoutOptions::new(16.0),
+    );
+    assert_eq!(
+        none.unwrap()
+            .into_owned()
+            .line(0, &LineOptions::new(9.0))
+            .unwrap(),
+        None
+    );
+    assert!(Paragraph::new("", &base, &[], &[], &LayoutOptions::new(16.0)).is_err());
 }
