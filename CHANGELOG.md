@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
 ### Added
 - **otf-fonts-shape:** `ShapedParagraph::piece` gives the glyphs of a short line
   without splitting it into runs or copying them, to measure many. `ShapedPieces`
