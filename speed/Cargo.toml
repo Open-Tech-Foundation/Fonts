@@ -1,0 +1,17 @@
+[package]
+name = "otf-fonts-speed"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+# Its own workspace: it builds a published release beside the working tree.
+[workspace]
+
+[dependencies]
+new-core = { package = "otf-fonts-core", path = "../crates/otf-fonts-core" }
+new-shape = { package = "otf-fonts-shape", path = "../crates/otf-fonts-shape" }
+new-layout = { package = "otf-fonts-layout", path = "../crates/otf-fonts-layout" }
+# The release to measure against.
+old-core = { package = "otf-fonts-core", version = "=0.11.0" }
+old-shape = { package = "otf-fonts-shape", version = "=0.11.0" }
+old-layout = { package = "otf-fonts-layout", version = "=0.11.0" }

@@ -261,6 +261,7 @@ tsr test:system   # scan this machine's fonts, verify every face and its emoji f
 tsr apple-emoji   # Apple Color Emoji placement vs Core Text (macOS; Pillow, pyobjc)
 tsr compare       # random paragraphs against the last release, to the bit
 tsr bench         # what a line costs, by the length of its paragraph
+tsr speed         # what paragraphs cost, against 0.11.0 (on an idle machine)
 tsr fuzz          # a short run of every fuzz target (nightly + cargo-fuzz)
 tsr msrv          # build on Rust 1.98.1
 tsr deny          # licences, advisories and the single Fontations pin

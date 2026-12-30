@@ -18,6 +18,8 @@ versioning: [SemVer](https://semver.org/).
   has its own copy of the text and shares the fonts, to keep a prepared paragraph
   beside what it was made from (D44). `Paragraph::new` still borrows, for one that
   is used at once.
+- **Repository:** `tsr speed` times paragraphs in the working tree against the last
+  release. Results are in `speed/RESULTS.md`.
 
 ### Changed
 - **otf-fonts-layout:** `Paragraph::min_content_width` is several times faster, and
