@@ -6,7 +6,9 @@ version = 4
 name = "alloc-check"
 version = "0.11.0"
 dependencies = [
+ "otf-fonts-bundled",
  "otf-fonts-core",
+ "otf-fonts-shape",
 ]
 
 [[package]]

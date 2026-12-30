@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use otf_fonts_core::{
-    Collection, Descriptors, Error, FaceId, Font, FontSource, Generic, Query, Style, Tag,
+    Collection, Descriptors, Error, FaceId, Font, FontData, FontSource, Generic, Query, Style, Tag,
 };
 
 fn bytes(name: &str) -> Arc<[u8]> {
@@ -233,10 +233,11 @@ struct Counting {
 }
 
 impl FontSource for Counting {
-    fn load(&self) -> Result<Arc<[u8]>, Error> {
+    fn load(&self) -> Result<FontData, Error> {
         *self.loads.lock().unwrap() += 1;
         self.data
             .clone()
+            .map(FontData::from)
             .ok_or_else(|| Error::Unavailable("gone".into()))
     }
 }

@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use crate::matching::{Chosen, StyleValue, select};
-use crate::{Descriptors, Error, Font, FontInfo, Style, Tag, Variations};
+use crate::{Descriptors, Error, Font, FontData, FontInfo, Style, Tag, Variations};
 
 /// Where a face's bytes come from when it is first used. A [`Collection`]
 /// can hold faces it has only described, such as the hundreds of fonts on a
@@ -13,8 +13,9 @@ use crate::{Descriptors, Error, Font, FontInfo, Style, Tag, Variations};
 /// `otf-fonts-system` implements this for files; this crate never performs
 /// I/O itself.
 pub trait FontSource: fmt::Debug + Send + Sync {
-    /// The whole font file (a single font or a collection).
-    fn load(&self) -> Result<Arc<[u8]>, Error>;
+    /// The whole font file (a single font or a collection). An `Arc<[u8]>` or a
+    /// `&'static [u8]` becomes a [`FontData`] with `into()`, without a copy.
+    fn load(&self) -> Result<FontData, Error>;
 }
 
 /// The index of a face in a [`Collection`], in the order faces were added.
@@ -168,7 +169,7 @@ impl Face {
                 index,
                 loaded,
             } => loaded
-                .get_or_init(|| Font::from_bytes(source.load().ok()?, *index).ok())
+                .get_or_init(|| Font::from_data(source.load().ok()?, *index).ok())
                 .clone(),
         }
     }
@@ -213,11 +214,21 @@ impl Collection {
 
     /// Adds every font in a font file (one, or each of a collection).
     pub fn add_data(&mut self, data: Arc<[u8]>) -> Result<Vec<FaceId>, Error> {
+        self.add_file(data.into())
+    }
+
+    /// [`add_data`](Self::add_data) for a file that is part of the program,
+    /// which is not copied. See [`Font::from_static`].
+    pub fn add_static(&mut self, data: &'static [u8]) -> Result<Vec<FaceId>, Error> {
+        self.add_file(data.into())
+    }
+
+    fn add_file(&mut self, data: FontData) -> Result<Vec<FaceId>, Error> {
         let count = Font::count(&data)?;
         if count == 0 {
             return Ok(Vec::new());
         }
-        let first = Font::from_bytes(data, 0)?;
+        let first = Font::from_data(data, 0)?;
         // Every face shares the file, so its fingerprint is computed once.
         let fonts = (1..count)
             .map(|index| first.sibling(index))
@@ -569,8 +580,8 @@ mod tests {
     struct Bytes(Arc<[u8]>);
 
     impl FontSource for Bytes {
-        fn load(&self) -> Result<Arc<[u8]>, Error> {
-            Ok(self.0.clone())
+        fn load(&self) -> Result<FontData, Error> {
+            Ok(self.0.clone().into())
         }
     }
 
@@ -599,6 +610,47 @@ mod tests {
         let b = collection.font(deferred).unwrap();
         assert!(a.shares_file(&b));
         assert_eq!(a.fingerprint(), first.fingerprint());
+    }
+
+    /// A file in the program is used where it is by every face of it, loaded at
+    /// once or on first use, with one fingerprint for them all.
+    #[test]
+    fn faces_of_a_static_file_share_it() {
+        // As above: two fonts with no tables.
+        static TTC: [u8; 44] = *b"ttcf\0\x01\0\0\0\0\0\x02\0\0\0\x14\0\0\0\x20\
+            \0\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0";
+
+        #[derive(Debug)]
+        struct InProgram;
+        impl FontSource for InProgram {
+            fn load(&self) -> Result<FontData, Error> {
+                Ok(TTC[..].into())
+            }
+        }
+
+        let mut collection = Collection::new();
+        let faces = collection.add_static(&TTC).unwrap();
+        assert_eq!(faces.len(), 2);
+        let first = collection.font(faces[0]).unwrap();
+        let second = collection.font(faces[1]).unwrap();
+        assert_eq!((first.index(), second.index()), (0, 1));
+        assert!(first.shares_file(&second));
+
+        let probe = Font::from_static(&TTC, 1).unwrap();
+        let deferred = collection.add_deferred(&probe, Arc::new(InProgram), 1);
+        let a = collection.font(deferred).unwrap();
+        assert!(a.shares_file(&collection.font(deferred).unwrap()));
+        for font in [&first, &second, &a] {
+            assert!(core::ptr::eq(font.data(), &TTC[..]));
+        }
+
+        // Equal to the same file from an `Arc`.
+        let copy = Font::from_bytes(Arc::from(&TTC[..]), 0).unwrap();
+        assert_eq!(a.fingerprint(), copy.fingerprint());
+        assert_eq!(
+            collection.add_static(b"not a font").unwrap_err(),
+            Error::NotAFont
+        );
     }
 
     #[test]

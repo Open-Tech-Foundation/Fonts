@@ -22,6 +22,7 @@
 mod bitmap;
 mod collection;
 mod color;
+mod data;
 mod error;
 mod font;
 mod info;
@@ -36,6 +37,7 @@ pub use color::{
     Brush, ColorFormat, ColorPainter, ColorStop, CompositeMode, Extend, FOREGROUND_COLOR, Palette,
     Point, Rect, Rgba, Transform,
 };
+pub use data::FontData;
 pub use error::Error;
 pub use font::Font;
 pub use info::{Axis, Embedding, EmbeddingPermission, FontInfo, OutlineFormat, Style};

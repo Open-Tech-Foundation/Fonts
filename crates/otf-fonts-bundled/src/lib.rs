@@ -28,8 +28,6 @@
 //! }
 //! ```
 
-use std::sync::Arc;
-
 use otf_fonts_core::{Collection, FaceId, Font};
 
 /// One bundled font.
@@ -38,13 +36,16 @@ use otf_fonts_core::{Collection, FaceId, Font};
 pub struct BundledFont {
     /// The family name.
     pub family: &'static str,
-    /// The font file.
+    /// The font file, for [`Font::from_static`].
     pub data: &'static [u8],
 }
 
 /// The bundled fonts: Noto Sans first, then the symbol subsets, in the
 /// order `symbols.txt` takes symbols from them.
-pub const FONTS: [BundledFont; 4] = [
+///
+/// A `static`, so that a program holds each font once, however many of its crates
+/// use this.
+pub static FONTS: [BundledFont; 4] = [
     BundledFont {
         family: "Noto Sans",
         data: include_bytes!("../fonts/NotoSans-Regular.ttf"),
@@ -66,11 +67,12 @@ pub const FONTS: [BundledFont; 4] = [
 /// The SIL Open Font License 1.1, under which the fonts are licensed.
 pub const LICENSE: &str = include_str!("../fonts/OFL.txt");
 
-/// Adds every bundled font to `collection`, after what it already holds.
+/// Adds every bundled font to `collection`, after what it already holds. The
+/// fonts stay where they are in the program; nothing is copied.
 pub fn add_to(collection: &mut Collection) -> Vec<FaceId> {
     FONTS
         .iter()
-        .filter_map(|f| Font::from_bytes(Arc::from(f.data), 0).ok())
+        .filter_map(|f| Font::from_static(f.data, 0).ok())
         .map(|font| collection.add(font))
         .collect()
 }
@@ -82,10 +84,16 @@ mod tests {
     #[test]
     fn every_font_loads_under_its_family() {
         let mut c = Collection::new();
-        assert_eq!(add_to(&mut c).len(), FONTS.len());
+        let faces = add_to(&mut c);
+        assert_eq!(faces.len(), FONTS.len());
+        for (face, bundled) in faces.into_iter().zip(FONTS) {
+            let font = c.font(face).unwrap_or_else(|| panic!("no font"));
+            // The one in the binary, not a copy.
+            assert!(core::ptr::eq(font.data(), bundled.data));
+        }
         for f in FONTS {
             assert!(c.has_family(f.family), "{}", f.family);
-            let font = Font::from_bytes(Arc::from(f.data), 0).unwrap_or_else(|e| panic!("{e}"));
+            let font = Font::from_static(f.data, 0).unwrap_or_else(|e| panic!("{e}"));
             let embedding = font.info().embedding.unwrap_or_else(|| panic!("no OS/2"));
             assert!(embedding.allows_subset_embedding(), "{}", f.family);
         }

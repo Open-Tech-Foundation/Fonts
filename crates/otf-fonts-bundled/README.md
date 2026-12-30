@@ -36,6 +36,10 @@ otf_fonts_bundled::add_to(&mut fonts);
 let check = fonts.match_char(&Query::family("Noto Sans"), '✓');
 ```
 
+The fonts are never copied to the heap: the system loads what is used of them
+from the binary, once for all processes of the program. To use one yourself,
+pass its `data` in `FONTS` to `Font::from_static`.
+
 ## What it covers
 
 | Covered | From |

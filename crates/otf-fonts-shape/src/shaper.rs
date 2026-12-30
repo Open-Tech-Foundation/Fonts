@@ -48,7 +48,7 @@ impl Shaper {
                 value,
             }));
         }
-        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(SharedBytes(font.data().clone()));
+        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(FileOf(font.clone()));
         let default = model::Font::new(model::Blob::from(data), font.index())
             .ok_or(Error::Font(otf_fonts_core::Error::NotAFont))?;
         let model = if variations.settings().is_empty() {
@@ -276,12 +276,12 @@ impl fmt::Debug for Shaper {
     }
 }
 
-/// `Arc<[u8]>` as the `AsRef<[u8]>` read-fonts' `Blob` shares without copying.
-struct SharedBytes(Arc<[u8]>);
+/// A font's file as the `AsRef<[u8]>` read-fonts' `Blob` shares without copying.
+struct FileOf(Font);
 
-impl AsRef<[u8]> for SharedBytes {
+impl AsRef<[u8]> for FileOf {
     fn as_ref(&self) -> &[u8] {
-        &self.0
+        self.0.data()
     }
 }
 

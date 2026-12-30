@@ -1709,3 +1709,32 @@ stacks, so it could not be stored beside them without `unsafe`.
 text and stacks for nothing, and every caller's code would change; a second type,
 which doubles the API and its documentation; and taking `Arc`s in `Style` and
 `Span`, which would make each caller of `layout` have them.
+
+## D45: Fonts in the program (`Font::from_static`)
+A browser compiles its fonts into its binary, so that pages look the same on every
+machine, and runs a process for each tab. The system loads such data when it is
+touched, and has it in memory once for all of them. `Font::from_bytes` needs an
+`Arc<[u8]>`, so each process copied the fonts to its heap: 160 MB for 20 tabs and
+8 MB of fonts.
+- **API.** `Font::from_static` and `Collection::add_static` take a `&'static [u8]`.
+  `from_bytes` and `add_data` are as before. Inside, a file is a `FontData`: a
+  static slice or an `Arc<[u8]>`. No unsafe code.
+- **`Font::data` gives `&[u8]`** (breaking), as there may be no `Arc` to give. It was
+  also used to tell whether two fonts share a file, for which
+  `std::ptr::eq(a.data(), b.data())` does the same. A `Shaper` keeps a clone of the
+  font for read-fonts, in place of one of the `Arc`.
+- **`FontSource::load` gives a `FontData`** (breaking), so that a deferred face can
+  be in the program too.
+- **The fingerprint (D37)** is the same for the same bytes, and still computed once
+  for a file, on first use. It reads the whole file, so it also loads all of it
+  into memory, though still once for all processes.
+- **`otf_fonts_bundled::FONTS` is a `static`** (breaking in constants only). The
+  compiler may copy what a `const` refers to into each crate that uses it: a small
+  program had Noto Sans in it twice in a release build and four times in a debug
+  one. For the same reason, keep the result of `include_bytes!` in a `static`.
+- **Tests** compare addresses, and measure the largest allocation from loading to
+  shaping (`alloc-check`), which would show a copy anywhere on the way.
+
+*Rejected:* `from_bytes` with `impl Into<FontData>`, as `vec.into()`, which most
+callers write, would no longer say into what; and an `Arc` of the static slice
+behind `data()`, `&Arc<&'static [u8]>` being another type.

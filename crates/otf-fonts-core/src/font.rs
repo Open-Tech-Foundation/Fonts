@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use read_fonts::{FileRef, ReadError};
 use skrifa::{FontRef, MetadataProvider};
 
-use crate::{Error, FontInfo, GlyphId, Instance, Metrics, Variations};
+use crate::{Error, FontData, FontInfo, GlyphId, Instance, Metrics, Variations};
 
 /// One font from a font file, ready to inspect.
 ///
@@ -22,7 +22,7 @@ pub struct Font {
 /// A font file's bytes and what is computed once from them, shared by
 /// every [`Font`] made from the file.
 struct File {
-    data: Arc<[u8]>,
+    data: FontData,
     fingerprint: OnceLock<u64>,
 }
 
@@ -36,7 +36,33 @@ impl Font {
     /// answers what it can: a missing or damaged table shows up as absent
     /// data, or as an error from the call that needs it ([`Font::metrics`]
     /// needs `head`).
+    ///
+    /// For a font compiled into the program, use
+    /// [`from_static`](Self::from_static), which needs no copy of it.
     pub fn from_bytes(data: Arc<[u8]>, index: u32) -> Result<Self, Error> {
+        Self::from_data(data.into(), index)
+    }
+
+    /// [`from_bytes`](Self::from_bytes) for a file that is part of the program,
+    /// as from `include_bytes!`. It is read where it is and never copied, so
+    /// all processes of the program share one copy in memory, of which the
+    /// system loads only what is used.
+    ///
+    /// ```no_run
+    /// use otf_fonts_core::Font;
+    ///
+    /// # /*
+    /// static NOTO_SANS: &[u8] = include_bytes!("NotoSans-Regular.ttf");
+    /// # */
+    /// # static NOTO_SANS: &[u8] = &[];
+    /// let font = Font::from_static(NOTO_SANS, 0)?;
+    /// # Ok::<(), otf_fonts_core::Error>(())
+    /// ```
+    pub fn from_static(data: &'static [u8], index: u32) -> Result<Self, Error> {
+        Self::from_data(data.into(), index)
+    }
+
+    pub(crate) fn from_data(data: FontData, index: u32) -> Result<Self, Error> {
         let file = Arc::new(File {
             data,
             fingerprint: OnceLock::new(),
@@ -79,7 +105,12 @@ impl Font {
     }
 
     /// The whole file this font came from.
-    pub fn data(&self) -> &Arc<[u8]> {
+    ///
+    /// Clones, and the fonts of one file in a
+    /// [`Collection`](crate::Collection), have the same bytes, not equal ones:
+    /// `core::ptr::eq(a.data(), b.data())` tells whether two fonts share a file
+    /// without reading it. To keep the bytes, keep a clone of the font.
+    pub fn data(&self) -> &[u8] {
         &self.file.data
     }
 
@@ -228,6 +259,24 @@ mod tests {
             font.sibling(1).unwrap_err(),
             Error::InvalidIndex { index: 1, count: 1 }
         );
+    }
+
+    #[test]
+    fn a_static_font_is_as_lazy_and_shared() {
+        static EMPTY: [u8; 12] = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let font = Font::from_static(&EMPTY, 0).unwrap();
+        assert_eq!(font.file.fingerprint.get(), None);
+        let sibling = font.sibling(0).unwrap();
+        assert_eq!(font.clone().fingerprint(), 0x23ae_4ee1_fbe6_228a);
+        assert_eq!(sibling.file.fingerprint.get(), Some(&0x23ae_4ee1_fbe6_228a));
+        assert!(core::ptr::eq(sibling.data(), &EMPTY[..]));
+        // The same errors as from an `Arc`.
+        assert_eq!(
+            Font::from_static(&EMPTY, 1).unwrap_err(),
+            Error::InvalidIndex { index: 1, count: 1 }
+        );
+        assert_eq!(Font::from_static(b"", 0).unwrap_err(), Error::NotAFont);
+        assert_eq!(Font::from_static(b"%PDF", 0).unwrap_err(), Error::NotAFont);
     }
 
     #[test]
