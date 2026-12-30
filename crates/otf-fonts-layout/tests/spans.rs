@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_layout::{
-    Align, Atom, Error, Layout, LayoutOptions, LineHeight, Span, SpanProblem, Style, layout,
-    layout_spans,
+    Align, Atom, Error, Layout, LayoutOptions, LineHeight, Span, SpanProblem, Style, WhiteSpace,
+    layout, layout_spans,
 };
 use otf_fonts_shape::{Feature, Shaper};
 
@@ -953,4 +953,47 @@ fn invalid_spans_are_errors() {
         layout_spans("ab", &style, &[Span::text(0..2, style)], &[], &short),
         Err(Error::Shape(otf_fonts_shape::Error::TooLong { .. }))
     ));
+}
+
+/// Styles close by share what they have in common, and no more.
+#[test]
+fn each_style_has_its_own_tabs_and_metrics() {
+    let (one, other) = (stack(), stack_at(Some(800.0)));
+    let features = [Feature::new(Tag::new(b"liga"), 0)];
+    let styles: Vec<Style<'_>> = [(&one, 16.0), (&other, 16.0), (&one, 20.0), (&one, 11.0)]
+        .into_iter()
+        .flat_map(|(stack, size)| {
+            let plain = Style::new(stack, size);
+            [
+                plain,
+                plain.letter_spacing(1.5),
+                plain.features(&features),
+                plain.language("ta"),
+            ]
+        })
+        .collect();
+    // Side by side in twos, then all of them, twice.
+    let order = (0..styles.len()).flat_map(|i| [i, (i + 1) % 16, i, (i + 1) % 16]);
+    let order: Vec<usize> = order.chain(0..16).chain(0..16).collect();
+    let part = "\tfi அ\n";
+    let text = part.repeat(order.len());
+    let spans: Vec<Span<'_>> = order
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| Span::text(i * part.len()..(i + 1) * part.len(), styles[s]))
+        .collect();
+    let options = LayoutOptions::new(16.0).white_space(WhiteSpace::Pre);
+    let base = Style::new(&one, 16.0);
+    let laid = layout_spans(&text, &base, &spans, &[], &options).unwrap();
+    for (line, &s) in laid.lines.iter().zip(&order) {
+        let own = [Span::text(0..part.len(), styles[s])];
+        let alone = layout_spans(part, &base, &own, &[], &options).unwrap();
+        let alone = &alone.lines[0];
+        let glyphs = |line: &otf_fonts_layout::Line| -> Vec<(u32, f32, f32)> {
+            let glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
+            glyphs.map(|g| (g.id.0, g.x, g.advance)).collect()
+        };
+        assert_eq!(glyphs(line), glyphs(alone), "style {s}");
+        assert_eq!((line.ascent, line.height), (alone.ascent, alone.height));
+    }
 }

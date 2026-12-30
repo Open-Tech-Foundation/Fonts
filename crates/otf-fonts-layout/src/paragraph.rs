@@ -18,7 +18,7 @@ use crate::layout::{
     Fonts, Layout, Line, LineRun, Plan, RunKind, align_line, letter_space, place_line,
     spaced_advances, word_space,
 };
-use crate::spans::{self, OBJECT_REPLACEMENT, Prepared, Span, Style};
+use crate::spans::{self, Atom, OBJECT_REPLACEMENT, Prepared, Span, Style};
 use crate::trailing::{Inserted, Trailing};
 use crate::work::Work;
 use crate::wrapping::{Wrapping, Wrappings};
@@ -84,6 +84,7 @@ pub struct Paragraph<'a> {
     fonts: Fonts,
     /// Every paragraph of the text, in order.
     parts: Vec<Part>,
+    measure: Measure,
     wrapping: Wrappings,
     trailing: Trailing,
     inserted: Inserted,
@@ -97,7 +98,8 @@ struct Part {
     range: Range<usize>,
     direction: Direction,
     shaped: ShapedParagraph,
-    measure: Measure,
+    /// Where its widths start in [`Paragraph::measure`].
+    measure: usize,
 }
 
 /// Where and how to lay out one line of a [`Paragraph`].
@@ -230,24 +232,24 @@ impl<'a> Paragraph<'a> {
             &inserted,
         )?;
         let mut prep = Prepared::new(base, spans.to_vec(), &boxes, options);
-        let (mut parts, joined) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
-        if !joined.is_empty() {
+        let mut shaped = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
+        if !shaped.joined.is_empty() {
             // A box starts or ends inside a ligature: shape that apart, so
             // that each box holds exactly its own glyphs.
             work.spend(text.len())?;
-            boxes.stop_shaping_at(&joined);
+            boxes.stop_shaping_at(&shaped.joined);
             prep = Prepared::new(base, prep.spans, &boxes, options);
-            let again;
-            (parts, again) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
-            if !again.is_empty() {
+            shaped = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
+            if !shaped.joined.is_empty() {
                 // Shaping apart joined others; no box is shaped across then.
                 work.spend(text.len())?;
                 let all = boxes.apart.clone();
                 boxes.stop_shaping_at(&all);
                 prep = Prepared::new(base, prep.spans, &boxes, options);
-                (parts, _) = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
+                shaped = shape_parts(&prep, &boxes, text, &bidi, &wrapping)?;
             }
         }
+        let Shaped { parts, measure, .. } = shaped;
         let mut breaks = opportunities(text, &prep, &wrapping);
         // Bidi ends paragraphs at a few control characters that UAX #14 does
         // not break after.
@@ -282,12 +284,13 @@ impl<'a> Paragraph<'a> {
         breaks.retain(|b| b.mandatory || wrapping.wraps_at(text, b.pos, &prep, &boxes));
         Ok(Self {
             text,
-            fonts: Fonts::new(&prep, options.tab_size)?,
+            fonts: Fonts::new(text, &prep, options.tab_size)?,
             options: options.clone(),
             bidi,
             boxes,
             prep,
             parts,
+            measure,
             trailing: Trailing::new(text, |pos| wrapping.at(pos).white_space, &inserted),
             inserted,
             wrapping,
@@ -816,7 +819,10 @@ impl<'a> Paragraph<'a> {
     /// widths of the text in the whole paragraph.
     fn measure(&self, part: &Part, line: &Range<usize>, shown: Range<usize>) -> f32 {
         let edges = self.boxes.width_on(line);
-        (part.measure.width(shown.start..shown.end.max(shown.start)) + edges) as f32
+        (self
+            .measure
+            .width(part, shown.start..shown.end.max(shown.start))
+            + edges) as f32
     }
 
     /// The line `at..end` cut before its end, with the ellipsis.
@@ -1172,7 +1178,7 @@ impl<'a> Paragraph<'a> {
         let shaped = shape_text(
             base.style.stack,
             mark,
-            &base.shape.clone().direction(direction),
+            &base.shape.as_ref().clone().direction(direction),
         )?;
         let run = |r: GlyphRun| {
             let mut glyphs = r.glyphs;
@@ -1380,21 +1386,10 @@ fn styled_runs(
     }
 
     // Atoms, at the level bidi gives their place in the line.
-    let first_span = prep.span_at(range.start);
-    let atoms: Vec<(usize, &Span<'_>)> = prep
-        .spans
-        .iter()
-        .enumerate()
-        .skip(first_span)
-        .take_while(|(_, s)| s.range.start < range.end)
-        .filter(|(_, s)| s.range.start >= range.start && s.as_atom().is_some())
-        .collect();
-    if !atoms.is_empty() {
+    let mut atoms = atoms_in(prep, &range).peekable();
+    if atoms.peek().is_some() {
         let levels = bidi.line_levels(text, range.clone());
-        for (index, span) in atoms {
-            let Some(atom) = span.as_atom() else {
-                continue;
-            };
+        for (index, span, atom) in atoms {
             out.push(LineRun {
                 kind: RunKind::Atom,
                 span: Some(index),
@@ -1419,6 +1414,26 @@ fn styled_runs(
         out.sort_by_key(|r| r.range.start);
     }
     out
+}
+
+/// The objects in `range`, each with its span and the index of that.
+fn atoms_in<'p>(
+    prep: &'p Prepared<'_>,
+    range: &Range<usize>,
+) -> impl Iterator<Item = (usize, &'p Span<'p>, &'p Atom)> {
+    let Range { start, end } = *range;
+    let spans = prep.spans.iter().enumerate().skip(prep.span_at(start));
+    spans
+        .take_while(move |(_, s)| s.range.start < end)
+        .filter(move |(_, s)| s.range.start >= start)
+        .filter_map(|(i, s)| Some((i, s, s.as_atom()?)))
+}
+
+/// The span that all of `run` is in, if no box starts or ends inside it either.
+fn whole_in(prep: &Prepared<'_>, boxes: &Boxes, run: &Range<usize>) -> Option<usize> {
+    let span = prep.span_at(run.start);
+    let one_span = span == prep.span_at(run.end.saturating_sub(1));
+    (one_span && boxes.cuts_in(run).is_empty()).then_some(span)
 }
 
 /// Splits a shaped run of `group` at the ends of spans and boxes, by each
@@ -1450,12 +1465,11 @@ fn split_run(
             glyphs,
         }
     };
-    let cuts = boxes.cuts_in(&run.range);
-    let one_span = prep.span_at(run.range.start) == prep.span_at(run.range.end.saturating_sub(1));
-    if one_span && cuts.is_empty() {
+    if whole_in(prep, boxes, &run.range).is_some() {
         out.push(make(run.range.clone(), run.glyphs));
         return;
     }
+    let cuts = boxes.cuts_in(&run.range);
     // Consecutive glyphs of one span and box (clusters are monotonic in a
     // run), each with its smallest cluster.
     let mut pieces: Vec<((usize, usize), u32, Vec<Glyph>)> = Vec::new();
@@ -1483,18 +1497,20 @@ fn split_run(
     }
 }
 
-/// Advance widths of a paragraph shaped as one line, summed by cluster, so
+/// Advance widths of paragraphs each shaped as one line, summed by cluster, so
 /// the width of any range is a subtraction.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Measure {
-    start: usize,
-    /// `prefix[i]`: advances of glyphs whose cluster is before byte
-    /// `start + i`. The sums are `f64` so that those far into a long text
-    /// keep their precision.
+    /// For each paragraph, from its [`Part::measure`] on: the advances of
+    /// glyphs whose cluster is before its first byte, its second, and so on to
+    /// past its end. The sums are `f64` so that those far into a long text keep
+    /// their precision.
     prefix: Vec<f64>,
 }
 
 impl Measure {
+    /// Adds the paragraph `para`, shaped as `shaped`, and gives where it is.
+    ///
     /// A tab is as wide as where it is on its line makes it. Where tabs take up
     /// room at the end of a line they have no width here, so that the line as
     /// it is set decides what fits.
@@ -1502,65 +1518,83 @@ impl Measure {
     /// Adds to `joined` the places where a box starts or ends inside a
     /// cluster that shapes across it.
     #[allow(clippy::too_many_arguments)]
-    fn new(
+    fn add(
+        &mut self,
         prep: &Prepared<'_>,
         boxes: &Boxes,
         text: &str,
-        para: Range<usize>,
-        bidi: &BidiParagraphs,
+        para: &Range<usize>,
         shaped: &ShapedParagraph,
         wrapping: &Wrappings,
         joined: &mut Vec<usize>,
-    ) -> Self {
+    ) -> usize {
         let keeps_tab = |at: usize| {
             use WhiteSpace::{BreakSpaces, Pre, PreWrap};
             text.as_bytes().get(at) == Some(&b'\t')
                 && matches!(wrapping.at(at).white_space, Pre | PreWrap | BreakSpaces)
         };
-        let mut by_byte = vec![0.0f64; para.len() + 1];
-        let shaped = shaped.shaped().runs.clone();
-        let runs = styled_runs(prep, boxes, text, para.clone(), bidi, shaped);
-        let cuts = boxes.apart_in(&para);
-        if !cuts.is_empty() {
-            let mut clusters: Vec<usize> = runs
-                .iter()
-                .flat_map(|r| &r.glyphs)
-                .map(|g| g.cluster as usize)
-                .collect();
-            clusters.sort_unstable();
-            joined.extend(
-                cuts.iter()
-                    .filter(|&&c| !boxes.is_unshaped(c) && clusters.binary_search(&c).is_err()),
-            );
-        }
-        for glyph in runs.iter().flat_map(|r| &r.glyphs) {
-            let at = glyph.cluster as usize;
+        let first = self.prefix.len();
+        self.prefix.resize(first + para.len() + 2, 0.0);
+        // The sum up to a byte is without its own cluster.
+        let sums = self.prefix.get_mut(first + 1..).unwrap_or_default();
+        let mut add = |at: usize, advance: f32| {
             if keeps_tab(at) {
+                return;
+            }
+            if let Some(slot) = sums.get_mut(at.saturating_sub(para.start)) {
+                *slot += f64::from(advance);
+            }
+        };
+        let runs = &shaped.shaped().runs;
+        for run in runs {
+            let Some(id) = prep.group_index_at(run.range.start) else {
+                continue;
+            };
+            if let Some(span) = whole_in(prep, boxes, &run.range) {
+                let style = prep.spans.get(span).and_then(Span::style);
+                let spacing = style.map_or((0.0, 0.0), |s| (s.letter_spacing, s.word_spacing));
+                spaced_advances(text, &run.glyphs, spacing).for_each(|(at, a)| add(at, a));
                 continue;
             }
-            let i = at.saturating_sub(para.start);
-            if let Some(slot) = by_byte.get_mut(i) {
-                *slot += f64::from(glyph.x_advance);
+            let mut pieces = Vec::new();
+            split_run(prep, boxes, text, id, run.clone(), &mut pieces);
+            for g in pieces.iter().flat_map(|r| &r.glyphs) {
+                add(g.cluster as usize, g.x_advance);
             }
         }
-        let mut prefix = Vec::with_capacity(by_byte.len() + 1);
+        for (_, span, atom) in atoms_in(prep, para) {
+            add(span.range.start, atom.width);
+        }
+
+        let mut crossed = boxes.apart_in(para).iter().copied();
+        let mut crossed = crossed
+            .by_ref()
+            .filter(|&c| !boxes.is_unshaped(c))
+            .peekable();
+        if crossed.peek().is_some() {
+            let glyphs = runs.iter().flat_map(|r| &r.glyphs);
+            let mut clusters: Vec<usize> = glyphs
+                .map(|g| g.cluster as usize)
+                .chain(atoms_in(prep, para).map(|(_, span, _)| span.range.start))
+                .collect();
+            clusters.sort_unstable();
+            joined.extend(crossed.filter(|c| clusters.binary_search(c).is_err()));
+        }
+
         let mut sum = 0.0;
-        prefix.push(0.0);
-        for w in by_byte {
-            sum += w;
-            prefix.push(sum);
+        for slot in sums {
+            sum += *slot;
+            *slot = sum;
         }
-        Self {
-            start: para.start,
-            prefix,
-        }
+        first
     }
 
-    /// The width of the glyphs of `range`.
-    fn width(&self, range: Range<usize>) -> f64 {
+    /// The width of the glyphs of `range`, in `part`.
+    fn width(&self, part: &Part, range: Range<usize>) -> f64 {
+        let sums = self.prefix.get(part.measure..).unwrap_or_default();
+        let sums = sums.get(..part.range.len() + 2).unwrap_or_default();
         let at = |i: usize| {
-            self.prefix
-                .get(i.saturating_sub(self.start))
+            sums.get(i.saturating_sub(part.range.start))
                 .copied()
                 .unwrap_or(0.0)
         };
@@ -1568,37 +1602,40 @@ impl Measure {
     }
 }
 
-/// Shapes and measures every paragraph, and lists the places where a box
-/// starts or ends inside a cluster of glyphs that text shapes across.
+/// Paragraphs shaped and measured.
+struct Shaped {
+    parts: Vec<Part>,
+    measure: Measure,
+    /// The places where a box starts or ends inside a cluster of glyphs that
+    /// text shapes across.
+    joined: Vec<usize>,
+}
+
+/// Shapes and measures every paragraph.
 fn shape_parts(
     prep: &Prepared<'_>,
     boxes: &Boxes,
     text: &str,
     bidi: &BidiParagraphs,
     wrapping: &Wrappings,
-) -> Result<(Vec<Part>, Vec<usize>), Error> {
+) -> Result<Shaped, Error> {
     let mut joined = Vec::new();
-    let mut parts = Vec::new();
-    for (range, direction) in bidi.paragraphs() {
-        let shaped = ShapedParagraph::new(text, range.clone(), bidi, &segments(prep, &range))?;
-        let measure = Measure::new(
-            prep,
-            boxes,
-            text,
-            range.clone(),
-            bidi,
-            &shaped,
-            wrapping,
-            &mut joined,
-        );
-        parts.push(Part {
+    let mut measure = Measure::default();
+    let all = ShapedParagraph::all(text, bidi, &segments(prep, &(0..text.len())))?;
+    let parts = bidi
+        .paragraphs()
+        .zip(all)
+        .map(|((range, direction), shaped)| Part {
+            measure: measure.add(prep, boxes, text, &range, &shaped, wrapping, &mut joined),
             range,
             direction,
             shaped,
-            measure,
         });
-    }
-    Ok((parts, joined))
+    Ok(Shaped {
+        parts: parts.collect(),
+        measure,
+        joined,
+    })
 }
 
 #[cfg(test)]

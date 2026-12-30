@@ -2,6 +2,7 @@
 
 use core::fmt;
 use core::ops::Range;
+use std::sync::Arc;
 
 use otf_fonts_core::Tag;
 use otf_fonts_shape::{Feature, ShapeOptions, Shaper};
@@ -402,7 +403,8 @@ impl fmt::Display for SpanProblem {
 pub(crate) struct Group<'a> {
     pub style: Style<'a>,
     /// Shaping options from the style and the layout options.
-    pub shape: ShapeOptions,
+    /// Groups close by with the same share them.
+    pub shape: Arc<ShapeOptions>,
     /// The byte range of the text.
     pub range: Range<usize>,
     /// Its language breaks lines by the Chinese and Japanese rules.
@@ -423,6 +425,10 @@ pub(crate) struct Prepared<'a> {
     /// As [`LayoutOptions::whole_pixels`].
     pub whole_pixels: bool,
 }
+
+/// How many groups back something that groups share is looked for: enough for
+/// text that goes back and forth between a few styles.
+pub(crate) const NEAR: usize = 4;
 
 /// The ligatures CSS turns off when letter spacing is not zero.
 const OPTIONAL_LIGATURES: [Tag; 4] = [
@@ -467,9 +473,20 @@ impl<'a> Prepared<'a> {
                 {
                     last.range.end = end;
                 } else {
+                    let near = groups.iter().rev().take(NEAR);
+                    let alike = near.map(|g| (&g.style, &g.shape)).find(|(s, shape)| {
+                        s.size == style.size
+                            && s.features == style.features
+                            && (s.letter_spacing == 0.0) == (style.letter_spacing == 0.0)
+                            && shape.language.as_deref() == language
+                    });
+                    let shape = match alike {
+                        Some((_, shape)) => shape.clone(),
+                        None => Arc::new(shape_options(style, language, options)),
+                    };
                     groups.push(Group {
                         style: *style,
-                        shape: shape_options(style, language, options),
+                        shape,
                         range: start..end,
                         cj_breaks: is_chinese_or_japanese(language),
                     });
@@ -485,7 +502,7 @@ impl<'a> Prepared<'a> {
             span_group,
             base: Group {
                 style: *base,
-                shape: shape_options(base, paragraph, options),
+                shape: Arc::new(shape_options(base, paragraph, options)),
                 range: 0..0,
                 cj_breaks: is_chinese_or_japanese(paragraph),
             },

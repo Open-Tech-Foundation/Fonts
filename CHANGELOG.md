@@ -12,12 +12,19 @@ versioning: [SemVer](https://semver.org/).
 - **otf-fonts-shape:** `ShapedParagraph::piece` gives the glyphs of a short line
   without splitting it into runs or copying them, to measure many. `ShapedPieces`
   keeps those that had to be shaped again.
+- **otf-fonts-shape:** `ShapedParagraph::all` shapes every paragraph of a text,
+  faster than one by one where they are short.
 
 ### Changed
 - **otf-fonts-layout:** `Paragraph::min_content_width` is several times faster, and
   so is `max_content_width` for text of one run a line. They measure most lines
   from the glyphs of the paragraph, and place only the others. The widths are the
   same to the last bit.
+- **otf-fonts-layout:** `Paragraph::new`, `layout` and `layout_spans` are faster for
+  text with many hard breaks or inline boxes. Setting up a font and its options,
+  shaping a space for tab stops and measuring took a fixed time for each paragraph
+  and each piece of text between boxes; now these share it, and very short runs
+  that are there again are shaped once.
 
 ## [0.11.0] - 2026-12-29
 

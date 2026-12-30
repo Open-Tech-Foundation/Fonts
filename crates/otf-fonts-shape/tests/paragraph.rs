@@ -6,8 +6,8 @@ use std::ops::Range;
 
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_shape::{
-    BidiParagraphs, Segment, ShapeOptions, ShapedParagraph, ShapedPieces, ShapedText, Shaper,
-    shape_segments,
+    BidiParagraphs, Error, Segment, ShapeOptions, ShapedParagraph, ShapedPieces, ShapedText,
+    Shaper, shape_segments,
 };
 
 fn load(path: &str) -> Shaper {
@@ -111,6 +111,56 @@ fn every_cut_shapes_as_if_whole() {
         features.language = Some("ur".to_owned());
         check(text, &[], &stack(), &features);
     }
+}
+
+/// Shaped together, paragraphs are as each on its own, whatever the ones
+/// before left: other fonts, options, scripts, and runs of the same letters.
+#[test]
+fn paragraphs_shaped_together_are_as_each_alone() {
+    let (stack, kerning) = (stack(), kerning());
+    let sizes = [16.0, 9.0, 12.5, 30.0, 11.0, 16.0];
+    let options = sizes.map(ShapeOptions::new);
+    let mut text = TEXTS.join("\n");
+    // Short runs, some of them again next to other text, and blank lines.
+    text.push_str("\n\n\n}\n}\nأ\nأأ\n1\nא 1\na 1\n\n");
+    let bidi = BidiParagraphs::new(&text, None);
+    let whole = |i: usize| match i % 3 {
+        0 => &kerning,
+        _ => &stack,
+    };
+    for step in [3, 7, 40, 1000] {
+        let mut cuts: Vec<usize> = (0..text.len())
+            .step_by(step)
+            .filter(|&i| text.is_char_boundary(i))
+            .collect();
+        cuts.push(text.len());
+        let segments: Vec<Segment<'_>> = cuts
+            .windows(2)
+            .enumerate()
+            // Some text is in none, as inline objects are.
+            .filter(|(i, _)| step == 1000 || i % 11 != 10)
+            .map(|(i, at)| Segment::new(at[0]..at[1], whole(i), &options[i % 6]))
+            .collect();
+        let all = ShapedParagraph::all(&text, &bidi, &segments).unwrap();
+        assert_eq!(all.len(), bidi.paragraphs().count());
+        for ((para, _), got) in bidi.paragraphs().zip(&all) {
+            let own: Vec<Segment<'_>> = segments
+                .iter()
+                .map(|s| {
+                    let cut = s.range.start.max(para.start)..s.range.end.min(para.end);
+                    Segment::new(cut, s.stack, s.options)
+                })
+                .filter(|s| s.range.start < s.range.end)
+                .collect();
+            let want = shape_segments(&text, para.clone(), &bidi, &own).unwrap();
+            assert_eq!(got.shaped(), &want, "{:?}", &text[para]);
+        }
+    }
+    let none = ShapedParagraph::all("", &BidiParagraphs::new("", None), &[]);
+    assert!(none.unwrap().is_empty());
+    let no_fonts = [Segment::new(0..text.len(), &[], &options[0])];
+    let error = ShapedParagraph::all(&text, &bidi, &no_fonts).unwrap_err();
+    assert!(matches!(error, Error::NoFonts));
 }
 
 #[test]

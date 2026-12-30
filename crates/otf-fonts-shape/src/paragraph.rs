@@ -1,6 +1,5 @@
 //! Lines of a paragraph that is shaped once (D40).
 
-use core::marker::PhantomData;
 use core::ops::Range;
 use std::collections::HashMap;
 
@@ -8,7 +7,7 @@ use otf_fonts_core::Tag;
 
 use crate::bidi::BidiParagraphs;
 use crate::itemize::Item;
-use crate::shaper::context;
+use crate::shaper::{Runs, context};
 use crate::text::itemize_segments;
 use crate::unicode::{is_neutral_script, script, script_tag};
 use crate::{Direction, Error, Glyph, Segment, ShapeOptions, ShapedText, Shaper};
@@ -40,9 +39,50 @@ impl ShapedParagraph {
         bidi: &BidiParagraphs,
         segments: &[Segment<'_>],
     ) -> Result<Self, Error> {
-        let shape = |item: &Item, shaper: &Shaper, options: &ShapeOptions| {
-            shape_item(text, item, shaper, options)
-        };
+        Self::with(text, paragraph, bidi, segments, &mut ShapedPieces::new())
+    }
+
+    /// Shapes every paragraph of `bidi`, in order, as [`new`](Self::new) does
+    /// each. For many short ones this is faster, as they share what it takes to
+    /// set up a font.
+    ///
+    /// `segments` are those of the whole text. One can go on over the end of a
+    /// paragraph; no text shapes across it.
+    pub fn all(
+        text: &str,
+        bidi: &BidiParagraphs,
+        segments: &[Segment<'_>],
+    ) -> Result<Vec<Self>, Error> {
+        let mut shared = ShapedPieces::new();
+        let mut rest = segments;
+        let mut own: Vec<Segment<'_>> = Vec::new();
+        let paragraphs = bidi.paragraphs().map(|(range, _)| {
+            let ended = rest.iter().take_while(|s| s.range.end <= range.start);
+            rest = rest.get(ended.count()..).unwrap_or_default();
+            let on = rest.iter().take_while(|s| s.range.start < range.end);
+            own.clear();
+            own.extend(on.map(|s| {
+                let cut = s.range.start.max(range.start)..s.range.end.min(range.end);
+                Segment::new(cut, s.stack, s.options)
+            }));
+            Self::with(text, range, bidi, &own, &mut shared)
+        });
+        paragraphs.collect()
+    }
+
+    /// [`new`](Self::new) with what other paragraphs left in `shared`.
+    fn with<'a>(
+        text: &str,
+        paragraph: Range<usize>,
+        bidi: &BidiParagraphs,
+        segments: &[Segment<'a>],
+        shared: &mut ShapedPieces<'a>,
+    ) -> Result<Self, Error> {
+        let shape =
+            |item: &Item, shaper: &'a Shaper, options: &'a ShapeOptions| match item.range.len() {
+                0..=SHORT_RUN => Ok(shared.shape(text, item, shaper, options)?.to_vec()),
+                _ => shape_item(text, item, shaper, options, &mut shared.runs),
+            };
         let (shaped, inside) = itemize_segments(text, paragraph, bidi, segments, shape)?;
         let clear = shaped
             .runs
@@ -97,12 +137,13 @@ impl ShapedParagraph {
         segments: &[Segment<'_>],
         again: &mut usize,
     ) -> Result<ShapedText, Error> {
+        let mut shared = Runs::default();
         let (shaped, _) = itemize_segments(text, line, bidi, segments, |item, shaper, options| {
             if let Some(glyphs) = self.reuse(item) {
                 return Ok(glyphs);
             }
             *again += item.range.len();
-            shape_item(text, item, shaper, options)
+            shape_item(text, item, shaper, options, &mut shared)
         })?;
         Ok(shaped)
     }
@@ -224,21 +265,25 @@ fn script_alone(part: &str, script_of_run: Tag) -> Option<Tag> {
 /// each is shaped once: a paragraph has the same letters many times. Use one
 /// with many paragraphs and segments, as long as the segments' stacks and
 /// options are borrowed.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct ShapedPieces<'a> {
-    /// With clusters from the start of the piece.
+    /// With clusters from the start of the piece. The fonts and the options in
+    /// keys are told apart by address, as they stay borrowed.
     known: HashMap<Vec<u8>, Vec<Glyph>>,
     /// The key and the glyphs of the last piece.
     key: Vec<u8>,
     glyphs: Vec<Glyph>,
-    /// The fonts and the options in keys are told apart by address.
-    borrowed: PhantomData<&'a [Shaper]>,
+    runs: Runs<'a>,
 }
 
 /// The longest piece that is kept, in bytes, and how many are. Longer ones and
 /// those after that are unlikely to be there again.
 const PIECE_LEN: usize = 32;
 const PIECES: usize = 4096;
+
+/// The longest run, in bytes, that is looked for among those shaped before: a
+/// blank line, a bracket or a letter is there again more often than a word.
+const SHORT_RUN: usize = 4;
 
 /// Scripts whose text shapes the same whatever is around it. In others, such as
 /// Arabic, letters join those around them.
@@ -248,6 +293,13 @@ const APART: [Tag; 4] = [
     Tag::new(b"Cyrl"),
     Tag::new(b"Zyyy"),
 ];
+
+impl core::fmt::Debug for ShapedPieces<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut s = f.debug_struct("ShapedPieces");
+        s.field("known", &self.known.len()).finish_non_exhaustive()
+    }
+}
 
 impl<'a> ShapedPieces<'a> {
     /// None yet.
@@ -264,7 +316,7 @@ impl<'a> ShapedPieces<'a> {
     ) -> Result<&[Glyph], Error> {
         let Range { start, end } = item.range;
         if item.range.len() > PIECE_LEN {
-            self.glyphs = shape_item(text, item, shaper, options)?;
+            self.glyphs = shape_item(text, item, shaper, options, &mut self.runs)?;
             return Ok(&self.glyphs);
         }
         let (before, after) = match APART.contains(&item.script) {
@@ -298,7 +350,7 @@ impl<'a> ShapedPieces<'a> {
             }));
             return Ok(&self.glyphs);
         }
-        self.glyphs = shape_item(text, item, shaper, options)?;
+        self.glyphs = shape_item(text, item, shaper, options, &mut self.runs)?;
         if self.known.len() < PIECES {
             let glyphs = self.glyphs.iter().map(|g| Glyph {
                 cluster: g.cluster - offset,
@@ -366,13 +418,15 @@ fn is_rtl(level: u8) -> bool {
 }
 
 /// Shapes `item`, with the text around it as context.
-pub(crate) fn shape_item(
+pub(crate) fn shape_item<'a>(
     text: &str,
     item: &Item,
-    shaper: &Shaper,
-    options: &ShapeOptions,
+    shaper: &'a Shaper,
+    options: &'a ShapeOptions,
+    shared: &mut Runs<'a>,
 ) -> Result<Vec<Glyph>, Error> {
-    shaper.shape_range(
+    shared.shape(
+        shaper,
         text,
         item.range.clone(),
         Some(Direction::from_level(item.level)),
