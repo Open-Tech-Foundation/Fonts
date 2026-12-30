@@ -112,13 +112,12 @@ impl Shaper {
         options: &ShapeOptions,
     ) -> Result<Vec<Glyph>, Error> {
         let run = text.get(range.clone()).ok_or(Error::InvalidRange)?;
-        let before = text.get(..range.start).unwrap_or_default();
-        let after = text.get(range.end..).unwrap_or_default();
+        let (before, after) = context(text, &range);
 
         let mut buffer = Buffer::new();
-        buffer.set_pre_context(last_chars(before, CONTEXT_CHARS));
+        buffer.set_pre_context(before);
         buffer.push_str(run);
-        buffer.set_post_context(first_chars(after, CONTEXT_CHARS));
+        buffer.set_post_context(after);
         if let Some(direction) = direction {
             buffer.set_direction(match direction {
                 Direction::LeftToRight => harfrust::Direction::LeftToRight,
@@ -215,6 +214,16 @@ impl AsRef<[u8]> for SharedBytes {
     fn as_ref(&self) -> &[u8] {
         &self.0
     }
+}
+
+/// The text before and after `range` that can change how it shapes.
+pub(crate) fn context<'t>(text: &'t str, range: &Range<usize>) -> (&'t str, &'t str) {
+    let before = text.get(..range.start).unwrap_or_default();
+    let after = text.get(range.end..).unwrap_or_default();
+    (
+        last_chars(before, CONTEXT_CHARS),
+        first_chars(after, CONTEXT_CHARS),
+    )
 }
 
 fn last_chars(s: &str, n: usize) -> &str {

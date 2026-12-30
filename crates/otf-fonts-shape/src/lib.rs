@@ -34,6 +34,6 @@ mod unicode;
 
 pub use bidi::BidiParagraphs;
 pub use error::Error;
-pub use paragraph::ShapedParagraph;
+pub use paragraph::{ShapedParagraph, ShapedPieces};
 pub use shaper::{Direction, Feature, Glyph, ShapeOptions, Shaper};
 pub use text::{GlyphRun, Segment, ShapedText, shape_line, shape_segments, shape_text};

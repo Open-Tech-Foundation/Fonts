@@ -26,6 +26,8 @@ pub(crate) struct Itemized {
     pub items: Vec<Item>,
     /// Grapheme clusters no font in the stack covers.
     pub missing: Vec<Range<usize>>,
+    /// The characters that start inside a grapheme cluster, in order.
+    pub inside: Vec<usize>,
 }
 
 /// The first script in `text` that is not Common or Inherited.
@@ -107,6 +109,7 @@ pub(crate) fn itemize(
 
     let mut items: Vec<Item> = Vec::new();
     let mut missing: Vec<Range<usize>> = Vec::new();
+    let mut inside: Vec<usize> = Vec::new();
     let segmenter = GraphemeClusterSegmenter::new();
     for (segment, (range, stack)) in segments.iter().enumerate() {
         let base = range.start.saturating_sub(offset);
@@ -125,6 +128,10 @@ pub(crate) fn itemize(
                 continue;
             };
             let (start, end) = (base + start, base + end);
+            if cluster.len() > 1 {
+                let later = cluster.char_indices().skip(1);
+                inside.extend(later.map(|(i, _)| offset + start + i));
+            }
             let cluster_script = script_at(start);
             let level_here = levels.get(start).copied().unwrap_or(0);
             // Spaces and punctuation stay in the font of the run before
@@ -176,7 +183,11 @@ pub(crate) fn itemize(
             }
         }
     }
-    Itemized { items, missing }
+    Itemized {
+        items,
+        missing,
+        inside,
+    }
 }
 
 fn push_item(items: &mut Vec<Item>, item: Item) {

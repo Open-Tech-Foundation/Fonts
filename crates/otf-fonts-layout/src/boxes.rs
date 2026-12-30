@@ -263,6 +263,22 @@ impl Ordered {
             DecorationBreak::Slice => (line.contains(&self.first), line.contains(&self.last)),
         }
     }
+
+    /// How wide its edges on `line` are, on the left and on the right, in a
+    /// paragraph of `direction`.
+    pub fn edge_widths_on(&self, line: &Range<usize>, direction: Direction) -> (f32, f32) {
+        let (start, end) = self.edges_on(line);
+        let start = if start {
+            self.inline.start.width()
+        } else {
+            0.0
+        };
+        let end = if end { self.inline.end.width() } else { 0.0 };
+        match self.inline.direction.unwrap_or(direction) {
+            Direction::LeftToRight => (start, end),
+            Direction::RightToLeft => (end, start),
+        }
+    }
 }
 
 /// Validated boxes, outer before inner, with their edges ready to measure.

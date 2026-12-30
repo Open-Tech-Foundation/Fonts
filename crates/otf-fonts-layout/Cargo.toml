@@ -34,5 +34,10 @@ icu_locale_core.workspace = true
 name = "lines"
 harness = false
 
+# What preparing a paragraph and its content widths cost.
+[[bench]]
+name = "texts"
+harness = false
+
 [lints]
 workspace = true

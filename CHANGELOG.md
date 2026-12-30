@@ -8,6 +8,17 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **otf-fonts-shape:** `ShapedParagraph::piece` gives the glyphs of a short line
+  without splitting it into runs or copying them, to measure many. `ShapedPieces`
+  keeps those that had to be shaped again.
+
+### Changed
+- **otf-fonts-layout:** `Paragraph::min_content_width` is several times faster, and
+  so is `max_content_width` for text of one run a line. They measure most lines
+  from the glyphs of the paragraph, and place only the others. The widths are the
+  same to the last bit.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

@@ -49,7 +49,8 @@ pub use otf_fonts_layout::{
 #[cfg(feature = "shape")]
 pub use otf_fonts_shape::{
     BidiParagraphs, Direction, Error as ShapeError, Feature, Glyph, GlyphRun, Segment,
-    ShapeOptions, ShapedParagraph, ShapedText, Shaper, shape_line, shape_segments, shape_text,
+    ShapeOptions, ShapedParagraph, ShapedPieces, ShapedText, Shaper, shape_line, shape_segments,
+    shape_text,
 };
 #[cfg(feature = "subset")]
 pub use otf_fonts_subset::{Error as SubsetError, GlyphSet, Subset, SubsetOptions, subset};

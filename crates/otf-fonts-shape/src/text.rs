@@ -190,20 +190,22 @@ pub fn shape_segments(
     bidi: &BidiParagraphs,
     segments: &[Segment<'_>],
 ) -> Result<ShapedText, Error> {
-    itemize_segments(text, line, bidi, segments, |item, shaper, options| {
+    let (shaped, _) = itemize_segments(text, line, bidi, segments, |item, shaper, options| {
         shape_item(text, item, shaper, options)
-    })
+    })?;
+    Ok(shaped)
 }
 
 /// Splits a line into items as [`shape_segments`] says, with the glyphs of
-/// each from `shape`, given the font and options of its segment.
+/// each from `shape`, given the font and options of its segment. Also gives the
+/// characters that start inside a grapheme cluster.
 pub(crate) fn itemize_segments(
     text: &str,
     line: Range<usize>,
     bidi: &BidiParagraphs,
     segments: &[Segment<'_>],
     mut shape: impl FnMut(&Item, &Shaper, &ShapeOptions) -> Result<Vec<Glyph>, Error>,
-) -> Result<ShapedText, Error> {
+) -> Result<(ShapedText, Vec<usize>), Error> {
     if text.get(line.clone()).is_none() {
         return Err(Error::InvalidRange);
     }
@@ -238,7 +240,7 @@ pub(crate) fn itemize_segments(
             glyphs,
         });
     }
-    Ok(ShapedText {
+    let shaped = ShapedText {
         runs,
         missing: itemized.missing,
         paragraphs: if line.is_empty() {
@@ -246,5 +248,6 @@ pub(crate) fn itemize_segments(
         } else {
             vec![line]
         },
-    })
+    };
+    Ok((shaped, itemized.inside))
 }

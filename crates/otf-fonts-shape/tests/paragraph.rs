@@ -6,7 +6,8 @@ use std::ops::Range;
 
 use otf_fonts_core::{Font, Tag, Variations};
 use otf_fonts_shape::{
-    BidiParagraphs, Segment, ShapeOptions, ShapedParagraph, ShapedText, Shaper, shape_segments,
+    BidiParagraphs, Segment, ShapeOptions, ShapedParagraph, ShapedPieces, ShapedText, Shaper,
+    shape_segments,
 };
 
 fn load(path: &str) -> Shaper {
@@ -55,6 +56,7 @@ fn check(text: &str, cuts: &[usize], stack: &[Shaper], options: &ShapeOptions) {
     };
     for (para, _) in bidi.paragraphs() {
         let whole = ShapedParagraph::new(text, para.clone(), &bidi, &segments(&para)).unwrap();
+        let mut pieces = ShapedPieces::new();
         let places: Vec<usize> = (para.start..=para.end)
             .filter(|&i| text.is_char_boundary(i))
             .collect();
@@ -62,6 +64,21 @@ fn check(text: &str, cuts: &[usize], stack: &[Shaper], options: &ShapeOptions) {
             for &b in &places[i + 1..] {
                 let line = whole.line(text, a..b, &bidi, &segments(&(a..b))).unwrap();
                 let want = shape_segments(text, a..b, &bidi, &segments(&(a..b))).unwrap();
+                // Asked for as one piece they are the same, or it is not sure.
+                let within = segments(&para);
+                let within = within.iter().find(|s| s.range.end > a);
+                for _ in 0..2 {
+                    let within = Segment::new(within.unwrap().range.clone(), stack, options);
+                    let piece = whole.piece(text, &(a..b), &bidi, &within, &mut pieces);
+                    if let Some((level, glyphs)) = piece.unwrap() {
+                        let mut got = want.clone();
+                        got.runs[0].glyphs = glyphs.to_vec();
+                        got.runs[0].level = level;
+                        got.runs.truncate(1);
+                        let (got, want) = (without_flags(got), without_flags(want.clone()));
+                        assert_eq!(got, want, "{:?} of {text:?}", &text[a..b]);
+                    }
+                }
                 assert_eq!(
                     without_flags(line),
                     without_flags(want),
@@ -93,6 +110,88 @@ fn every_cut_shapes_as_if_whole() {
         let mut features = options.clone().feature(Tag::new(b"liga"), 0);
         features.language = Some("ur".to_owned());
         check(text, &[], &stack(), &features);
+    }
+}
+
+#[test]
+fn a_piece_is_of_one_run() {
+    let (stack, options) = (stack(), ShapeOptions::new(16.0));
+    let count = |text: &str, line: Range<usize>| {
+        let bidi = BidiParagraphs::new(text, None);
+        let all = Segment::new(0..text.len(), &stack, &options);
+        let whole = [all.clone()];
+        let whole = ShapedParagraph::new(text, 0..text.len(), &bidi, &whole).unwrap();
+        let mut pieces = ShapedPieces::new();
+        let piece = whole.piece(text, &line, &bidi, &all, &mut pieces).unwrap();
+        piece.map(|(level, glyphs)| (level, glyphs.len()))
+    };
+    // A part of a run in the first font, and in another.
+    assert_eq!(count("two words", 4..9), Some((0, 5)));
+    assert_eq!(count("אבג דהו", 7..13), Some((1, 3)));
+    // Digits and marks take the script of the text before them; on a line of
+    // their own they have none, and shape as such.
+    assert_eq!(count("a 12", 2..4), Some((0, 2)));
+    // Across two runs, past the text, inside a character, or of nothing.
+    assert_eq!(count("two אבג", 0..10), None);
+    assert_eq!(count("two", 0..4), None);
+    assert_eq!(count("אבג", 1..4), None);
+    assert_eq!(count("two", 1..1), None);
+    // The space would have the first font, which has it too.
+    assert_eq!(count("אבג דהו", 6..13), None);
+    // Inside a grapheme cluster.
+    assert_eq!(count("e\u{301}a", 1..4), None);
+}
+
+/// The advance of the first glyph of a piece, which is checked to be as on a
+/// line.
+fn advance<'a>(
+    text: &str,
+    line: Range<usize>,
+    segment: &Segment<'a>,
+    pieces: &mut ShapedPieces<'a>,
+) -> f32 {
+    let bidi = BidiParagraphs::new(text, None);
+    let segments = [Segment::new(0..text.len(), segment.stack, segment.options)];
+    let whole = ShapedParagraph::new(text, 0..text.len(), &bidi, &segments).unwrap();
+    let piece = whole.piece(text, &line, &bidi, segment, pieces);
+    let want = whole.line(text, line.clone(), &bidi, std::slice::from_ref(segment));
+    let glyphs = piece.unwrap().unwrap().1.to_vec();
+    assert_eq!(glyphs.len(), want.as_ref().unwrap().runs[0].glyphs.len());
+    for (a, b) in glyphs.iter().zip(&want.unwrap().runs[0].glyphs) {
+        assert_eq!(
+            (a.id, a.cluster, a.x_advance),
+            (b.id, b.cluster, b.x_advance)
+        );
+    }
+    glyphs[0].x_advance
+}
+
+#[test]
+fn pieces_are_kept_apart_by_font_options_and_what_is_around() {
+    let (latin, arabic) = (kerning(), stack());
+    let (small, big) = (ShapeOptions::new(10.0), ShapeOptions::new(20.0));
+    let mut pieces = ShapedPieces::new();
+    let v = |options| Segment::new(1..2, &latin, options);
+    let first = advance("AV", 1..2, &v(&small), &mut pieces);
+    assert_eq!(advance("AV", 1..2, &v(&small), &mut pieces), first);
+    assert_eq!(advance("AV", 1..2, &v(&big), &mut pieces), 2.0 * first);
+    // In another font, and the same letter joined on one side, the other, both.
+    advance(
+        "AV",
+        1..2,
+        &Segment::new(1..2, &arabic, &small),
+        &mut pieces,
+    );
+    for text in ["بب", "ببب", "دبب", "دب", "بد"] {
+        for i in 0..text.len() / 2 {
+            let line = 2 * i..2 * i + 2;
+            advance(
+                text,
+                line.clone(),
+                &Segment::new(line, &arabic, &small),
+                &mut pieces,
+            );
+        }
     }
 }
 

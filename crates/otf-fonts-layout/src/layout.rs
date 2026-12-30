@@ -514,6 +514,34 @@ pub(crate) fn word_space(text: &str, glyphs: &mut [Glyph], spacing: f32) {
     }
 }
 
+/// The byte offset and the advance of each of `glyphs`, a run of `text` in one
+/// style, with the letter and the word spacing that [`letter_space`] and
+/// [`word_space`] add.
+pub(crate) fn spaced_advances<'g>(
+    text: &'g str,
+    glyphs: &'g [Glyph],
+    (letter, word): (f32, f32),
+) -> impl Iterator<Item = (usize, f32)> + 'g {
+    glyphs.iter().enumerate().map(move |(i, g)| {
+        let at = g.cluster as usize;
+        let mut advance = g.x_advance;
+        if (letter != 0.0 || word != 0.0)
+            && glyphs
+                .get(i + 1)
+                .is_none_or(|next| next.cluster != g.cluster)
+        {
+            if letter != 0.0 {
+                advance += letter;
+            }
+            let mut rest = text.get(at..).unwrap_or_default().chars();
+            if word != 0.0 && rest.next().is_some_and(is_word_separator) {
+                advance += word;
+            }
+        }
+        (at, advance)
+    })
+}
+
 /// What each group needs for placing: font metrics at its size (read once
 /// per font, when a line first uses it) and its tab width.
 #[derive(Clone, Debug)]
